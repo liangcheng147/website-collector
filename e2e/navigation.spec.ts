@@ -25,12 +25,12 @@ async function mockInvoke(page: Page) {
           case 'load_data':
             return { version: 1, categories, sites, recycleBin, tags: [...new Set(sites.flatMap((s: any) => s.tags))] }
           case 'save_data': return undefined
-          case 'check_connectivity': return true
-          case 'check_site': return { status: 'ok', usedUrl: args.url }
-          case 'verify_site_webview': return { status: 'ok', usedUrl: args.url }
+          case 'check_connectivity_cmd': return true
+          case 'check_site_once_cmd': return { status: 'ok', usedUrl: args.url }
+          case 'verify_site_webview_cmd': return { status: 'ok', usedUrl: args.url }
           case 'get_settings': return { theme: 'system', zoom: 100, sidebarCollapsed: [], collapsedCategories: [] }
           case 'set_settings': return undefined
-          get_data_location: return { dir: '/tmp', isFallback: false }
+          case 'get_data_location': return { dir: '/tmp', isFallback: false }
           case 'fetch_site_title': try { return new URL(args.url).hostname } catch { return args.url }
           case 'export_md_to_file':
           case 'export_json_to_file':

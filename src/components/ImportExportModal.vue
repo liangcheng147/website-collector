@@ -1,25 +1,64 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import { NModal, NButton, NRadioGroup, NRadio, NGrid, NGi, NSpace, NText, NAlert } from 'naive-ui'
-import { useAppStore, summarizeImport } from '../store/app'
-import type { AppData } from '../types'
+import { useAppStore } from '../store/app'
 import * as api from '../api'
 const store = useAppStore()
 const emit = defineEmits(['close'])
 const mode = ref<'overwrite' | 'merge'>('merge')
-const jsonPath = ref<string | null>(null)
 const msg = ref('')
 
 function dateStr() { return new Date().toISOString().slice(0, 10) }
 
-function applyImport(data: AppData, verb: string) {
-  const before = store.data
-  store.setData(data)
-  const sum = summarizeImport(before, data)
-  store.flash(`${verb}：新增 ${sum.added}，合并 ${sum.merged}，重复 ${sum.duplicates}`)
+const preview = ref<api.ImportPreview | null>(null)
+const replace = ref(false)
+const busy = ref(false)
+let revision = 0
+function canUseDisk() {
+  if (store.saving || store.saveError || store.checking || store.checkingConnection || store.loadError) {
+    msg.value = '请等待检测结束并确认收藏已保存'
+    return false
+  }
+  return true
+}
+async function pick(format: 'json' | 'md' | 'html') {
+  if (!canUseDisk() || busy.value) return
+  busy.value = true
+  msg.value = ''
+  try {
+    const { open } = await import('@tauri-apps/plugin-dialog')
+    const path = await open({ filters: [{ name: format.toUpperCase(), extensions: format === 'html' ? ['html', 'htm'] : [format] }] })
+    if (!path || !canUseDisk()) return
+    revision = store.revision
+    replace.value = format === 'json' || (format === 'md' && mode.value === 'overwrite')
+    preview.value = await api.previewImport(String(path), format, replace.value)
+  } catch (e) { msg.value = '预览失败：' + e }
+  finally { busy.value = false }
+}
+async function applyImport() {
+  const result = preview.value
+  if (busy.value || !result || !canUseDisk()) return
+  if (revision !== store.revision) { msg.value = '收藏已变化，请重新选择文件'; preview.value = null; return }
+  busy.value = true
+  store.saving = true
+  try {
+    const previous = new Set(store.data.sites.map(s => s.id))
+    const now = new Date().toISOString()
+    for (const site of result.data.sites) {
+      if (!previous.has(site.id)) site.createdAt ??= now
+    }
+    await api.saveData(result.data, true)
+    store.replaceDataFromBackup(result.data)
+    store.clearSelection()
+    store.setView({ kind: 'all' })
+    store.flash('导入完成，当前共 ' + result.data.sites.length + ' 条')
+    emit('close')
+  } catch (e) { msg.value = '保存失败，原库未替换：' + e }
+  finally { busy.value = false; store.saving = false }
 }
 
 async function exportMd() {
+  if (!canUseDisk() || busy.value) return
   const { save } = await import('@tauri-apps/plugin-dialog')
   const path = await save({ defaultPath: `归集_${dateStr()}.md`, filters: [{ name: 'Markdown', extensions: ['md'] }] })
   if (!path) return
@@ -28,6 +67,7 @@ async function exportMd() {
 }
 
 async function exportJson() {
+  if (!canUseDisk() || busy.value) return
   const { save } = await import('@tauri-apps/plugin-dialog')
   const path = await save({ defaultPath: `归集_${dateStr()}.json`, filters: [{ name: 'JSON', extensions: ['json'] }] })
   if (!path) return
@@ -35,19 +75,8 @@ async function exportJson() {
   catch (e) { msg.value = '导出失败：' + e }
 }
 
-async function importMd() {
-  const { open } = await import('@tauri-apps/plugin-dialog')
-  const path = await open({ filters: [{ name: 'Markdown', extensions: ['md'] }] })
-  if (!path) return
-  try {
-    const data = await api.importMdFromFile(String(path), mode.value)
-    applyImport(data, mode.value === 'overwrite' ? '已覆盖导入 md' : '已合并导入 md')
-    emit('close')
-  } catch (e) { msg.value = '导入失败：' + e }
-}
-
-// JSON 导入两段式：先选文件，再应用内确认覆盖，确认后才执行导入
 async function exportHtml() {
+  if (!canUseDisk() || busy.value) return
   const { save } = await import('@tauri-apps/plugin-dialog')
   const path = await save({ defaultPath: `书签_${dateStr()}.html`, filters: [{ name: 'HTML', extensions: ['html', 'htm'] }] })
   if (!path) return
@@ -55,33 +84,6 @@ async function exportHtml() {
   catch (e) { msg.value = '导出失败：' + e }
 }
 
-async function importHtml() {
-  const { open } = await import('@tauri-apps/plugin-dialog')
-  const path = await open({ filters: [{ name: 'HTML', extensions: ['html', 'htm'] }, { name: 'All', extensions: ['*'] }] })
-  if (!path) return
-  try {
-    const text = await api.readTextFile(String(path))
-    const data = await api.importBookmarksHtml(text)
-    applyImport(data, '已合并导入 HTML 书签')
-    emit('close')
-  } catch (e) { msg.value = '导入失败：' + e }
-}
-
-async function pickJson() {
-  const { open } = await import('@tauri-apps/plugin-dialog')
-  const path = await open({ filters: [{ name: 'JSON', extensions: ['json'] }] })
-  if (!path) return
-  jsonPath.value = String(path)
-}
-async function confirmJsonImport() {
-  const p = jsonPath.value
-  if (!p) return
-  try {
-    const data = await api.importJsonFromFile(p)
-    applyImport(data, '已从 JSON 备份恢复')
-    emit('close')
-  } catch (e) { msg.value = '导入失败：' + e }
-}
 </script>
 
 <template>
@@ -90,33 +92,26 @@ async function confirmJsonImport() {
     preset="card"
     title="导入 / 导出"
     to="body"
-    :mask-closable="true"
-    :close-on-esc="true"
+    :mask-closable="!busy"
+    :close-on-esc="!busy"
     :trap-focus="true"
     :auto-focus="true"
     :style="{ width: 'min(520px, 92%)' }"
     data-testid="modal-import-export"
-    @update:show="emit('close')"
+    @update:show="!busy && emit('close')"
   >
     <div class="import-export-body">
-      <template v-if="jsonPath">
-        <div class="modal-cols">
-          <div>
-            <label class="section-label">将导入</label>
-            <n-text depth="3">{{ jsonPath }}</n-text>
-            <n-alert type="warning" :bordered="false" class="confirm-warning">
-              JSON 导入会覆盖当前全部数据（自动备份 .bak），确定继续？
-            </n-alert>
-            <n-space class="confirm-actions" justify="end" :size="8">
-              <n-button @click="jsonPath = null">取消</n-button>
-              <n-button type="error" @click="confirmJsonImport">确定覆盖导入</n-button>
-            </n-space>
-          </div>
-          <div class="help">
-            <label class="section-label">备份说明</label>
-            <n-text depth="3">导入前自动生成 .bak 备份文件，导入失败可从中恢复。</n-text>
-          </div>
-        </div>
+      <template v-if="preview">
+        <strong>导入预览 · {{ replace ? '覆盖' : '合并' }}</strong>
+        <p>新增 {{ preview.added }} · 与现有网址冲突 {{ preview.conflicts }} · 文件内重复 {{ preview.duplicates }} · 无效 {{ preview.invalid }}</p>
+        <n-alert type="warning" :bordered="false">
+          {{ replace ? '覆盖会替换当前收藏和回收站。JSON 备份保留原始记录。' : '同网址更新名称和分类，保留原备注并合并标签。' }}
+          确认前共 {{ store.data.sites.length }} 条，确认后 {{ preview.data.sites.length }} 条。保存前自动备份。
+        </n-alert>
+        <n-space>
+          <n-button :disabled="busy" @click="preview = null">返回</n-button>
+          <n-button :loading="busy" :type="replace ? 'error' : 'primary'" @click="applyImport">确认{{ replace ? '覆盖' : '合并' }}</n-button>
+        </n-space>
       </template>
       <template v-else>
         <div class="modal-cols">
@@ -129,11 +124,11 @@ async function confirmJsonImport() {
             </n-grid>
             <label class="section-label">导入</label>
             <n-grid :cols="2" :x-gap="8" :y-gap="8" class="import-grid">
-              <n-gi><n-button @click="importMd">导入 MD</n-button></n-gi>
-              <n-gi><n-button @click="importHtml">导入 HTML</n-button></n-gi>
-              <n-gi><n-button @click="pickJson">导入 JSON</n-button></n-gi>
+              <n-gi><n-button @click="pick('md')">导入 MD</n-button></n-gi>
+              <n-gi><n-button @click="pick('html')">导入 HTML</n-button></n-gi>
+              <n-gi><n-button @click="pick('json')">导入 JSON</n-button></n-gi>
             </n-grid>
-            <label class="section-label">导入方式</label>
+            <label class="section-label">MD 导入方式（HTML 仅合并）</label>
             <n-radio-group v-model:value="mode" aria-label="导入方式">
               <n-radio value="merge">合并导入</n-radio>
               <n-radio value="overwrite">覆盖导入（自动备份 .bak）</n-radio>
@@ -141,7 +136,7 @@ async function confirmJsonImport() {
           </div>
           <div class="help">
             <label class="section-label">md 格式示例</label>
-            <code># 分类名<br />名称&#9;https://链接&#9;状态<br />&gt; 网站简介备注</code>
+            <code># 分类名<br />- [名称](https://example.org)<br />&gt; 网站简介备注</code>
             <label class="section-label">JSON 说明</label>
             <n-text depth="3">读取「导出 JSON」的备份文件，覆盖当前全部数据（自动备份 .bak）。导入成功后在状态栏闪现提示。</n-text>
           </div>
@@ -150,7 +145,7 @@ async function confirmJsonImport() {
       <n-text v-if="msg" type="error">{{ msg }}</n-text>
     </div>
     <template #footer>
-      <div class="modal-footer"><n-button @click="emit('close')">关闭</n-button></div>
+      <div class="modal-footer"><n-button :disabled="busy" @click="emit('close')">关闭</n-button></div>
     </template>
   </n-modal>
 </template>

@@ -19,7 +19,7 @@ async function mockInvoke(page: Page) {
           case 'save_data':
           case 'set_settings': return undefined
           case 'get_data_location': return { dir: '/tmp', isFallback: false }
-          case 'check_connectivity': return true
+          case 'check_connectivity_cmd': return true
           default: return undefined
         }
       },

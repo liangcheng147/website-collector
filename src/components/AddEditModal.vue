@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { ref, computed } from 'vue'
-import { NForm, NFormItem, NInput, NSelect, NButton, NModal, NText } from 'naive-ui'
+import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
+import { NCheckbox, NForm, NFormItem, NInput, NSelect, NButton, NModal, NText } from 'naive-ui'
 import { useAppStore } from '../store/app'
 import type { Site } from '../types'
 import TagInput from './TagInput.vue'
@@ -27,6 +27,66 @@ const faviconPath = ref<string | null>(props.editing?.faviconPath ?? null)
 const faviconUrl = ref<string | null>(props.editing?.url ?? null)
 let faviconRequestSeq = 0
 let pendingFavicon: { url: string; promise: Promise<void> } | null = null
+const batch = ref(false)
+const batchInput = ref('')
+const continuous = ref(false)
+const busy = ref(false)
+let closed = false
+onBeforeUnmount(() => { closed = true })
+const clipboard = ref('')
+onMounted(async () => {
+  if (props.editing || !navigator.clipboard?.readText) return
+  try {
+    const value = (await navigator.clipboard.readText()).trim()
+    if (/^https?:\/\//i.test(value)) clipboard.value = value
+  } catch { /* Clipboard access is optional. */ }
+})
+
+const batchRows = computed(() => {
+  const known = new Set(store.data.sites.map(s => store.normalizeUrl(s.url)))
+  const rows: { name: string; url: string }[] = []
+  let skipped = 0
+  for (const raw of batchInput.value.trim().split(/\s+/).filter(Boolean)) {
+    const key = store.normalizeUrl(raw)
+    if (!/^https?:\/\//i.test(raw) || !URL.canParse(raw) || known.has(key)) { skipped++; continue }
+    known.add(key)
+    rows.push({ url: raw, name: new URL(raw).hostname })
+  }
+  return { rows, skipped }
+})
+function pasted(value: string) {
+  if (!props.editing && value.trim().split(/\s+/).length > 1) {
+    batchInput.value = value
+    batch.value = true
+    return
+  }
+  url.value = value.trim()
+  onUrlBlur()
+}
+function handlePaste(event: ClipboardEvent) {
+  const value = event.clipboardData?.getData('text')?.trim()
+  if (!value || !/^https?:\/\//i.test(value)) return
+  event.preventDefault()
+  pasted(value)
+}
+function finish() {
+  if (!continuous.value || props.editing) { emit('close'); return }
+  batchInput.value = name.value = url.value = note.value = titleError.value = ''
+  faviconPath.value = null
+  dup.value = false
+}
+async function saveBatch() {
+  const { rows } = batchRows.value
+  if (!rows.length) { validationMsg.value = '请粘贴有效且不重复的网址'; return }
+  const now = new Date().toISOString()
+  for (const row of rows) {
+    store.data.sites.push({ ...row, id: store.id_gen(), createdAt: now, updatedAt: now, categoryId:categoryId.value,
+      tags:[...tags.value], note:note.value, status:'unknown', lastCheck:null })
+  }
+  await store.refreshTags()
+  if (!store.saveError) store.flash('已添加 ' + rows.length + ' 条')
+  finish()
+}
 const NEW_CAT = '__new_cat__'
 let lastCat: string | null = categoryId.value
 const categoryOptions = computed(() => [
@@ -54,11 +114,12 @@ function onCatCreated(id: string) {
 
 async function fetchTitle() {
   if (!url.value.trim()) return
+  const targetUrl = url.value.trim()
   fetchingTitle.value = true
   titleError.value = ''
   try {
     const title = await api.fetchSiteTitle(url.value.trim())
-    if (!name.value.trim()) {
+    if (url.value.trim() === targetUrl && title && !name.value.trim()) {
       name.value = title
     }
   } catch {
@@ -127,7 +188,13 @@ async function alignFaviconBeforeSave() {
 }
 
 async function save() {
+  if (busy.value) return
   validationMsg.value = ''
+  if (batch.value) {
+    busy.value = true
+    try { await saveBatch() } finally { busy.value = false }
+    return
+  }
   const err = store.validateSite(name.value, url.value, note.value)
   if (err) { validationMsg.value = err; return }
   if (props.editing) {
@@ -139,13 +206,19 @@ async function save() {
     dup.value = store.isDuplicateUrl(url.value)
     if (dup.value) return
   }
+  busy.value = true
+  const target = url.value
   await alignFaviconBeforeSave()
+  busy.value = false
+  if (closed || batch.value || url.value !== target) return
+  const updatedError = store.validateSite(name.value, url.value, note.value)
+  if (updatedError) { validationMsg.value = updatedError; return }
   if (props.editing) {
-    store.updateSite(props.editing.id, { name: name.value, url: url.value, categoryId: categoryId.value, tags: tags.value, note: note.value, faviconPath: faviconPath.value })
+    store.updateSite(props.editing.id, { name: name.value.trim(), url: url.value.trim(), categoryId: categoryId.value, tags: tags.value, note: note.value, faviconPath: faviconPath.value })
   } else {
-    store.addSite({ name: name.value, url: url.value, categoryId: categoryId.value, tags: tags.value, note: note.value, faviconPath: faviconPath.value })
+    store.addSite({ name: name.value.trim(), url: url.value.trim(), categoryId: categoryId.value, tags: tags.value, note: note.value, faviconPath: faviconPath.value })
   }
-  emit('close')
+  finish()
 }
 </script>
 
@@ -164,13 +237,22 @@ async function save() {
     @update:show="emit('close')"
   >
     <n-form size="medium" @submit.prevent>
+      <div v-if="!editing" class="quick">
+        <n-checkbox v-model:checked="batch">批量添加</n-checkbox>
+        <n-button v-if="clipboard" size="tiny" @click="batch ? batchInput = clipboard : pasted(clipboard)">使用剪贴板网址</n-button>
+      </div>
       <div class="modal-cols">
         <div>
+          <template v-if="batch">
+            <n-input v-model:value="batchInput" type="textarea" :rows="5" placeholder="每行一个网址，默认用域名命名" />
+            <n-text>可添加 {{ batchRows.rows.length }} 条，跳过无效或重复 {{ batchRows.skipped }} 条</n-text>
+          </template>
+          <template v-else>
           <n-form-item label="名称" required>
             <n-input v-model:value="name" data-testid="input-name" placeholder="网站名称" />
           </n-form-item>
           <n-form-item label="链接" required>
-            <n-input v-model:value="url" data-testid="input-url" placeholder="https://..." @blur="onUrlBlur" />
+            <n-input v-model:value="url" data-testid="input-url" placeholder="https://..." @paste="handlePaste" @blur="onUrlBlur" />
           </n-form-item>
           <div class="url-actions">
             <n-button size="small" data-testid="btn-fetch-title" :disabled="fetchingTitle" @click="fetchTitle">
@@ -186,6 +268,7 @@ async function save() {
           <n-form-item>
             <n-text v-if="titleError" type="error">{{ titleError }}</n-text>
           </n-form-item>
+          </template>
         </div>
         <div>
           <n-form-item label="分类">
@@ -209,10 +292,14 @@ async function save() {
     </n-form>
     <template #footer>
       <div class="actions modal-footer">
+        <n-checkbox v-if="!editing" v-model:checked="continuous">保存后继续添加</n-checkbox>
         <n-button @click="emit('close')">取消</n-button>
-        <n-button type="primary" data-testid="btn-save" @click="save">保存</n-button>
+        <n-button type="primary" :loading="busy" data-testid="btn-save" @click="save">保存</n-button>
       </div>
     </template>
   </n-modal>
   <AddCategoryModal v-if="showAddCat" :parent-id="pendingCat" @created="onCatCreated" @close="showAddCat = false" />
 </template>
+<style scoped>
+.quick { display:flex; align-items:center; gap:12px; margin-bottom:12px; }
+</style>

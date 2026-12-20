@@ -1,0 +1,60 @@
+import type { AppData, View, Settings, CombinedFilters, SavedFilter, Site, DuplicateGroup } from '../types'
+
+export const DEFAULT_FILTERS: CombinedFilters = { categoryId: null, tags: [], status: 'all', timeRange: 'all' }
+
+export function cloneFilters(f: CombinedFilters): CombinedFilters {
+  return { categoryId: f.categoryId, tags: [...f.tags], status: f.status, timeRange: f.timeRange }
+}
+
+export const initialState = () => ({
+  data: { version: 1, categories: [], sites: [], recycleBin: [], tags: [] } as AppData,
+  view: { kind: 'all' } as View,
+  search: '',
+  loadError: '',
+  saveError: '',
+  saving: false,
+  revision: 0,
+  undo: null as null | { kind: 'delete'; ids: string[] } | { kind: 'move'; items: [string, string | null][] },
+  summary: '',
+  checkingConnection: false,
+  // 旧版单标签快捷筛选，保留用于 checkByScope 的 tag 回退与兼容；filters.tags 非空时以多选为准
+  selectedTag: null as string | null,
+  filters: cloneFilters(DEFAULT_FILTERS) as CombinedFilters,
+  savedFilters: [] as SavedFilter[],
+  selectedIds: [] as string[],
+  activeId: null as string | null,
+  lastSelectedId: null as string | null,
+  checking: false,
+  cancelled: false,
+  cancelRequested: false,
+  /** 检测代次：恢复备份等整体替换数据的操作自增，使在途检测队列失效。 */
+  checkGeneration: 0,
+  progress: { done: 0, total: 0 },
+  connectivityError: false,
+  flashMsg: '',
+  location: { dir: '', isFallback: false },
+  settings: {
+    theme: 'system', palette: 'teal', zoom: 100, sidebarCollapsed: [], collapsedCategories: [],
+    autoCheckUpdate: true, autoFetchFavicon: true,
+    autoCheck: false, checkInterval: 0, checkScope: 'all', retryCount: 1, concurrency: 3,
+  } as Settings,
+  sortKey: null as 'name' | 'url' | 'status' | 'category' | 'note' | 'lastCheck' | null,
+  sortDir: 'asc' as 'asc' | 'desc',
+})
+
+// Shared dependencies of action groups. Pinia supplies this context at runtime.
+interface Shared {
+  flash(msg: string, ms?: number): void
+  persist(): Promise<void>
+  refreshTags(): Promise<void>
+  deleteSites(ids: string[]): void
+  clearSelection(): void
+  addTagsToSites(ids: string[], tags: string[]): void
+  id_gen(): string
+  filteredSites: Site[]
+  flatCategories: { id:string; name:string; depth:number }[]
+  duplicateGroups: DuplicateGroup[]
+}
+export function actionsFor<T extends object>(methods: T & ThisType<ReturnType<typeof initialState> & Shared & T>): T {
+  return methods
+}

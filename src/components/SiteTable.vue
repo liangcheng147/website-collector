@@ -1,63 +1,127 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue'
-import { FolderOpen, Square, ExternalLink, X, ChevronUp, ChevronDown } from 'lucide-vue-next'
-import { NButton, NCheckbox } from 'naive-ui'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { FolderOpen, Square, Star, X, ChevronUp, ChevronDown, SlidersHorizontal } from 'lucide-vue-next'
+import { NButton, NCheckbox, NDropdown, NPopover, NSelect, NModal } from 'naive-ui'
 import { useAppStore, UNCATEGORIZED_ID } from '../store/app'
 import type { Site } from '../types'
 import * as api from '../api'
 import ContextMenu from './ContextMenu.vue'
 import SiteFavicon from './SiteFavicon.vue'
+import SearchText from './SearchText.vue'
+import { useTableLayout } from '../composables/useTableLayout'
 
 const store = useAppStore()
 const menu = ref<{ x: number; y: number } | null>(null)
-const hoverId = ref<string | null>(null)
-const emit = defineEmits(['edit', 'check-site', 'move', 'tag', 'cleanup'])
-
-function statusLabel(s: string) { return s === 'ok' ? '正常' : s === 'dead' ? '失效' : '待检测' }
-// 表头排序状态：主排序同值时按名称/ID 稳定兜底，方向不影响次要排序
-const ariaSort = (key: string) => store.sortKey === key ? (store.sortDir === 'asc' ? 'ascending' : 'descending') : 'none'
-const sortTitle = (label: string) => `按${label}排序（同值按名称/ID 稳定排序）`
-
+const emit = defineEmits(['edit', 'check-site', 'move', 'tag', 'cleanup', 'import'])
+const statusLabels = { ok:'正常', error:'页面异常', restricted:'访问受限', dead:'失效', unknown:'待检测' }
+const columns = [
+  { key:'name', label:'名称', width:170 }, { key:'url', label:'链接', width:188 },
+  { key:'category', label:'分类', width:88 }, { key:'tags', label:'标签', width:100 },
+  { key:'status', label:'状态', width:92 }, { key:'lastCheck', label:'检测时间', width:106 },
+  { key:'note', label:'备注', width:128 },
+] as const
+const { layout, table, rowHeight, start, end, resize, reset } = useTableLayout()
+const visible = computed(() => columns.filter(c => !layout.hidden.includes(c.key)))
+const rows = computed(() => store.filteredSites.slice(start.value, end.value))
+const selected = computed(() => new Set(store.selectedIds))
+const selectedSites = computed(() => store.filteredSites.filter(s => selected.value.has(s.id)))
+const categoryNames = computed(() => new Map(store.flatCategories.map(c => [c.id, c.name])))
+const category = (s: Site) => categoryNames.value.get(s.categoryId ?? '') || '未分类'
+const detail = ref<Site>()
+const removing = ref<string[]>([])
+const removableTags = computed(() => [...new Set(selectedSites.value.flatMap(s => s.tags))])
+const removeOpen = ref(false)
+const extra = [
+  { label:'打开所选', key:'open' }, { label:'复制网址', key:'copy' },
+  { label:'复制为 Markdown', key:'md' }, { label:'导出所选 Markdown', key:'export' },
+  { label:'移除标签', key:'remove' }, { label:'切换星标', key:'star' },
+]
+function removeTags() {
+  for (const site of selectedSites.value) {
+    site.tags = site.tags.filter(t => !removing.value.includes(t))
+    site.updatedAt = new Date().toISOString()
+  }
+  void store.refreshTags()
+  removeOpen.value = false
+}
+async function copy(kind: string) {
+  try {
+    await navigator.clipboard.writeText(selectedSites.value.map(s => kind === 'name' ? s.name :
+      kind === 'md' ? '[' + s.name + '](' + s.url + ')' : s.url).join('\n'))
+    store.flash('已复制')
+  } catch { store.flash('无法写入剪贴板') }
+}
+const opening = ref<Site[]>([])
+function open(sites: Site[]) {
+  if (sites.length > 1) opening.value = [...sites]
+  else void store.openSites(sites)
+}
 function onRight(e: MouseEvent, siteId: string) {
-  if (!store.selectedIds.includes(siteId)) { store.clearSelection(); store.toggleSelect(siteId) }
+  if (!selected.value.has(siteId)) store.selectOne(siteId)
   menu.value = { x: e.clientX, y: e.clientY }
 }
 function onKey(e: KeyboardEvent) {
   if (e.key === 'Escape') { menu.value = null; return }
-  const t = e.target as HTMLElement | null
-  if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)) return
+  if (e.defaultPrevented || e.isComposing || document.querySelector('.n-modal,.n-dialog,.n-popover') ||
+      (e.target as HTMLElement)?.closest?.('input,textarea,select,button,[contenteditable=true]')) return
   if (e.ctrlKey || e.metaKey) {
-    if (e.key.toLowerCase() === 'a') { e.preventDefault(); store.selectAllVisible(); return }
+    if (e.key.toLowerCase() === 'a') { e.preventDefault(); store.selectAllVisible() }
+    if (e.key.toLowerCase() === 'c' && selected.value.size) { e.preventDefault(); void copy('copy') }
+    if (e.key.toLowerCase() === 'z') { e.preventDefault(); store.undoLast() }
+    return
   }
-  if (e.key === 'Delete') { e.preventDefault(); store.deleteSelectedToRecycle(); return }
-  if (e.key === 'ArrowDown') { e.preventDefault(); store.selectRelative('down'); return }
-  if (e.key === 'ArrowUp') { e.preventDefault(); store.selectRelative('up'); return }
-  if (e.key === 'Enter') { const id = store.selectedIds[0]; if (id) { const s = store.data.sites.find(x => x.id === id); if (s) emit('edit', s) } }
+  if (e.key === 'Delete') { e.preventDefault(); store.deleteSelectedToRecycle() }
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    e.preventDefault()
+    store.selectRelative(e.key === 'ArrowDown' ? 'down' : 'up')
+    const parent = table.value?.closest('main')
+    if (parent && store.filteredSites.length > 100) {
+      const index = store.filteredSites.findIndex(s => s.id === store.activeId)
+      const top = index * rowHeight.value
+      if (top < parent.scrollTop || top + 120 > parent.scrollTop + parent.clientHeight) parent.scrollTop = top
+    }
+  }
+  if (e.key === 'Enter') open(selectedSites.value)
+  if (e.key === 'F2' && selectedSites.value.length) emit('edit', selectedSites.value[0])
 }
 onMounted(() => document.addEventListener('keydown', onKey))
-onUnmounted(() => document.removeEventListener('keydown', onKey))
-const getCategoryName = (id: string | null) => {
-  if (!id) return '未分类'
-  const cat = store.flatCategories.find((c) => c.id === id)
-  return cat ? cat.name : '未分类'
-}
-
-function onRowDblClick(site: Site) { emit('edit', site) }
-function onAction(kind: string) {
-  const ids = [...store.selectedIds]
+onUnmounted(() => {
+  document.removeEventListener('keydown', onKey)
+  store.clearSelection()
+})
+watch(() => store.filteredSites, list => {
+  if (!store.selectedIds.length) return
+  const ids = new Set(list.map(s => s.id))
+  store.selectedIds = store.selectedIds.filter(id => ids.has(id))
+})
+async function onAction(kind: string) {
+  const sites = selectedSites.value
+  const ids = sites.map(s => s.id)
   menu.value = null
+  if (!ids.length) return
   if (kind === 'check') emit('check-site', ids)
   else if (kind === 'move') emit('move', ids)
   else if (kind === 'tag') emit('tag', ids)
-  else if (kind === 'edit') emit('edit', store.data.sites.find(s => s.id === ids[0]))
+  else if (kind === 'edit') emit('edit', sites[0])
   else if (kind === 'delete') store.deleteSites(ids)
+  else if (kind === 'open') open(sites)
+  else if (kind === 'detail') detail.value = sites[0]
+  else if (kind === 'star') {
+    const value = !sites.every(s => s.starred)
+    for (const site of sites) { site.starred = value; site.updatedAt = new Date().toISOString() }
+    void store.persist()
+  } else if (kind === 'remove') { removing.value = []; removeOpen.value = true }
+  else if (kind === 'export') {
+    try {
+      const { save } = await import('@tauri-apps/plugin-dialog')
+      const path = await save({ defaultPath:'归集所选.md', filters:[{ name:'Markdown', extensions:['md'] }] })
+      if (path) { await api.exportSelected(path, sites); store.flash('已导出所选') }
+    } catch (e) { store.flash('导出失败：' + e) }
+  } else await copy(kind)
 }
-
-const allSelected = computed(() =>
-  store.filteredSites.length > 0 && store.filteredSites.every(s => store.selectedIds.includes(s.id)))
-const someSelected = computed(() => store.selectedIds.length > 0 && !allSelected.value)
-const hasSelection = computed(() => store.selectedIds.length > 0)
-
+const allSelected = computed(() => store.filteredSites.length > 0 && selected.value.size === store.filteredSites.length)
+const someSelected = computed(() => selected.value.size > 0 && !allSelected.value)
+const hasSelection = computed(() => selected.value.size > 0)
 function onRowClick(e: MouseEvent, site: Site) {
   if (e.ctrlKey || e.metaKey) store.toggleSelect(site.id)
   else if (e.shiftKey) store.selectRange(site.id)
@@ -94,6 +158,7 @@ function onRowDragOver(e: DragEvent) {
         <n-button size="small" @click="emit('check-site', [...store.selectedIds])"><Square :size="14" /> 检测所选</n-button>
         <n-button size="small" @click="emit('move', [...store.selectedIds])">移动分类…</n-button>
         <n-button size="small" @click="emit('tag', [...store.selectedIds])">添加标签…</n-button>
+        <n-dropdown trigger="click" :options="extra" @select="onAction"><n-button size="small">更多操作</n-button></n-dropdown>
         <n-button size="small" type="error" @click="store.deleteSites([...store.selectedIds])">删除所选</n-button>
       </template>
     </template>
@@ -106,54 +171,82 @@ function onRowDragOver(e: DragEvent) {
     <n-button v-if="hasSelection" size="small" class="batch-cancel" @click="store.clearSelection()"><X :size="14" /> 取消选择</n-button>
   </div>
   <div class="table-wrap">
-    <table class="site-table">
+    <table ref="table" class="site-table library" :style="{ '--rh': rowHeight + 'px', minWidth: (68 + visible.reduce((n,c) => n + (layout.widths[c.key] ?? c.width), 0)) + 'px' }">
       <thead>
         <tr>
-          <th><n-checkbox :checked="allSelected" :indeterminate="someSelected" @update:checked="store.selectAllVisible()" /></th>
-          <th @click="store.toggleSort('name')" class="sortable" :aria-sort="ariaSort('name')" :title="sortTitle('名称')">名称 <span v-if="store.sortKey==='name'"><ChevronUp v-if="store.sortDir==='asc'" :size="12" /><ChevronDown v-else :size="12" /></span></th>
-          <th @click="store.toggleSort('url')" class="sortable" :aria-sort="ariaSort('url')" :title="sortTitle('链接')">链接 <span v-if="store.sortKey==='url'"><ChevronUp v-if="store.sortDir==='asc'" :size="12" /><ChevronDown v-else :size="12" /></span></th>
-          <th @click="store.toggleSort('category')" class="sortable" :aria-sort="ariaSort('category')" :title="sortTitle('分类')">分类 <span v-if="store.sortKey==='category'"><ChevronUp v-if="store.sortDir==='asc'" :size="12" /><ChevronDown v-else :size="12" /></span></th>
-          <th>标签</th>
-          <th @click="store.toggleSort('status')" class="sortable" :aria-sort="ariaSort('status')" :title="sortTitle('状态')">状态 <span v-if="store.sortKey==='status'"><ChevronUp v-if="store.sortDir==='asc'" :size="12" /><ChevronDown v-else :size="12" /></span></th>
-          <th @click="store.toggleSort('lastCheck')" class="sortable" :aria-sort="ariaSort('lastCheck')" :title="sortTitle('检测时间')">检测时间 <span v-if="store.sortKey==='lastCheck'"><ChevronUp v-if="store.sortDir==='asc'" :size="12" /><ChevronDown v-else :size="12" /></span></th>
-          <th @click="store.toggleSort('note')" class="sortable" :aria-sort="ariaSort('note')" :title="sortTitle('备注')">备注 <span v-if="store.sortKey==='note'"><ChevronUp v-if="store.sortDir==='asc'" :size="12" /><ChevronDown v-else :size="12" /></span></th>
+          <th class="controls">
+            <n-checkbox :checked="allSelected" :indeterminate="someSelected" @update:checked="store.selectAllVisible()" />
+            <n-popover trigger="click" placement="bottom-start">
+              <template #trigger><button class="icon" aria-label="列表设置" title="列表设置"><SlidersHorizontal :size="14" /></button></template>
+              <div class="column-menu">
+                <b>列表密度</b>
+                <n-select v-model:value="layout.height" :options="[{label:'紧凑',value:32},{label:'标准',value:40},{label:'舒适',value:48}]" />
+                <b>显示列</b>
+                <n-checkbox v-for="col in columns.slice(1)" :key="col.key" :checked="!layout.hidden.includes(col.key)"
+                  @update:checked="v => layout.hidden = v ? layout.hidden.filter(x => x !== col.key) : [...layout.hidden, col.key]">{{ col.label }}</n-checkbox>
+                <n-button size="small" @click="reset">恢复默认布局</n-button>
+              </div>
+            </n-popover>
+          </th>
+          <th v-for="col in visible" :key="col.key" :style="{width: (layout.widths[col.key] ?? col.width) + 'px'}"
+            :class="{sortable:col.key !== 'tags'}"
+            :aria-sort="store.sortKey === col.key ? (store.sortDir === 'asc' ? 'ascending' : 'descending') : 'none'"
+            @click="col.key !== 'tags' && store.toggleSort(col.key)">
+            {{ col.label }}
+            <component :is="store.sortDir === 'asc' ? ChevronUp : ChevronDown" v-if="store.sortKey === col.key" :size="12" />
+            <span class="grip" title="拖动调整列宽" @pointerdown.stop.prevent="resize($event,col.key)" @click.stop />
+          </th>
         </tr>
       </thead>
       <tbody>
-        <tr
-          v-for="s in store.filteredSites" :key="s.id"
-          :class="{ 'row-selected': store.selectedIds.includes(s.id) }"
-          @click="onRowClick($event, s)"
-          @mouseenter="hoverId = s.id"
-          @mouseleave="hoverId = null"
-          @dblclick="onRowDblClick(s)"
-          @contextmenu.prevent="onRight($event, s.id)"
-          @dragover="onRowDragOver"
-          @drop="onRowDrop($event, s)"
-        >
-          <td><n-checkbox :checked="store.selectedIds.includes(s.id)" @update:checked="store.toggleSelect(s.id)" @click.stop /></td>
-          <td
-            :class="{ 'name-dead': s.status === 'dead' }"
-            draggable="true"
-            @dragstart="onSiteDragStart($event, s.id)"
-          >
+        <tr v-if="start" aria-hidden="true"><td class="spacer" :colspan="visible.length+1" :style="{height:start*rowHeight+'px'}" /></tr>
+        <tr v-for="s in rows" :key="s.id" :class="{ 'row-selected': selected.has(s.id) }"
+          @click="onRowClick($event, s)" @dblclick="open([s])" @contextmenu.prevent="onRight($event, s.id)"
+          @dragover="onRowDragOver" @drop="onRowDrop($event, s)">
+          <td class="controls" @dblclick.stop>
+            <n-checkbox :checked="selected.has(s.id)" @update:checked="store.toggleSelect(s.id)" @click.stop />
+            <button class="icon" :class="{starred:s.starred}" :aria-pressed="!!s.starred" :title="s.starred ? '取消星标' : '添加星标'" @click.stop="store.toggleStar(s)">
+              <Star :size="15" :fill="s.starred ? 'currentColor' : 'none'" />
+            </button>
+          </td>
+          <td class="site-name" :class="{ 'name-dead': s.status === 'dead' }" draggable="true" @dragstart="onSiteDragStart($event, s.id)">
             <div class="name-cell">
-              <SiteFavicon :path="s.faviconPath" />
-              <span class="name-text">{{ s.name }}</span>
+              <SiteFavicon :path="s.faviconPath" :name="s.name" />
+              <span class="name-text" :title="s.name"><SearchText :text="s.name" /></span>
             </div>
           </td>
-          <td class="muted link-cell">
-            <span class="link-text">{{ s.url }}</span>
-            <span v-if="hoverId === s.id" class="open-btn" title="打开链接" @click.stop="api.openLink(s.url)"><ExternalLink :size="12" /></span>
+          <td v-if="!layout.hidden.includes('url')" class="muted link-cell">
+            <button class="link-text" :title="s.url" @click.stop="$event.detail < 2 && open([s])" @dblclick.stop><SearchText :text="s.url" /></button>
           </td>
-          <td class="muted">{{ getCategoryName(s.categoryId) }}</td>
-          <td><span v-for="t in s.tags" :key="t" class="chip">{{ t }}</span></td>
-          <td><span class="status" :class="{ ok: s.status === 'ok', dead: s.status === 'dead', pending: s.status === 'unknown' }"><span class="dot"></span>{{ statusLabel(s.status) }}</span></td>
-          <td class="muted">{{ s.lastCheck ? new Date(s.lastCheck).toLocaleDateString() : '—' }}</td>
-          <td class="muted" :title="s.note">{{ s.note || '—' }}</td>
+          <td v-if="!layout.hidden.includes('category')" class="muted" :title="category(s)"><SearchText :text="category(s)" /></td>
+          <td v-if="!layout.hidden.includes('tags')" :title="s.tags.join('、')"><span v-for="t in s.tags" :key="t" class="chip"><SearchText :text="t" /></span></td>
+          <td v-if="!layout.hidden.includes('status')" :title="[s.checkReason, s.responseMs != null ? s.responseMs+' ms' : ''].filter(Boolean).join(' · ')">
+            <span class="status" :class="['ok','dead'].includes(s.status) ? s.status : 'pending'"><span class="dot" />{{ statusLabels[s.status] }}</span>
+          </td>
+          <td v-if="!layout.hidden.includes('lastCheck')" class="muted">{{ s.lastCheck ? new Date(s.lastCheck).toLocaleDateString() : '—' }}</td>
+          <td v-if="!layout.hidden.includes('note')" class="muted" :title="s.note"><SearchText :text="s.note || '—'" /></td>
         </tr>
+        <tr v-if="end < store.filteredSites.length" aria-hidden="true"><td class="spacer" :colspan="visible.length+1" :style="{height:(store.filteredSites.length-end)*rowHeight+'px'}" /></tr>
       </tbody>
     </table>
+    <n-modal :show="!!opening.length" preset="dialog" title="批量打开" positive-text="打开" negative-text="取消"
+      @positive-click="store.openSites(opening); opening = []" @update:show="opening = []">
+      即将在浏览器中打开 {{ opening.length }} 个网站。
+    </n-modal>
+    <n-modal v-model:show="removeOpen" preset="dialog" title="移除选中网站的标签" positive-text="移除" negative-text="取消" @positive-click="removeTags">
+      <n-select v-model:value="removing" multiple :options="removableTags.map(t => ({label:t,value:t}))" />
+    </n-modal>
+    <n-modal :show="!!detail" preset="dialog" title="网站信息" @update:show="detail = undefined">
+      <div v-if="detail" class="details">
+        <b>{{ detail.name }}</b>
+        <p>{{ detail.url }}</p>
+        <p>{{ detail.note }}</p>
+        <p>添加时间 {{ detail.createdAt ? new Date(detail.createdAt).toLocaleString() : '—' }}</p>
+        <p>修改时间 {{ detail.updatedAt ? new Date(detail.updatedAt).toLocaleString() : '—' }}</p>
+        <p>最近访问 {{ detail.lastVisit ? new Date(detail.lastVisit).toLocaleString() : '—' }} · {{ detail.visits || 0 }} 次</p>
+        <p>检测结果 {{ statusLabels[detail.status] }} {{ detail.checkReason }} {{ detail.responseMs != null ? detail.responseMs+' ms' : '' }}</p>
+      </div>
+    </n-modal>
     <div v-if="store.filteredSites.length === 0" class="empty-state">
       <FolderOpen :size="48" :stroke-width="1.5" class="empty-icon" />
       <b v-if="store.data.sites.length === 0">还没有网站</b>
@@ -162,12 +255,32 @@ function onRowDragOver(e: DragEvent) {
       <b v-else>当前筛选没有结果</b>
       <span class="hint" v-if="store.data.sites.length === 0">点击右上角「添加」开始归集你的链接</span>
       <span class="hint" v-else>试着切换分类、标签或清空搜索</span>
+      <n-button v-if="!store.data.sites.length" size="small" @click="emit('import')">导入现有书签</n-button>
     </div>
     <ContextMenu v-if="menu" :x="menu.x" :y="menu.y" @action="onAction" @close="menu = null" />
   </div>
 </template>
 
 <style scoped>
+.library { table-layout:fixed; }
+.library th { position:relative; height:46px; }
+.library td { height:var(--rh); padding-block:0; }
+.library td.spacer { border:none; padding:0; }
+.library .controls { padding-inline:6px; text-align:center; width:66px; white-space:nowrap; }
+.icon,.library .link-text { padding:0; height:24px; border:0; background:transparent; color:var(--text-2); }
+.icon { vertical-align:middle; margin-left:6px; width:20px; }
+.starred { color:var(--pending-txt); }
+.library .link-text { text-align:left; width:100%; border-radius:0; }
+.library .link-text:hover { text-decoration:underline; color:var(--primary); }
+.grip { position:absolute; top:20%; bottom:20%; right:0; width:7px; border-right:1px solid var(--border); cursor:col-resize; touch-action:none; }
+.grip:hover { border-color:var(--primary); }
+.column-menu { display:grid; gap:6px; min-width:140px; }
+.details { overflow-wrap:anywhere; line-height:2; }
+.batchbar { flex-wrap:wrap; margin-bottom:-46px; min-height:46px; padding:6px; gap:6px; }
+.library { margin-top:0; }
+.batchbar + .table-wrap .library thead { visibility:hidden; }
+.batchbar + .table-wrap .library th { height:46px; }
+
 .batchbar .batch-cancel { margin-left: auto; }
 .name-cell { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .name-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

@@ -21,13 +21,13 @@ async function mockInvoke(page: Page) {
           case 'load_data':
             return { version: 1, categories, sites, recycleBin, tags: [...new Set(sites.flatMap((s: any) => s.tags))] }
           case 'save_data': return undefined
-          case 'check_connectivity': return true
-          case 'check_site': return { status: 'ok', usedUrl: args.url }
-          case 'verify_site_webview': return { status: 'ok', usedUrl: args.url }
+          case 'check_connectivity_cmd': return true
+          case 'check_site_once_cmd': return { status: 'ok', usedUrl: args.url }
+          case 'verify_site_webview_cmd': return { status: 'ok', usedUrl: args.url }
           case 'get_settings': return { theme: 'system', zoom: 100, sidebarCollapsed: [], collapsedCategories: [] }
           case 'set_settings': return undefined
           case 'get_data_location': return { dir: '/tmp/test-data', isFallback: false }
-          case 'fetch_site_title': return 'test-site'
+          case 'fetch_site_title_cmd': return 'test-site'
           case 'export_md_to_file':
           case 'export_json_to_file':
           case 'export_bookmarks_html_to_file': return undefined
@@ -128,6 +128,7 @@ test('permanent delete from recycle bin', async ({ page }) => {
 
   // Permanent delete
   await page.getByRole('button', { name: '彻底删除', exact: true }).first().click()
+  await page.locator('.n-dialog').getByRole('button', { name:'彻底删除' }).click()
   await expect(page.getByText('回收站为空')).toBeVisible()
 })
 
@@ -158,11 +159,11 @@ test('check all updates status', async ({ page }) => {
   await addSite(page, 'B', 'https://b.dev')
 
   await page.click('[data-testid="btn-check-all"]')
-  // Mock resolves instantly, so wait for check to complete
-  await page.waitForTimeout(1000)
+  await expect(page.locator('tbody .status.ok')).toHaveCount(2)
+  await expect(page.getByRole('contentinfo')).not.toContainText('上次检测 —')
   // After check, status bar should show "上次检测" (not "—")
   await expect(page.getByRole('contentinfo')).toContainText('上次检测')
-  // Check button should be back to "检测全部"
+
   await expect(page.locator('[data-testid="btn-check-all"]')).toBeVisible()
 })
 

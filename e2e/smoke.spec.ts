@@ -29,11 +29,11 @@ async function mockInvoke(page: Page) {
             return { version: 1, categories, sites, recycleBin, tags: [...new Set(sites.flatMap((s: any) => s.tags))] }
           case 'save_data':
             return undefined
-          case 'check_connectivity':
+          case 'check_connectivity_cmd':
             return true
-          case 'check_site':
+          case 'check_site_once_cmd':
             return { status: Math.random() > 0.2 ? 'ok' : 'dead', usedUrl: args.url }
-          case 'verify_site_webview':
+          case 'verify_site_webview_cmd':
             return { status: 'ok', usedUrl: args.url }
           case 'get_settings':
             return { theme: 'system', zoom: 100, sidebarCollapsed: [], collapsedCategories: [] }

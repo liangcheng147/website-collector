@@ -1,0 +1,70 @@
+import { actionsFor } from './state'
+import { normalizeUrl } from '../utils/url'
+import { collectAllIds } from './tree'
+
+export const recycleActions = actionsFor({
+  restoreSite(siteId: string) { return this.restoreSites([siteId]) },
+
+  restoreSites(siteIds: string[], conflict: 'skip' | 'merge' | 'keep' = 'skip') {
+    const ids = new Set(siteIds)
+    const existing = new Map(this.data.sites.map(s => [normalizeUrl(s.url), s]))
+    const categories = new Set(collectAllIds(this.data.categories))
+    const skipped: string[] = []
+    let changed = false
+    this.data.recycleBin = this.data.recycleBin.filter(({ site }) => {
+      if (!ids.has(site.id)) return true
+      const key = normalizeUrl(site.url)
+      const duplicate = existing.get(key)
+      if (duplicate && conflict === 'skip') { skipped.push(site.id); return true }
+      if (duplicate && conflict === 'merge') {
+        duplicate.tags = [...new Set([...duplicate.tags, ...site.tags])]
+        duplicate.note = [...new Set([duplicate.note, site.note].filter(Boolean))].join('\n')
+        duplicate.starred ||= site.starred
+        duplicate.updatedAt = new Date().toISOString()
+      } else {
+        if (site.categoryId && !categories.has(site.categoryId)) site.categoryId = null
+        this.data.sites.push(site)
+        existing.set(key, site)
+      }
+      changed = true
+      return false
+    })
+    if (changed) void this.refreshTags()
+    return skipped
+  },
+
+  undoLast() {
+    const action = this.undo
+    this.undo = null
+    if (!action) return
+    if (action.kind === 'delete') {
+      if (this.restoreSites(action.ids).length) this.flash('重复项保留在回收站')
+    } else {
+      const categories = new Set(collectAllIds(this.data.categories))
+      const old = new Map(action.items)
+      for (const s of this.data.sites) {
+        if (!old.has(s.id)) continue
+        const id = old.get(s.id)
+        s.categoryId = id && categories.has(id) ? id : null
+      }
+      void this.persist()
+    }
+  },
+
+  permanentlyDelete(siteId: string) {
+    const idx = this.data.recycleBin.findIndex(t => t.site.id === siteId)
+    if (idx >= 0) { this.data.recycleBin.splice(idx, 1); this.persist() }
+  },
+
+  permanentlyDeleteSites(siteIds: string[]) {
+    const set = new Set(siteIds)
+    const before = this.data.recycleBin.length
+    this.data.recycleBin = this.data.recycleBin.filter(t => !set.has(t.site.id))
+    if (this.data.recycleBin.length !== before) this.persist()
+  },
+
+  emptyRecycle() {
+    this.data.recycleBin = []
+    this.persist()
+  },
+})

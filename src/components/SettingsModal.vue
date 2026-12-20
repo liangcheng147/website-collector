@@ -143,7 +143,14 @@ async function copyDiagnostics() {
 }
 
 /** 与 Rust `data::MAX_BACKUPS` 保持一致；保留策略在备份目录侧强制执行。 */
-const MAX_LOCAL_BACKUPS = 10
+const MAX_LOCAL_BACKUPS = computed(() => store.settings.backupLimit ?? 10)
+function clearVisits() {
+  dialog.warning({
+    title: '清除访问记录',
+    content: '将清除所有站点的访问次数和最近访问时间。已有备份不受影响。',
+    positiveText: '清除', negativeText: '取消', onPositiveClick: () => store.clearHistory(),
+  })
+}
 const backups = ref<BackupInfo[]>([])
 const backupBusy = ref(false)
 const backupMsg = ref('')
@@ -182,6 +189,7 @@ async function makeBackup() {
 }
 function askRestore(b: BackupInfo) {
   // 确认框打开期间也占用保护位，重复点击不会叠加多个对话框。
+  if (store.saving || store.saveError || store.checking || store.checkingConnection) { backupMsg.value = '请先完成检测和保存'; return }
   if (restoreBusy.value) return
   restoreBusy.value = true
   restoringPath.value = ''
@@ -289,16 +297,18 @@ function askRestore(b: BackupInfo) {
               <n-switch v-model:value="autoCheck" aria-labelledby="auto-check-label" />
               <span id="auto-check-label" @click="toggleAutoCheckSites">启用自动检查</span>
             </div>
-            <n-text class="group-hint" depth="3">当前版本仅保存偏好，定时调度将在后续版本接入。</n-text>
+            <n-text class="group-hint" depth="3">应用运行时按间隔自动检测全部站点。0 分钟关闭。连续两轮无法连接才标为失效。</n-text>
           </div>
           <div class="settings-group">
             <n-text class="group-title" depth="1" id="settings-interval-label">检查频率</n-text>
             <div class="slider-row">
               <n-text class="slider-bound" depth="3">0</n-text>
-              <n-slider v-model:value="checkInterval" :min="0" :max="120" :step="5" aria-labelledby="settings-interval-label" />
+              <n-slider :value="Math.min(120, checkInterval)" @update:value="v => checkInterval = v" :min="0" :max="120" :step="5" aria-labelledby="settings-interval-label" />
               <n-text class="slider-value">{{ store.settings.checkInterval }} 分钟</n-text>
             </div>
           </div>
+          <n-select :value="checkInterval" :options="[0, 15, 30, 60, 1440, 10080, 43200].map((v,i) => ({ value:v,label:['关闭','每 15 分钟','每 30 分钟','每小时','每天','每周','每 30 天'][i] }))" @update:value="v => checkInterval = v" />
+          <div class="switch-row"><n-switch :value="!!store.settings.staleOnly" @update:value="v => store.updateSettings({ staleOnly:v })" />仅检测未检查或超过 30 天的站点（所选除外）</div>
           <div class="settings-group">
             <n-text class="group-title" depth="1" id="settings-check-scope-label">默认范围</n-text>
             <n-select
@@ -349,6 +359,13 @@ function askRestore(b: BackupInfo) {
             <n-text class="group-hint" depth="3">
               备份保存在数据目录的 <code>backups/</code>，仅保留最近 {{ MAX_LOCAL_BACKUPS }} 份，超出自动删除最旧的一份。
             </n-text>
+            <n-text>每天首次修改已有收藏库前备份（UTC），保留 2 至 100 份</n-text>
+            <n-slider :value="MAX_LOCAL_BACKUPS" :min="2" :max="100" @update:value="v => store.updateSettings({ backupLimit: v })" />
+            <div class="switch-row">
+              <n-switch :value="store.settings.recordVisits !== false" @update:value="v => store.updateSettings({ recordVisits: v })" />
+              记录从归集打开的网站
+              <n-button size="small" @click="clearVisits">清除访问记录</n-button>
+            </div>
             <div class="backup-actions">
               <n-button size="small" type="primary" :loading="backupBusy" data-testid="btn-create-backup" @click="makeBackup">立即备份</n-button>
               <n-button

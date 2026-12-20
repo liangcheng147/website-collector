@@ -11,6 +11,12 @@ const props = defineProps<{ x: number; y: number; items?: { kind: string; label:
 type Item = { kind: string; label: string; danger?: boolean; icon?: () => ReturnType<typeof h> }
 
 const defaultItems: Item[] = [
+  { kind: 'open', label: '在浏览器中打开', icon: () => h(Play, { size:14 }) },
+  { kind: 'copy', label: '复制网址' },
+  { kind: 'name', label: '复制名称' },
+  { kind: 'md', label: '复制为 Markdown' },
+  { kind: 'star', label: '切换星标' },
+  { kind: 'detail', label: '网站信息' },
   { kind: 'check', label: '检测所选', icon: () => h(Play, { size: 14 }) },
   { kind: 'move', label: '移动分类…', icon: () => h(FolderInput, { size: 14 }) },
   { kind: 'tag', label: '添加标签…', icon: () => h(Tag, { size: 14 }) },
@@ -32,7 +38,7 @@ const pos = ref({ x: props.x, y: props.y })
 
 function onSelect(key: string | number) {
   emit('action', String(key))
-  store.clearSelection()
+  if (!props.items && !['remove', 'detail', 'edit'].includes(String(key))) store.clearSelection()
 }
 
 function onUpdateShow(show: boolean) {

@@ -11,10 +11,20 @@ const dialog = useDialog()
 const list = () => store.trashedSites.map((t: TrashedSite) => t.site.id)
 const sel = useSelection(list)
 const someSelected = computed(() => sel.selected.value.length > 0 && !sel.allSelected.value)
-function restore() { store.restoreSites([...sel.selected.value]); sel.clear() }
+function restore(ids: string[]) {
+  const conflicts = store.restoreSites(ids)
+  sel.clear()
+  if (!conflicts.length) return
+  dialog.warning({
+    title: '恢复时发现相同网址',
+    content: `已恢复 ${ids.length - conflicts.length} 条，另有 ${conflicts.length} 条重复。可合并备注和标签、保留两条，或关闭并留在回收站。`,
+    positiveText: '合并备注和标签', negativeText: '保留两条',
+    onPositiveClick: () => { store.restoreSites(conflicts, 'merge') },
+    onNegativeClick: () => { store.restoreSites(conflicts, 'keep') },
+  })
+}
 const selIds = () => [...sel.selected.value]
-function askDelete() {
-  const ids = selIds()
+function askDelete(ids: string[]) {
   if (!ids.length) return
   dialog.error({
     title: '彻底删除',
@@ -40,8 +50,8 @@ function askEmpty() {
   <div>
     <div v-if="sel.selected.value.length" class="batchbar">
       <b>已选 {{ sel.selected.value.length }} 项</b>
-      <n-button size="small" @click="restore"><Undo2 :size="14" /> 恢复所选</n-button>
-      <n-button size="small" type="error" @click="askDelete"><X :size="14" /> 彻底删除所选</n-button>
+      <n-button size="small" @click="restore(selIds())"><Undo2 :size="14" /> 恢复所选</n-button>
+      <n-button size="small" type="error" @click="askDelete(selIds())"><X :size="14" /> 彻底删除所选</n-button>
       <n-button size="small" class="batch-cancel" @click="sel.clear()"><X :size="14" /> 取消选择</n-button>
     </div>
     <div v-else class="batchbar">
@@ -62,8 +72,8 @@ function askEmpty() {
           <td class="muted">{{ t.site.url }}</td>
           <td class="muted">{{ t.deletedAt.slice(0, 10) }}</td>
           <td>
-            <n-button size="small" @click.stop="store.restoreSite(t.site.id)">恢复</n-button>
-            <n-button size="small" type="error" @click.stop="store.permanentlyDelete(t.site.id)">彻底删除</n-button>
+            <n-button size="small" @click.stop="restore([t.site.id])">恢复</n-button>
+            <n-button size="small" type="error" @click.stop="askDelete([t.site.id])">彻底删除</n-button>
           </td>
         </tr>
       </tbody>

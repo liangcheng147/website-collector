@@ -1,8 +1,9 @@
 // @vitest-environment happy-dom
 import { setActivePinia, createPinia } from 'pinia'
 import { describe, it, expect, beforeEach, vi } from 'vitest'
-import { useAppStore, UNCATEGORIZED_ID, summarizeImport, resolveScopeIds } from './app'
+import { useAppStore, UNCATEGORIZED_ID, resolveScopeIds } from './app'
 vi.mock('../api', () => ({
+  openLink: vi.fn().mockResolvedValue(undefined),
   saveData: vi.fn().mockResolvedValue(undefined),
   loadData: vi.fn().mockResolvedValue(undefined),
   checkConnectivity: vi.fn().mockResolvedValue(true),
@@ -40,6 +41,82 @@ describe('app store', () => {
     setActivePinia(createPinia())
     baseData = makeData()
     vi.clearAllMocks()
+  })
+
+  it('tracks only successful opens and respects privacy and clearing', async () => {
+    const s = useAppStore()
+    s.data = baseData
+    const site = s.data.sites[1]
+    s.toggleStar(site)
+    expect(s.filteredSites[0].id).toBe('b')
+    await s.openSites([site])
+    s.settings.recordVisits = false
+    await s.openSites([site])
+    expect(site.visits).toBe(1)
+    s.view = { kind:'recent' }
+    expect(s.filteredSites).toHaveLength(1)
+    s.clearHistory()
+    expect(s.filteredSites).toHaveLength(0)
+  })
+
+  it('never saves the initial empty state after a read failure', async () => {
+    const s = useAppStore()
+    vi.mocked(api.loadData).mockRejectedValueOnce(new Error('JSON'))
+    await s.init()
+    expect(s.loadError).toContain('JSON')
+    await s.persist()
+    expect(api.saveData).not.toHaveBeenCalled()
+  })
+
+  it('serializes pending writes and saves the latest revision', async () => {
+    const s = useAppStore()
+    s.data = baseData
+    let finish!: () => void
+    const first = new Promise<void>(resolve => { finish = resolve })
+    vi.mocked(api.saveData).mockImplementationOnce(() => first)
+    const pending = s.persist()
+    await Promise.resolve()
+    s.updateSite('a', { note: 'first edit' })
+    s.updateSite('a', { note: 'second edit' })
+    expect(api.saveData).toHaveBeenCalledTimes(1)
+    finish()
+    await pending
+    expect(api.saveData).toHaveBeenCalledTimes(2)
+    expect(vi.mocked(api.saveData).mock.calls[1][0].sites[0].note).toBe('second edit')
+    expect(s.saving).toBe(false)
+  })
+
+  it('keeps a failed write visible until retry', async () => {
+    const s = useAppStore()
+    vi.mocked(api.saveData).mockRejectedValueOnce(new Error('disk'))
+    await s.persist()
+    expect(s.saveError).toContain('disk')
+    await s.persist()
+    expect(s.saveError).toBe('')
+  })
+
+  it('does not apply results to a changed URL', async () => {
+    const s = useAppStore()
+    s.data = baseData
+    const run = s.checkSiteWithVerify(s.data.sites[1])
+    s.updateSite('b', {url:'https://changed.dev'})
+    await run
+    expect(s.data.sites[1]).toMatchObject({status:'unknown',lastCheck:null})
+  })
+
+  it('undoes moves and deletes without losing notes on restore conflicts', () => {
+    const s = useAppStore()
+    s.data = baseData
+    s.moveSites(['a'],null)
+    s.undoLast()
+    expect(s.data.sites[0].categoryId).toBe('c1')
+    s.deleteSites(['a'])
+    s.undoLast()
+    expect(s.data.sites).toHaveLength(3)
+    s.data.recycleBin.push({site:{...s.data.sites[0],id:'old',note:'unique'},deletedAt:''})
+    expect(s.restoreSites(['old'])).toEqual(['old'])
+    s.restoreSites(['old'],'merge')
+    expect(s.data.sites[0].note).toBe('unique')
   })
 
   it('all view returns all sites', () => {
@@ -153,13 +230,13 @@ describe('app store', () => {
     expect(s.data.sites[0].note).toBe('新备注')
   })
 
-  it('search ignores note', () => {
+  it('search matches notes and category across words', () => {
     const s = useAppStore()
     s.data = baseData
     s.data.sites[0].note = '绝密内部关键词'
     s.view = { kind: 'all' }
-    s.search = '绝密内部关键词'
-    expect(s.filteredSites).toHaveLength(0)
+    s.search = '绝密内部关键词 开发'
+    expect(s.filteredSites.map(site => site.id)).toEqual(['a'])
   })
 
   it('updateSettings persists and applies', async () => {
@@ -410,6 +487,8 @@ describe('app store', () => {
     vi.mocked(api.checkSiteOnce).mockResolvedValue({ status: 'dead', usedUrl: 'https://x.dev' })
     vi.mocked(api.verifySiteWebview).mockResolvedValue({ status: 'dead', usedUrl: 'https://x.dev' })
     await s.checkAll()
+    expect(s.data.sites.every(x => x.status === 'error')).toBe(true)
+    await s.checkAll()
     expect(s.data.sites.every(x => x.status === 'dead')).toBe(true)
     expect(s.progress.done).toBe(s.progress.total)
     expect(s.checking).toBe(false)
@@ -581,6 +660,17 @@ describe('app store', () => {
     s.data.categories[0].children[0].children.push({ id: 'c3', name: 'C', children: [] })
     s.moveCategory('c1', 'c3') // c3 已是第 3 层（depth 2），不能再作为父
     expect(s.data.categories.some(c => c.id === 'c1')).toBe(true)
+  })
+
+  it('keeps the source intact for a missing target or an overly deep subtree', () => {
+    const s = useAppStore()
+    s.data = baseData
+    s.data.categories.push({ id: 'other', name: '工具', children: [{ id: 'nested', name: '子级', children: [] }] })
+    const before = JSON.stringify(s.data.categories)
+    s.moveCategory('c1', 'gone')
+    expect(JSON.stringify(s.data.categories)).toBe(before)
+    s.moveCategory('c1', 'nested')
+    expect(JSON.stringify(s.data.categories)).toBe(before)
   })
 
   it('categoryCounts counts descendants', () => {
@@ -1071,23 +1161,6 @@ describe('app store', () => {
     expect(s.data.tags).toContain('重复')
   })
 
-  it('summarizeImport counts added, merged and leftover duplicates', () => {
-    const before: AppData = {
-      version: 1, categories: [], tags: [],
-      sites: [{ id: '1', name: 'A', url: 'https://a.dev', categoryId: null, tags: [], status: 'ok', lastCheck: null, note: '' }],
-      recycleBin: [],
-    }
-    const after: AppData = {
-      version: 1, categories: [], tags: [],
-      sites: [
-        { id: '1', name: 'A', url: 'https://a.dev/', categoryId: null, tags: [], status: 'ok', lastCheck: null, note: '' },
-        { id: '2', name: 'B', url: 'https://b.dev', categoryId: null, tags: [], status: 'ok', lastCheck: null, note: '' },
-        { id: '3', name: 'B2', url: 'https://b.dev', categoryId: null, tags: [], status: 'ok', lastCheck: null, note: '' },
-      ],
-      recycleBin: [],
-    }
-    expect(summarizeImport(before, after)).toEqual({ added: 1, merged: 1, duplicates: 1 })
-  })
 
   it('isDuplicateUrl excludes given id', () => {
     const s = useAppStore()
@@ -1114,7 +1187,7 @@ describe('app store', () => {
     s.persist = async () => {}
     s.restoreSite('a')
     expect(s.data.sites.find(x => x.id === 'a')).to.equal(undefined)
-    expect(s.data.recycleBin.find(x => x.site.id === 'a')).to.equal(undefined)
+    expect(s.data.recycleBin.find(x => x.site.id === 'a')).toBeDefined()
   })
 
   it('toggleSort cycles and orders filteredSites', () => {

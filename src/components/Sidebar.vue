@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import { NDropdown } from 'naive-ui'
-import { AlertTriangle, Trash2, Layers, Inbox, Plus, Ellipsis, ChevronRight, ChevronDown } from 'lucide-vue-next'
+import { AlertTriangle, Trash2, Layers, Inbox, Star, History, Plus, Ellipsis, ChevronRight, ChevronDown } from 'lucide-vue-next'
 import { useAppStore, UNCATEGORIZED_ID } from '../store/app'
 import type { View } from '../types'
 import CategoryNode from './CategoryNode.vue'
@@ -83,6 +83,11 @@ function created(id: string) {
   setView('category', id)
   showAdd.value = false
 }
+const views = [
+  { key:'recent', label:'最近访问' }, { key:'frequent', label:'经常访问' },
+  { key:'new', label:'最近添加' }, { key:'idle', label:'90 天未访问' },
+] as const
+const activity = computed(() => views.find(v => v.key === store.view.kind))
 const limit = 6
 const expanded = ref(false)
 const rankedTags = computed(() => {
@@ -115,6 +120,12 @@ const visibleTags = computed(() => {
       </button>
     </div>
     <div class="sidebar-scroll">
+      <button class="side-row" :class="{active: store.view.kind === 'stars'}" @click="setView('stars')">
+        <Star :size="16" />星标收藏<span class="cnt">{{ store.data.sites.filter(s => s.starred).length }}</span>
+      </button>
+      <n-dropdown trigger="click" :options="[...views]" @select="key => setView(key)">
+        <button class="side-row" :class="{active:activity}"><History :size="16" />{{ activity?.label ?? '访问与添加' }}<ChevronDown class="cnt" :size="13" /></button>
+      </n-dropdown>
       <div class="group-head">
         <button class="group-label" :aria-expanded="!isCollapsed('分类')" @click="toggleGroup('分类')">
           <ChevronRight v-if="isCollapsed('分类')" :size="13" /><ChevronDown v-else :size="13" />我的分类

@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { useSchedule } from './composables/useSchedule'
+import { computed, defineAsyncComponent, onMounted, onUnmounted, ref } from 'vue'
 import { NConfigProvider, NDialogProvider, NMessageProvider, darkTheme, zhCN, dateZhCN } from 'naive-ui'
 import { useAppStore, UNCATEGORIZED_ID } from './store/app'
 import { resolveTheme, buildThemeOverrides } from './theme'
@@ -10,12 +11,12 @@ import SiteTable from './components/SiteTable.vue'
 import StatusBar from './components/StatusBar.vue'
 import RecycleView from './components/RecycleView.vue'
 import AddEditModal from './components/AddEditModal.vue'
-import ImportExportModal from './components/ImportExportModal.vue'
-import SettingsModal from './components/SettingsModal.vue'
+const ImportExportModal = defineAsyncComponent(() => import('./components/ImportExportModal.vue'))
+const SettingsModal = defineAsyncComponent(() => import('./components/SettingsModal.vue'))
 import PickCategoryModal from './components/PickCategoryModal.vue'
 import AddTagsModal from './components/AddTagsModal.vue'
 import DeadCleanupModal from './components/DeadCleanupModal.vue'
-import ManageView from './components/ManageView.vue'
+const ManageView = defineAsyncComponent(() => import('./components/ManageView.vue'))
 import CommandPalette from './components/CommandPalette.vue'
 import type { Site, View } from './types'
 import { checkForUpdate } from './updater'
@@ -26,9 +27,11 @@ import {
 } from './composables/useSidebarResize'
 
 const store = useAppStore()
+useSchedule()
 // 与 store.applyAppearance 读同一个 resolveTheme，保证 data-theme 与 Naive 主题一致
 const theme = computed(() => resolveTheme(store.settings))
 const themeOverrides = computed(() => buildThemeOverrides(theme.value.palette, theme.value.dark))
+const loading = ref(true)
 const modal = ref<'' | 'add' | 'import' | 'settings'>('')
 const editing = ref<Site | undefined>()
 const modalDefaultCategoryId = ref<string | null>(null)
@@ -64,6 +67,15 @@ function onKey(e: KeyboardEvent) {
   store.clearSelection()
 }
 function onGlobalKey(e: KeyboardEvent) {
+  if (loading.value || store.loadError || modal.value === 'import') return
+  if ((e.ctrlKey || e.metaKey) && !modal.value && !paletteOpen.value && !document.querySelector('.n-modal')) {
+    if (e.key.toLowerCase() === 'n') { e.preventDefault(); openAdd(); return }
+    if (e.key.toLowerCase() === 'f') {
+      e.preventDefault()
+      document.querySelector<HTMLInputElement>('[data-testid="search-input"] input')?.focus()
+      return
+    }
+  }
   // Ctrl+K / Cmd+K 全局可用：焦点在输入框内也照常打开（浏览器默认行为被拦下）
   if ((e.ctrlKey || e.metaKey) && (e.key === 'k' || e.key === 'K')) {
     e.preventDefault()
@@ -75,6 +87,7 @@ function onGlobalKey(e: KeyboardEvent) {
 onMounted(async () => {
   document.addEventListener('keydown', onGlobalKey)
   await store.init()
+  loading.value = false
   if (store.settings.autoCheckUpdate) {
     const res = await checkForUpdate()
     if (res.ok && res.update) store.flash(`发现新版本 v${res.update.version}，请到设置 → 关于中更新`, 6000)
@@ -98,14 +111,18 @@ onUnmounted(() => document.removeEventListener('keydown', onGlobalKey))
       <n-message-provider>
         <div class="app">
           <TitleBar />
-          <TopBar @add="openAdd" @import-export="modal = 'import'" @settings="modal = 'settings'" @cancel-check="store.cancelCheck" @check-scope="(scope) => store.checkByScope(scope)" @manage="manage = true" />
+          <TopBar v-if="!loading && !store.loadError" @add="openAdd" @import-export="modal = 'import'" @settings="modal = 'settings'" @cancel-check="store.cancelCheck" @check-scope="(scope) => store.checkByScope(scope)" @manage="manage = true" />
           <div class="body" :style="{ gridTemplateColumns: sidebarWidth + 'px 1fr' }">
-            <ManageView v-if="manage" @back="manage = false" @dead-cleanup="deadCleanup = true" />
+            <div v-if="loading" role="status" class="load-error">正在读取收藏…</div>
+            <div v-else-if="store.loadError" role="alert" class="load-error">读取失败，已停止写入。{{ store.loadError }}
+              <button @click="store.init()">重试</button><button @click="modal = 'settings'">从设置恢复备份</button>
+            </div>
+            <ManageView v-else-if="manage" @back="manage = false" @dead-cleanup="deadCleanup = true" />
             <template v-else>
               <Sidebar @manage="manage = true" />
               <main class="content">
                 <RecycleView v-if="store.view.kind === 'recycle'" />
-                <SiteTable v-else @edit="openEdit" @check-site="(ids: string[]) => ids.length === 1 ? store.checkOne(ids[0]) : store.checkSelected()" @move="pickIds = $event" @tag="tagIds = $event" @cleanup="deadCleanup = true" />
+                <SiteTable v-else @import="modal = 'import'" @edit="openEdit" @check-site="(ids: string[]) => ids.length === 1 ? store.checkOne(ids[0]) : store.checkSelected(ids)" @move="pickIds = $event" @tag="tagIds = $event" @cleanup="deadCleanup = true" />
               </main>
               <div
                 class="sidebar-resizer"
@@ -150,6 +167,7 @@ onUnmounted(() => document.removeEventListener('keydown', onGlobalKey))
 </template>
 
 <style scoped>
+.load-error { grid-column:1/-1; padding:24px; }
 .body { position: relative; flex: 1; min-height: 0; display: grid; }
 .body > * { min-height: 0; }
 .content { overflow: auto; padding: 12px; background: var(--bg); }

@@ -14,6 +14,7 @@ export function faviconDataUrl(path: string): Promise<string | null> {
     cache.delete(path)
     return null
   })
+  if (cache.size >= 256) cache.delete(cache.keys().next().value!)
   cache.set(path, task)
   return task
 }

@@ -21,6 +21,17 @@ describe('TopBar 检测范围', () => {
     return w.findAllComponents(NSelect).find((c) => c.attributes('data-testid') === 'check-scope')!
   }
 
+  it('空搜索框失焦时保留最近搜索', async () => {
+    const key = 'collector-search-history'
+    localStorage.setItem(key, JSON.stringify(['Vue']))
+    const wrapper = mount(TopBar)
+    const input = wrapper.get('input')
+    await input.trigger('blur')
+    expect(localStorage.getItem(key)).toBe(JSON.stringify(['Vue']))
+    wrapper.unmount()
+    localStorage.removeItem(key)
+  })
+
   it('下拉显示并持久化当前检测范围', async () => {
     const store = useAppStore()
     store.settings.checkScope = 'all'
