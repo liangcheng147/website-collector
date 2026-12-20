@@ -102,7 +102,7 @@ onUnmounted(() => document.removeEventListener('keydown', onGlobalKey))
           <div class="body" :style="{ gridTemplateColumns: sidebarWidth + 'px 1fr' }">
             <ManageView v-if="manage" @back="manage = false" @dead-cleanup="deadCleanup = true" />
             <template v-else>
-              <Sidebar />
+              <Sidebar @manage="manage = true" />
               <main class="content">
                 <RecycleView v-if="store.view.kind === 'recycle'" />
                 <SiteTable v-else @edit="openEdit" @check-site="(ids: string[]) => ids.length === 1 ? store.checkOne(ids[0]) : store.checkSelected()" @move="pickIds = $event" @tag="tagIds = $event" @cleanup="deadCleanup = true" />
@@ -150,7 +150,7 @@ onUnmounted(() => document.removeEventListener('keydown', onGlobalKey))
 </template>
 
 <style scoped>
-.body { position: relative; flex: 1; min-height: 0; display: grid; grid-template-columns: 170px 1fr; }
+.body { position: relative; flex: 1; min-height: 0; display: grid; }
 .body > * { min-height: 0; }
 .content { overflow: auto; padding: 12px; background: var(--bg); }
 

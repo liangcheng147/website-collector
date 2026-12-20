@@ -2,7 +2,7 @@ import { onUnmounted, ref } from 'vue'
 
 export const SIDEBAR_MIN_WIDTH = 160
 export const SIDEBAR_MAX_WIDTH = 360
-export const SIDEBAR_DEFAULT_WIDTH = 170
+export const SIDEBAR_DEFAULT_WIDTH = 190
 export const SIDEBAR_WIDTH_STORAGE_KEY = 'site-collector-sidebar-width'
 const KEYBOARD_STEP = 10
 

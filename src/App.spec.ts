@@ -151,22 +151,22 @@ describe('App 侧栏宽度拖动', () => {
     localStorage.clear()
   })
 
-  it('默认渲染 170px 与可访问的分割线', async () => {
+  it('默认渲染 190px 与可访问的分割线', async () => {
     await mountAttached()
-    expect(bodyEl().style.gridTemplateColumns).toBe('170px 1fr')
+    expect(bodyEl().style.gridTemplateColumns).toBe('190px 1fr')
     const handle = resizer()
     expect(handle).not.toBeNull()
     expect(handle.getAttribute('role')).toBe('separator')
     expect(handle.getAttribute('aria-orientation')).toBe('vertical')
     expect(handle.getAttribute('aria-valuemin')).toBe('160')
     expect(handle.getAttribute('aria-valuemax')).toBe('360')
-    expect(handle.getAttribute('aria-valuenow')).toBe('170')
+    expect(handle.getAttribute('aria-valuenow')).toBe('190')
     expect(handle.getAttribute('tabindex')).toBe('0')
   })
 
   it('拖动更新列宽，松手写入 localStorage', async () => {
     await mountAttached()
-    resizer().dispatchEvent(pointer('pointerdown', 170))
+    resizer().dispatchEvent(pointer('pointerdown', 190))
     document.dispatchEvent(pointer('pointermove', 260))
     await nextTick()
     expect(bodyEl().style.gridTemplateColumns).toBe('260px 1fr')
@@ -177,7 +177,7 @@ describe('App 侧栏宽度拖动', () => {
 
   it('拖动越界被限制在 160–360', async () => {
     await mountAttached()
-    resizer().dispatchEvent(pointer('pointerdown', 170))
+    resizer().dispatchEvent(pointer('pointerdown', 190))
     document.dispatchEvent(pointer('pointermove', 5000))
     await nextTick()
     expect(bodyEl().style.gridTemplateColumns).toBe(`${SIDEBAR_MAX_WIDTH}px 1fr`)
@@ -189,24 +189,24 @@ describe('App 侧栏宽度拖动', () => {
 
   it('双击复位为默认宽度', async () => {
     await mountAttached()
-    resizer().dispatchEvent(pointer('pointerdown', 170))
+    resizer().dispatchEvent(pointer('pointerdown', 190))
     document.dispatchEvent(pointer('pointermove', 300))
     document.dispatchEvent(pointer('pointerup', 300))
     await nextTick()
     resizer().dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))
     await nextTick()
     expect(bodyEl().style.gridTemplateColumns).toBe(`${SIDEBAR_DEFAULT_WIDTH}px 1fr`)
-    expect(localStorage.getItem(SIDEBAR_WIDTH_STORAGE_KEY)).toBe('170')
+    expect(localStorage.getItem(SIDEBAR_WIDTH_STORAGE_KEY)).toBe('190')
   })
 
   it('键盘 → 加宽、Home 复位', async () => {
     await mountAttached()
     resizer().dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))
     await nextTick()
-    expect(bodyEl().style.gridTemplateColumns).toBe('180px 1fr')
+    expect(bodyEl().style.gridTemplateColumns).toBe('200px 1fr')
     resizer().dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true }))
     await nextTick()
-    expect(bodyEl().style.gridTemplateColumns).toBe('170px 1fr')
+    expect(bodyEl().style.gridTemplateColumns).toBe('190px 1fr')
   })
 
   it('挂载时恢复持久化宽度', async () => {
@@ -220,10 +220,10 @@ describe('App 侧栏宽度拖动', () => {
     await mountAttached()
     // App 挂载时 store 会用 getSettings 结果覆盖 settings，所以挂载后再改 zoom。
     store.settings.zoom = 150
-    resizer().dispatchEvent(pointer('pointerdown', 170))
-    document.dispatchEvent(pointer('pointermove', 260))
+    resizer().dispatchEvent(pointer('pointerdown', 190))
+    document.dispatchEvent(pointer('pointermove', 280))
     await nextTick()
-    expect(bodyEl().style.gridTemplateColumns).toBe('230px 1fr') // 170 + 90 / 1.5
-    document.dispatchEvent(pointer('pointerup', 260))
+    expect(bodyEl().style.gridTemplateColumns).toBe('250px 1fr') // 190 + 90 / 1.5
+    document.dispatchEvent(pointer('pointerup', 280))
   })
 })

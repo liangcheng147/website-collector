@@ -115,15 +115,10 @@ test('switch between views preserves state', async ({ page }) => {
 })
 
 test('collapse and expand sidebar groups', async ({ page }) => {
-  const groupLabel = page.getByRole('complementary').getByText('分类', { exact: true })
-  // Initially categories visible
-  await expect(sidebarRow(page, '全部')).toBeVisible()
-
-  // Collapse 分类 group
+  const groupLabel = page.getByRole('button', { name: '我的分类' })
   await groupLabel.click()
-  await expect(sidebarRow(page, '全部')).toBeHidden()
-
-  // Expand again
-  await groupLabel.click()
+  await expect(sidebarRow(page, '开发')).toBeHidden()
   await expect(sidebarRow(page, '全部')).toBeVisible()
+  await groupLabel.click()
+  await expect(sidebarRow(page, '开发')).toBeVisible()
 })

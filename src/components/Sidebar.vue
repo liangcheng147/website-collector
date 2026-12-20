@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { ref } from 'vue'
-import { NButton, NText } from 'naive-ui'
-import { AlertTriangle, Trash2, UnfoldVertical, FoldVertical, ChevronRight, ChevronDown } from 'lucide-vue-next'
+import { computed, ref } from 'vue'
+import { NDropdown } from 'naive-ui'
+import { AlertTriangle, Trash2, Layers, Inbox, Plus, Ellipsis, ChevronRight, ChevronDown } from 'lucide-vue-next'
 import { useAppStore, UNCATEGORIZED_ID } from '../store/app'
 import type { View } from '../types'
 import CategoryNode from './CategoryNode.vue'
@@ -67,69 +67,92 @@ function onTagDrop(e: DragEvent, t: string) {
     store.addTagsToSites(raw.split(','), [t])
   }
 }
+const emit = defineEmits(['manage'])
+const actions = [
+  { label: '展开全部', key: 'expand' }, { label: '收起全部', key: 'collapse' },
+  { label: '分类管理', key: 'manage' },
+]
+function categoryAction(key: string) {
+  if (key === 'manage') { emit('manage'); return }
+  if (isCollapsed('分类')) toggleGroup('分类')
+  if (key === 'expand') store.expandAllCategories()
+  else store.collapseAllCategories()
+}
+function created(id: string) {
+  if (isCollapsed('分类')) toggleGroup('分类')
+  setView('category', id)
+  showAdd.value = false
+}
+const limit = 6
+const expanded = ref(false)
+const rankedTags = computed(() => {
+  const counts = new Map<string, number>()
+  for (const site of store.data.sites)
+    for (const tag of site.tags) counts.set(tag, (counts.get(tag) ?? 0) + 1)
+  return [...store.data.tags].sort((a, b) => (counts.get(b) ?? 0) - (counts.get(a) ?? 0))
+})
+const visibleTags = computed(() => {
+  const tags = rankedTags.value
+  if (expanded.value || tags.length <= limit) return tags
+  const visible = tags.slice(0, limit)
+  const active = store.view.kind === 'tag' && store.view.id
+  if (active && tags.includes(active) && !visible.includes(active)) visible[limit - 1] = active
+  return visible
+})
 </script>
 
 <template>
   <aside class="sidebar">
+    <div class="sidebar-top">
+      <button class="side-row" :class="{ active: store.view.kind === 'all', 'drop-over': allDrop }"
+        @click="setView('all')" @contextmenu.prevent="onAllMenu"
+        @dragover="onAllDragOver" @dragleave="allDrop = false" @drop="onAllDrop">
+        <Layers :size="16" />全部网站<span class="cnt">{{ store.data.sites.length }}</span>
+      </button>
+      <button class="side-row" :class="{ active: store.view.kind === 'category' && store.view.id === UNCATEGORIZED_ID, 'drop-over': uncatDrop }"
+        @click="setView('category', UNCATEGORIZED_ID)" @dragover="onUncatDragOver" @dragleave="uncatDrop = false" @drop="onUncatDrop">
+        <Inbox :size="16" />未分类<span class="cnt">{{ store.uncategorizedCount }}</span>
+      </button>
+    </div>
     <div class="sidebar-scroll">
-      <div class="group-card">
-      <n-text class="group-label" tag="div" @click="toggleGroup('分类')">分类 <span class="caret"><ChevronRight v-if="isCollapsed('分类')" :size="12" /><ChevronDown v-else :size="12" /></span>
-        <span class="group-actions">
-          <n-button class="group-btn" attr-type="button" size="tiny" title="展开全部" @click.stop="store.expandAllCategories()"><UnfoldVertical :size="12" /></n-button>
-          <n-button class="group-btn" attr-type="button" size="tiny" title="收起全部" @click.stop="store.collapseAllCategories()"><FoldVertical :size="12" /></n-button>
-        </span>
-      </n-text>
+      <div class="group-head">
+        <button class="group-label" :aria-expanded="!isCollapsed('分类')" @click="toggleGroup('分类')">
+          <ChevronRight v-if="isCollapsed('分类')" :size="13" /><ChevronDown v-else :size="13" />我的分类
+        </button>
+        <button class="group-btn" title="新建分类" aria-label="新建分类" @click="showAdd = true"><Plus :size="16" /></button>
+        <n-dropdown trigger="click" :options="actions" @select="categoryAction">
+          <button class="group-btn" title="分类操作" aria-label="分类操作"><Ellipsis :size="16" /></button>
+        </n-dropdown>
+      </div>
       <template v-if="!isCollapsed('分类')">
-        <div class="side-row" :class="{ active: store.view.kind === 'all', 'drop-over': allDrop }" @click="setView('all')" @contextmenu.prevent="onAllMenu"
-          @dragover="onAllDragOver" @dragleave="allDrop = false" @drop="onAllDrop">
-          全部 <span class="cnt">{{ store.data.sites.length }}</span>
-        </div>
         <CategoryNode v-for="c in store.data.categories" :key="c.id" :cat="c" :depth="0" />
-        <div class="side-row" :class="{ active: store.view.kind === 'category' && store.view.id === UNCATEGORIZED_ID, 'drop-over': uncatDrop }" @click="setView('category', UNCATEGORIZED_ID)" @dragover="onUncatDragOver" @dragleave="uncatDrop = false" @drop="onUncatDrop">
-          未分类 <span class="cnt">{{ store.uncategorizedCount }}</span>
-        </div>
       </template>
-      </div>
-    </div>
-    <div class="sidebar-fixed">
-      <div class="group-card">
-      <n-text class="group-label" tag="div">视图</n-text>
-      <div class="side-row dead" :class="{ active: store.view.kind === 'dead' }" @click="setView('dead')"><AlertTriangle :size="14" /> 失效 <span class="cnt">{{ store.deadCount }}</span></div>
-      </div>
-      <div class="group-card">
-      <n-text class="group-label" tag="div" @click="toggleGroup('标签')">标签 <span class="caret"><ChevronRight v-if="isCollapsed('标签')" :size="12" /><ChevronDown v-else :size="12" /></span></n-text>
-      <template v-if="!isCollapsed('标签')">
-        <div class="tag-scroll">
-          <div v-for="t in store.data.tags" :key="t" class="side-row"
+      <div class="sidebar-tags">
+        <button class="group-label" :aria-expanded="!isCollapsed('标签')" @click="toggleGroup('标签')">
+          <ChevronRight v-if="isCollapsed('标签')" :size="13" /><ChevronDown v-else :size="13" />标签
+          <span>{{ store.data.tags.length }}</span>
+        </button>
+        <div v-if="!isCollapsed('标签')" class="tag-list">
+          <button v-for="t in visibleTags" :key="t" :title="t" class="tag-chip"
             :class="{ active: store.view.kind === 'tag' && store.view.id === t, 'drop-over': tagDrop === t }"
-            @click="setView('tag', t)"
-            draggable="true"
-            @dragstart="onTagDragStart($event, t)"
-            @dragover="onTagDragOver($event, t)"
-            @dragleave="tagDrop = null"
-            @drop="onTagDrop($event, t)">
-            # {{ t }}
-          </div>
+            draggable="true" @click="setView('tag', t)" @dragstart="onTagDragStart($event, t)"
+            @dragover="onTagDragOver($event, t)" @dragleave="tagDrop = null" @drop="onTagDrop($event, t)">
+            {{ t }}
+          </button>
+          <button v-if="store.data.tags.length > limit" class="tag-more" :aria-expanded="expanded" @click="expanded = !expanded">
+            {{ expanded ? '收起' : '更多 +' + (store.data.tags.length - limit) }}
+          </button>
         </div>
-      </template>
-      </div>
-      <div class="group-card">
-      <n-text class="group-label" tag="div">系统</n-text>
-      <div class="side-row trash" :class="{ active: store.view.kind === 'recycle' }" @click="setView('recycle')"><Trash2 :size="14" /> 回收站 <span class="cnt">{{ store.trashedSites.length }}</span></div>
       </div>
     </div>
-    <AddCategoryModal v-if="showAdd" :parent-id="null" @created="setView('category', $event); showAdd = false" @close="showAdd = false" />
+    <div class="sidebar-foot">
+      <button class="side-row" :class="{ active: store.view.kind === 'dead' }" @click="setView('dead')">
+        <AlertTriangle :size="16" />失效链接<span class="cnt" :class="{ warning: store.deadCount }">{{ store.deadCount }}</span>
+      </button>
+      <button class="side-row" :class="{ active: store.view.kind === 'recycle' }" @click="setView('recycle')">
+        <Trash2 :size="16" />回收站<span class="cnt">{{ store.trashedSites.length }}</span>
+      </button>
+    </div>
+    <AddCategoryModal v-if="showAdd" :parent-id="null" @created="created" @close="showAdd = false" />
   </aside>
 </template>
-
-<style scoped>
-.side-row { padding: 5px 10px; border-radius: var(--radius-md); cursor: pointer; font-size: 13px; color: var(--text); transition: background .15s var(--ease), color .15s var(--ease); }
-.side-row:hover { background: var(--hover); }
-.side-row.active { background: var(--primary-t); color: var(--primary); font-weight: 600; box-shadow: inset 3px 0 0 var(--primary); }
-.side-row .cnt { float: right; color: var(--text-2); font-size: 12px; }
-.side-row.active .cnt { color: var(--primary); }
-.side-row.dead, .side-row.trash { color: var(--danger); }
-.side-row.drop-over { outline: 2px dashed var(--primary); outline-offset: -2px; background: var(--primary-t); }
-.group-btn { color: var(--text-2); background: transparent; border: 1px solid var(--border-2); }
-.group-btn:hover { color: var(--primary); border-color: var(--primary); }
-</style>

@@ -59,7 +59,7 @@ describe('useSidebarResize 交互', () => {
 
   it('拖动更新宽度，pointerup 时持久化', async () => {
     const w = mount(Harness)
-    w.vm.onPointerDown(pointer('pointerdown', 170))
+    w.vm.onPointerDown(pointer('pointerdown', 190))
     document.dispatchEvent(pointer('pointermove', 260))
     await nextTick()
     expect(w.vm.width).toBe(260)
@@ -70,7 +70,7 @@ describe('useSidebarResize 交互', () => {
 
   it('拖动越界被 clamp', async () => {
     const w = mount(Harness)
-    w.vm.onPointerDown(pointer('pointerdown', 170))
+    w.vm.onPointerDown(pointer('pointerdown', 190))
     document.dispatchEvent(pointer('pointermove', 5000))
     await nextTick()
     expect(w.vm.width).toBe(SIDEBAR_MAX_WIDTH)
@@ -86,23 +86,23 @@ describe('useSidebarResize 交互', () => {
     w.vm.width = 300
     w.vm.onDoubleClick()
     expect(w.vm.width).toBe(SIDEBAR_DEFAULT_WIDTH)
-    expect(localStorage.getItem(SIDEBAR_WIDTH_STORAGE_KEY)).toBe('170')
+    expect(localStorage.getItem(SIDEBAR_WIDTH_STORAGE_KEY)).toBe('190')
     w.unmount()
   })
 
   it('按 scale 折算指针位移（zoom 放大时不过冲）', async () => {
     const w = mount(Harness, { props: { scale: 2 } })
-    w.vm.onPointerDown(pointer('pointerdown', 170))
-    document.dispatchEvent(pointer('pointermove', 350))
+    w.vm.onPointerDown(pointer('pointerdown', 190))
+    document.dispatchEvent(pointer('pointermove', 330))
     await nextTick()
-    expect(w.vm.width).toBe(260) // 170 + (350-170)/2
-    document.dispatchEvent(pointer('pointerup', 350))
+    expect(w.vm.width).toBe(260) // 190 + (330-190)/2
+    document.dispatchEvent(pointer('pointerup', 330))
     w.unmount()
   })
 
   it('按键松开后继续移动不再跟随（指针可能在窗口外松开）', async () => {
     const w = mount(Harness)
-    w.vm.onPointerDown(pointer('pointerdown', 170))
+    w.vm.onPointerDown(pointer('pointerdown', 190))
     document.dispatchEvent(pointer('pointermove', 260))
     await nextTick()
     expect(w.vm.width).toBe(260)
@@ -118,7 +118,7 @@ describe('useSidebarResize 交互', () => {
 
   it('重复 pointerup 后监听器已移除，不再跟随移动', async () => {
     const w = mount(Harness)
-    w.vm.onPointerDown(pointer('pointerdown', 170))
+    w.vm.onPointerDown(pointer('pointerdown', 190))
     document.dispatchEvent(pointer('pointermove', 200))
     document.dispatchEvent(pointer('pointerup', 200))
     document.dispatchEvent(pointer('pointerup', 200))

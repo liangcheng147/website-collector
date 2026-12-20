@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, h, onMounted, onUnmounted, ref } from 'vue'
-import { ChevronRight, ChevronDown } from 'lucide-vue-next'
+import { ChevronRight, ChevronDown, Folder, FolderOpen } from 'lucide-vue-next'
 import { NButton, NInput, useDialog } from 'naive-ui'
 import { useAppStore } from '../store/app'
 import ContextMenu from './ContextMenu.vue'
@@ -12,6 +12,7 @@ const props = defineProps<{ cat: Category; depth: number }>()
 const menu = ref<{ x: number; y: number } | null>(null)
 const addCat = ref(false)
 const dragOver = ref(false)
+const collapsed = computed(() => store.settings.collapsedCategories.includes(props.cat.id))
 const count = computed(() => store.categoryCounts[props.cat.id] ?? 0)
 
 function menuItems() {
@@ -117,15 +118,18 @@ onUnmounted(() => document.removeEventListener('keydown', onKey))
       @drop="onDrop"
     >
       <span v-if="depth > 0" class="tree-guide" aria-hidden="true"></span>
-      <span
-        v-if="cat.children.length > 0"
-        class="collapse-arrow"
-        @click.stop="store.toggleCategoryCollapse(cat.id)"
-      ><ChevronRight v-if="store.settings.collapsedCategories.includes(cat.id)" :size="12" /><ChevronDown v-else :size="12" /></span>
-      {{ cat.name }}
-      <span v-if="count > 0" class="cnt">{{ count }}</span>
+      <button v-if="cat.children.length" class="collapse-arrow" :aria-expanded="!collapsed" :aria-label="'切换子分类 ' + cat.name"
+        @click.stop="store.toggleCategoryCollapse(cat.id)">
+        <ChevronRight v-if="collapsed" :size="13" /><ChevronDown v-else :size="13" />
+      </button>
+      <span v-else class="arrow-space" />
+      <button class="tree-name" :title="cat.name">
+        <component :is="cat.children.length && !collapsed ? FolderOpen : Folder" v-if="depth === 0" :size="16" />
+        <span>{{ cat.name }}</span>
+        <span v-if="count > 0" class="cnt">{{ count }}</span>
+      </button>
     </div>
-    <div class="children" v-show="!store.settings.collapsedCategories.includes(cat.id)">
+    <div class="children" v-if="!collapsed">
       <CategoryNode v-for="cc in cat.children" :key="cc.id" :cat="cc" :depth="depth + 1" />
     </div>
     <ContextMenu v-if="menu" :x="menu.x" :y="menu.y" :items="menuItems()" @action="(kind: string) => onAction(kind, cat)" @close="menu = null" />

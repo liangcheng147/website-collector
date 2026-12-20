@@ -404,18 +404,14 @@ export const useAppStore = defineStore('app', {
       try { await api.setSettings(this.settings) } catch (e) { this.flash('设置保存失败：' + e) }
     },
     toggleCategoryCollapse(id: string) {
-      const idx = this.settings.collapsedCategories.indexOf(id)
-      if (idx === -1) {
-        this.settings.collapsedCategories.push(id)
-      } else {
-        this.settings.collapsedCategories.splice(idx, 1)
-      }
+      const ids = this.settings.collapsedCategories
+      void this.updateSettings({ collapsedCategories: ids.includes(id) ? ids.filter(x => x !== id) : [...ids, id] })
     },
     expandAllCategories() {
-      this.settings.collapsedCategories = []
+      void this.updateSettings({ collapsedCategories: [] })
     },
     collapseAllCategories() {
-      this.settings.collapsedCategories = collectAllIds(this.data.categories)
+      void this.updateSettings({ collapsedCategories: collectAllIds(this.data.categories) })
     },
     async refreshTags() {
       const set = new Set<string>()

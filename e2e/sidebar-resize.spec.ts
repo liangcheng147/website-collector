@@ -35,7 +35,7 @@ test.beforeEach(async ({ page }) => {
 
 test('拖动分割线加宽侧栏并在刷新后保留', async ({ page }) => {
   const handle = page.locator('[data-testid="sidebar-resizer"]')
-  await expect(handle).toHaveAttribute('aria-valuenow', '170')
+  await expect(handle).toHaveAttribute('aria-valuenow', '190')
 
   const box = (await handle.boundingBox())!
   const y = box.y + box.height / 2
@@ -53,8 +53,10 @@ test('拖动分割线加宽侧栏并在刷新后保留', async ({ page }) => {
   await expect(page.locator('[data-testid="sidebar-resizer"]')).toHaveAttribute('aria-valuenow', String(Number(stored)))
 })
 
-test('双击分割线复位为 170', async ({ page }) => {
+test('双击分割线复位为 190', async ({ page }) => {
   const handle = page.locator('[data-testid="sidebar-resizer"]')
+  await handle.press('ArrowRight')
+  await expect(handle).toHaveAttribute('aria-valuenow', '200')
   await handle.dblclick()
-  await expect(handle).toHaveAttribute('aria-valuenow', '170')
+  await expect(handle).toHaveAttribute('aria-valuenow', '190')
 })

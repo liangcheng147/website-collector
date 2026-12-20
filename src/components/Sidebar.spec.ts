@@ -5,7 +5,6 @@ import { describe, it, expect, beforeEach } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { h, type Component } from 'vue'
 import { NDialogProvider } from 'naive-ui'
-import { UnfoldVertical, FoldVertical } from 'lucide-vue-next'
 import Sidebar from '../components/Sidebar.vue'
 import ContextMenu from '../components/ContextMenu.vue'
 import { useAppStore } from '../store/app'
@@ -28,21 +27,22 @@ describe('Sidebar', () => {
     await tagLabel.trigger('click')
     expect(store.settings.sidebarCollapsed).toContain('标签')
   })
-  it('分类组渲染展开/收起图标按钮', () => {
+  it('新增分类与更多操作直接可见，分类折叠不隐藏快捷入口', async () => {
     const w = mountWithDialog(Sidebar)
-    const catLabel = w.findAll('.group-label').find(l => l.text().startsWith('分类'))!
-    const btns = catLabel.findAll('.group-btn')
-    expect(btns).toHaveLength(2)
-    expect(btns[0].findComponent(UnfoldVertical).exists()).toBe(true)
-    expect(btns[1].findComponent(FoldVertical).exists()).toBe(true)
+    expect(w.find('[aria-label="新建分类"]').exists()).toBe(true)
+    expect(w.find('[aria-label="分类操作"]').exists()).toBe(true)
+    await w.get('.group-head .group-label').trigger('click')
+    expect(w.get('.sidebar-top').text()).toContain('未分类')
   })
-  it('分组标题为 n-text，组按钮为 n-button', () => {
+  it('收起标签后仍显示当前选中的标签', async () => {
+    const store = useAppStore()
+    store.data.tags = ['a','b','c','d','e','f','g']
     const w = mountWithDialog(Sidebar)
-    const catLabel = w.findAll('.group-label').find(l => l.text().startsWith('分类'))!
-    expect(catLabel.classes()).toContain('n-text')
-    const btns = catLabel.findAll('.group-btn')
-    expect(btns).toHaveLength(2)
-    for (const b of btns) expect(b.classes()).toContain('n-button')
+    expect(w.findAll('.tag-chip')).toHaveLength(6)
+    await w.get('.tag-more').trigger('click')
+    await w.get('[title="g"]').trigger('click')
+    await w.get('.tag-more').trigger('click')
+    expect(w.get('.tag-chip.active').text()).toBe('g')
   })
   it('侧栏自身行使用 .side-row', () => {
     const w = mountWithDialog(Sidebar)
