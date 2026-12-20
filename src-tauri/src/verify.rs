@@ -72,12 +72,8 @@ async fn probe_webview(app: &tauri::AppHandle, url: &str) -> bool {
 }
 
 pub async fn verify_site(app: &tauri::AppHandle, url: &str) -> check::CheckResult {
-    let mut last = check::normalize_url(url);
-    for cand in check::variants(url) {
-        last = cand.clone();
-        if probe_webview(app, &cand).await {
-            return check::CheckResult { status: "ok".into(), used_url: cand };
-        }
-    }
-    check::CheckResult { status: "dead".into(), used_url: last }
+    let used_url = check::normalize_url(url);
+    // Opaque fetch proves reachability only, never an HTTP success.
+    let status = if probe_webview(app, &used_url).await { "restricted" } else { "dead" };
+    check::CheckResult { status: status.into(), used_url }
 }

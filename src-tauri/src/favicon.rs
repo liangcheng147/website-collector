@@ -239,6 +239,9 @@ async fn download(c: &reqwest::Client, url: &str) -> Option<Vec<u8>> {
     if !resp.status().is_success() {
         return None;
     }
+    if resp.content_length().is_some_and(|bytes| bytes > MAX_FAVICON_BYTES as u64) {
+        return None;
+    }
     let mut buf: Vec<u8> = Vec::new();
     while let Some(chunk) = resp.chunk().await.ok()? {
         if buf.len() + chunk.len() > MAX_FAVICON_BYTES {
@@ -537,10 +540,8 @@ mod tests {
     fn rejects_oversized_icon_download_without_reading_it_all() {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
-        let (written_tx, written_rx) = std::sync::mpsc::channel::<usize>();
+        let (closed_tx, closed_rx) = std::sync::mpsc::channel();
         std::thread::spawn(move || {
-            let mut body = b"\x89PNG\r\n\x1a\n".to_vec();
-            body.resize(8 * 1024 * 1024, 0x41);
             for _ in 0..2 {
                 if let Ok((mut stream, _)) = listener.accept() {
                     let mut buf = [0u8; 4096];
@@ -552,19 +553,17 @@ mod tests {
                     } else {
                         let head = format!(
                             "HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
-                            body.len()
+                            MAX_FAVICON_BYTES + 1
                         );
-                        if stream.write_all(head.as_bytes()).is_err() {
-                            break;
-                        }
-                        let mut written = 0usize;
-                        for chunk in body.chunks(16 * 1024) {
-                            if stream.write_all(chunk).is_err() {
-                                break;
-                            }
-                            written += chunk.len();
-                        }
-                        let _ = written_tx.send(written);
+                        // Wait for client disconnect after headers instead of measuring OS send buffers.
+                        stream.write_all(head.as_bytes()).unwrap();
+                        stream.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+                        let closed = match stream.read(&mut buf) {
+                            Ok(0) => true,
+                            Err(e) => e.kind() == std::io::ErrorKind::ConnectionReset,
+                            _ => false,
+                        };
+                        closed_tx.send(closed).unwrap();
                     }
                 }
             }
@@ -574,10 +573,7 @@ mod tests {
         let url = format!("http://{}/page", addr);
         let rt = tokio::runtime::Runtime::new().unwrap();
         assert!(rt.block_on(fetch_favicon(&d, &url)).is_none());
-        let written = written_rx
-            .recv_timeout(Duration::from_secs(5))
-            .expect("服务器应报告成功写入的字节数");
-        assert!(written < 8 * 1024 * 1024, "客户端应在读满响应前中止，实际写入 {written} 字节");
+        assert!(closed_rx.recv_timeout(Duration::from_secs(5)).unwrap(), "客户端应在读取正文前关闭连接");
         assert!(!favicon_dir(&d).exists(), "超限响应不应落盘");
     }
 

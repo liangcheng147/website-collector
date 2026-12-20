@@ -14,6 +14,11 @@ pub fn export_to_md(data: &AppData) -> String {
             out.push('\n');
         }
     }
+    for s in data.sites.iter().filter(|s| s.category_id.is_none()) {
+        out.push_str(&site_line(s));
+        let note = s.note.trim().replace(['\t', '\n', '\r'], " ");
+        if !note.is_empty() { out.push_str(&format!("  > {}\n", note)); }
+    }
     walk(&data.categories, data, &mut out, 1);
     out
 }
@@ -72,7 +77,7 @@ pub fn import_from_md(text: &str) -> AppData {
                     name, url, category_id,
                     tags: vec![], status: "unknown".into(), last_check: None,
                     note: "".into(),
-                    favicon_path: None,
+                    favicon_path: None, activity: Default::default(),
                 });
                 site_seq += 1;
                 last_site = Some(sites.len() - 1);
@@ -107,7 +112,8 @@ pub fn export_md_to_path(data: &AppData, path: &std::path::Path) -> Result<(), S
 pub fn import_md_from_path(app_data_dir: &std::path::Path, path: &std::path::Path, mode: &str) -> Result<AppData, String> {
     let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
     let incoming = import_from_md(&text);
-    let mut current = data::load_data(app_data_dir);
+    if incoming.sites.is_empty() { return Err("未解析到收藏".into()); }
+    let mut current = data::read_library(app_data_dir)?;
     match mode {
         "overwrite" => { data::backup_data_file(app_data_dir)?; data::save_data(app_data_dir, &incoming)?; Ok(incoming) }
         "merge" => { data::merge_into(&mut current, &incoming); data::save_data(app_data_dir, &current)?; Ok(current) }
@@ -119,6 +125,14 @@ pub fn import_md_from_path(app_data_dir: &std::path::Path, path: &std::path::Pat
 mod tests {
     use super::*;
 use crate::data::{self, AppData, Category, Site};
+
+    #[test]
+    fn uncategorized_roundtrip() {
+        let a = import_from_md("- [A](https://a.dev)\n> note");
+        let b = import_from_md(&export_to_md(&a));
+        assert_eq!(b.sites[0].category_id, None);
+        assert_eq!(b.sites[0].note, "note");
+    }
 
     #[test]
     fn export_roundtrip_preserves_structure() {
@@ -133,7 +147,7 @@ use crate::data::{self, AppData, Category, Site};
                 category_id: Some("c2".into()), tags: vec!["框架".into()],
                 status: "ok".into(), last_check: Some("2026-08-15".into()),
                 note: "React 官方文档与教程站".into(),
-                favicon_path: None,
+                favicon_path: None, activity: Default::default(),
             }],
             recycle_bin: vec![], tags: vec![],
         };
@@ -157,7 +171,7 @@ use crate::data::{self, AppData, Category, Site};
                 category_id: Some("c1".into()), tags: vec![],
                 status: "ok".into(), last_check: Some("2026-08-15".into()),
                 note: "React 官方文档与教程站".into(),
-                favicon_path: None,
+                favicon_path: None, activity: Default::default(),
             }],
             recycle_bin: vec![], tags: vec![],
         };
@@ -189,7 +203,7 @@ use crate::data::{self, AppData, Category, Site};
                 id: "s1".into(), name: "A".into(), url: "https://a.dev".into(),
                 category_id: Some("c1".into()), tags: vec![], status: "ok".into(),
                 last_check: Some("2026-08-15".into()), note: "多\t列\n换行\r备注".into(),
-                favicon_path: None,
+                favicon_path: None, activity: Default::default(),
             }],
             recycle_bin: vec![], tags: vec![],
         };
@@ -224,7 +238,7 @@ use crate::data::{self, AppData, Category, Site};
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         let mut data = AppData { version: 1, categories: vec![], sites: vec![], recycle_bin: vec![], tags: vec![] };
-        data.sites.push(Site { id: "s1".into(), name: "A".into(), url: "https://a.dev".into(), category_id: None, tags: vec![], status: "ok".into(), last_check: None, note: "".into(), favicon_path: None });
+        data.sites.push(Site { id: "s1".into(), name: "A".into(), url: "https://a.dev".into(), category_id: None, tags: vec![], status: "ok".into(), last_check: None, note: "".into(), favicon_path: None, activity: Default::default() });
         data::save_data(&d, &data).unwrap();
         let in_path = d.join("in.md");
         std::fs::write(&in_path, "# 新分类\n- [X](https://x.dev)\n").unwrap();

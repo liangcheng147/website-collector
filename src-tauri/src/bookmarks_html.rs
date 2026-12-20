@@ -11,6 +11,7 @@ pub struct ParsedBookmarkSite {
 #[derive(Serialize, Clone, Debug, Default)]
 #[serde(rename_all = "camelCase")]
 pub struct ParsedBookmarks {
+    pub duplicates: usize,
     pub sites: Vec<ParsedBookmarkSite>,
     pub categories: Vec<Vec<String>>,
 }
@@ -91,7 +92,8 @@ pub fn parse_bookmarks_html(html: &str) -> Result<ParsedBookmarks, String> {
     let mut path: Vec<String> = Vec::new();
     walk(dom.root_element(), &mut path, &mut sites, &mut categories, &mut seen_urls);
 
-    Ok(ParsedBookmarks { sites, categories })
+    let links = dom.select(&scraper::Selector::parse("dt > a[href]").unwrap()).count();
+    Ok(ParsedBookmarks { duplicates: links.saturating_sub(sites.len()), sites, categories })
 }
 
 pub fn to_app_data(parsed: &ParsedBookmarks, existing: &crate::data::AppData) -> crate::data::AppData {
@@ -99,14 +101,16 @@ pub fn to_app_data(parsed: &ParsedBookmarks, existing: &crate::data::AppData) ->
 
     let mut categories: Vec<Category> = Vec::new();
 
+    let mut serial = 0;
     for path in &parsed.categories {
         let mut current = &mut categories;
-        for (i, name) in path.iter().enumerate() {
+        for name in path {
             if let Some(pos) = current.iter().position(|c| &c.name == name) {
                 current = &mut current[pos].children;
             } else {
+                serial += 1;
                 let new_cat = Category {
-                    id: format!("html_cat_{}_{}", i, name.replace(' ', "_")),
+                    id: format!("html_cat_{serial}"),
                     name: name.clone(),
                     children: vec![],
                 };
@@ -146,17 +150,14 @@ pub fn to_app_data(parsed: &ParsedBookmarks, existing: &crate::data::AppData) ->
             status: "unknown".into(),
             last_check: None,
             note: "".into(),
-            favicon_path: None,
+            favicon_path: None, activity: Default::default(),
         }
     }).collect();
-
-    let mut all_sites = existing.sites.clone();
-    all_sites.extend(sites);
 
     AppData {
         version: existing.version,
         categories,
-        sites: all_sites,
+        sites,
         recycle_bin: vec![],
         tags: vec![],
     }
@@ -322,13 +323,13 @@ mod tests {
                     id: "s1".into(), name: "React".into(), url: "https://react.dev".into(),
                     category_id: Some("c2".into()), tags: vec![], status: "ok".into(),
                     last_check: Some("2026-08-15".into()), note: "".into(),
-                    favicon_path: None,
+                    favicon_path: None, activity: Default::default(),
                 },
                 crate::data::Site {
                     id: "s2".into(), name: "百度".into(), url: "https://baidu.com".into(),
                     category_id: None, tags: vec![], status: "ok".into(),
                     last_check: None, note: "".into(),
-                    favicon_path: None,
+                    favicon_path: None, activity: Default::default(),
                 },
             ],
             recycle_bin: vec![], tags: vec![],
@@ -354,7 +355,7 @@ mod tests {
                     id: "s1".into(), name: "Deleted".into(), url: "https://deleted.com".into(),
                     category_id: None, tags: vec![], status: "ok".into(),
                     last_check: None, note: "".into(),
-                    favicon_path: None,
+                    favicon_path: None, activity: Default::default(),
                 },
                 deleted_at: "2026-01-01".into(),
             }],

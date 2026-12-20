@@ -18,6 +18,7 @@ pub struct Site {
     #[serde(default)] pub note: String,
     /// 本地缓存的 favicon 绝对路径，旧数据缺失时为 None。
     #[serde(default)] pub favicon_path: Option<String>,
+    #[serde(flatten)] pub activity: Activity,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -34,19 +35,99 @@ pub struct AppData {
     #[serde(default)] pub tags: Vec<String>,
 }
 
-pub fn data_file_path(app_data_dir: &Path) -> PathBuf { app_data_dir.join("websites.json") }
 
-pub fn load_data(app_data_dir: &Path) -> AppData {
-    let path = data_file_path(app_data_dir);
-    if !path.exists() { return AppData::default(); }
-    match fs::read_to_string(&path) {
-        Ok(s) => serde_json::from_str::<AppData>(&s).unwrap_or_else(|_| {
-            let _ = fs::copy(&path, path.with_extension("json.bak"));
-            AppData::default()
-        }),
-        Err(_) => AppData::default(),
+/// Keep old site JSON readable, including sites in the recycle bin.
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Activity {
+    pub starred: bool,
+    pub created_at: Option<String>,
+    pub updated_at: Option<String>,
+    pub last_visit: Option<String>,
+    pub visits: u64,
+    pub failures: u32,
+    pub check_reason: Option<String>,
+    pub response_ms: Option<u64>,
+}
+
+fn category_ids(cats: &[Category], ids: &mut std::collections::HashSet<String>) {
+    for c in cats {
+        ids.insert(c.id.clone());
+        category_ids(&c.children, ids);
     }
 }
+
+fn fresh_id(ids: &mut std::collections::HashSet<String>, prefix: &str) -> String {
+    let mut next = ids.len();
+    loop {
+        let id = format!("{}{}", prefix, next);
+        if ids.insert(id.clone()) { return id; }
+        next += 1;
+    }
+}
+
+/// Ambiguous old category references stay on the first occurrence. Do not drop sites.
+pub fn repair_ids(data: &mut AppData) -> bool {
+    use std::collections::HashSet;
+    fn fix_tree(list: &mut [Category], used: &mut HashSet<String>, seen: &mut HashSet<String>) -> bool {
+        let mut changed = false;
+        for c in list {
+            if c.id.is_empty() || c.id == "__uncategorized__" || !seen.insert(c.id.clone()) {
+                c.id = fresh_id(used, "auto");
+                changed = true;
+            }
+            changed |= fix_tree(&mut c.children, used, seen);
+        }
+        changed
+    }
+    let mut used = HashSet::new();
+    category_ids(&data.categories, &mut used);
+    let mut changed = fix_tree(&mut data.categories, &mut used, &mut HashSet::new());
+    let mut seen = HashSet::new();
+    let mut sites: HashSet<_> = data.sites.iter().chain(data.recycle_bin.iter().map(|t| &t.site))
+        .map(|s| s.id.clone()).collect();
+    for site in data.sites.iter_mut().chain(data.recycle_bin.iter_mut().map(|t| &mut t.site)) {
+        if site.id.is_empty() || site.id.contains(',') || !seen.insert(site.id.clone()) {
+            site.id = fresh_id(&mut sites, "site");
+            changed = true;
+        }
+        if site.category_id.as_ref().is_some_and(|id| !used.contains(id)) {
+            site.category_id = None;
+            changed = true;
+        }
+        if site.status.is_empty() { site.status = "unknown".into(); }
+    }
+    changed
+}
+
+pub fn read_library(dir: &Path) -> Result<AppData, String> {
+    let text = match fs::read_to_string(data_file_path(dir)) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(AppData { version: 1, ..Default::default() }),
+        Err(e) => return Err(e.to_string()),
+    };
+    let mut data: AppData = serde_json::from_str(&text).map_err(|e| format!("收藏文件无法解析，已保留原文件：{e}"))?;
+    repair_ids(&mut data);
+    Ok(data)
+}
+
+// Back up the previous on-disk state once per UTC day, even across restarts.
+pub fn save_library(dir: &Path, data: &AppData, importing: bool) -> Result<(), String> {
+    let path = data_file_path(dir);
+    if path.try_exists().map_err(|e| e.to_string())? {
+        let day = now_millis().div_euclid(86_400_000).to_string();
+        let marker = backup_dir(dir).join(".last-auto-day");
+        if importing || fs::read_to_string(&marker).ok().as_ref() != Some(&day) {
+            read_library(dir)?;
+            create_backup(dir)?;
+            fs::write(marker, day).map_err(|e| e.to_string())?;
+        }
+        if importing { backup_data_file(dir)?; }
+    }
+    save_data(dir, data)
+}
+
+pub fn data_file_path(app_data_dir: &Path) -> PathBuf { app_data_dir.join("websites.json") }
 
 pub fn save_data(app_data_dir: &Path, data: &AppData) -> Result<(), String> {
     let path = data_file_path(app_data_dir);
@@ -73,7 +154,8 @@ pub fn export_json_to_path(data: &AppData, path: &Path) -> Result<(), String> {
 
 pub fn import_json_from_path(app_data_dir: &Path, path: &Path) -> Result<AppData, String> {
     let text = fs::read_to_string(path).map_err(|e| e.to_string())?;
-    let incoming: AppData = serde_json::from_str(&text).map_err(|e| format!("JSON 解析失败：{}", e))?;
+    let mut incoming: AppData = serde_json::from_str(&text).map_err(|e| format!("JSON 解析失败：{}", e))?;
+    repair_ids(&mut incoming);
     backup_data_file(app_data_dir)?;
     save_data(app_data_dir, &incoming)?;
     Ok(incoming)
@@ -264,9 +346,11 @@ pub fn list_backups(app_data_dir: &Path) -> Vec<BackupInfo> {
 }
 
 fn prune_old_backups(dir: &Path) {
+    let keep = dir.parent().map(crate::settings::load_settings)
+        .map(|s| s.backup_limit.clamp(2, 100)).unwrap_or(MAX_BACKUPS);
     let mut all = scan_backups(dir);
     sort_newest_first(&mut all);
-    for info in all.into_iter().skip(MAX_BACKUPS) {
+    for info in all.into_iter().skip(keep) {
         let _ = fs::remove_file(&info.path);
     }
 }
@@ -293,7 +377,8 @@ pub fn restore_backup(app_data_dir: &Path, target: &Path) -> Result<AppData, Str
         return Err("恢复失败：目标不在备份目录内".to_string());
     }
     let text = fs::read_to_string(&canonical_target).map_err(|e| format!("读取备份失败：{}", e))?;
-    let incoming: AppData = serde_json::from_str(&text).map_err(|e| format!("备份内容解析失败：{}", e))?;
+    let mut incoming: AppData = serde_json::from_str(&text).map_err(|e| format!("备份内容解析失败：{}", e))?;
+    repair_ids(&mut incoming);
     let current = data_file_path(app_data_dir);
     if current.exists() {
         let snapshot = unique_backup_path(&dir);
@@ -403,12 +488,13 @@ pub fn normalize_url(url: &str) -> String {
 
 pub fn merge_into(current: &mut AppData, incoming: &AppData) {
     let mut cat_id_map: std::collections::HashMap<String, String> = std::collections::HashMap::new();
-    let mut next = current.categories.len();
+    let mut next = std::collections::HashSet::new();
+    category_ids(&current.categories, &mut next);
     fn find_or_create(
         list: &mut Vec<Category>,
         incoming_cat: &Category,
         map: &mut std::collections::HashMap<String, String>,
-        next: &mut usize,
+        next: &mut std::collections::HashSet<String>,
     ) {
         let matched = list.iter().position(|c| c.name == incoming_cat.name);
         let id = if let Some(i) = matched {
@@ -418,7 +504,7 @@ pub fn merge_into(current: &mut AppData, incoming: &AppData) {
             }
             id
         } else {
-            let id = format!("auto{}", *next); *next += 1;
+            let id = fresh_id(next, "auto");
             let mut node = Category { id: id.clone(), name: incoming_cat.name.clone(), children: vec![] };
             for child in &incoming_cat.children {
                 find_or_create(&mut node.children, child, map, next);
@@ -431,10 +517,13 @@ pub fn merge_into(current: &mut AppData, incoming: &AppData) {
     for c in &incoming.categories {
         find_or_create(&mut current.categories, c, &mut cat_id_map, &mut next);
     }
+    let mut urls: std::collections::HashMap<_,_> = current.sites.iter().enumerate()
+        .map(|(i, s)| (normalize_url(&s.url), i)).collect();
     for s in &incoming.sites {
         let target_cat = s.category_id.as_ref().and_then(|id| cat_id_map.get(id)).cloned();
         let norm = normalize_url(&s.url);
-        if let Some(existing) = current.sites.iter_mut().find(|x| normalize_url(&x.url) == norm) {
+        if let Some(&idx) = urls.get(&norm) {
+            let existing = &mut current.sites[idx];
             // 导入合并策略：名称/分类按 incoming 更新，标签并入 existing（并集、去重），
             // 备注保持 existing 原值（设计文档要求已存在站点保留现有 note）。
             // 手动「合并到所选」（`store/app.ts` 的 `mergeDuplicateGroup`）为标签并集 + 备注追加。
@@ -446,12 +535,13 @@ pub fn merge_into(current: &mut AppData, incoming: &AppData) {
                 }
             }
         } else {
+            urls.insert(norm, current.sites.len());
             current.sites.push(Site {
                 id: s.id.clone(), name: s.name.clone(), url: s.url.clone(),
                 category_id: target_cat, tags: s.tags.clone(),
                 status: "unknown".into(), last_check: None,
                 note: s.note.clone(),
-                favicon_path: s.favicon_path.clone(),
+                favicon_path: s.favicon_path.clone(), activity: s.activity.clone(),
             });
         }
     }
@@ -459,6 +549,7 @@ pub fn merge_into(current: &mut AppData, incoming: &AppData) {
     let mut tags = Vec::new();
     for s in &current.sites { for t in &s.tags { if seen.insert(t.clone()) { tags.push(t.clone()); } } }
     current.tags = tags;
+    repair_ids(current);
 }
 
 #[cfg(test)]
@@ -474,9 +565,25 @@ mod tests {
     }
 
     #[test]
+    fn repeated_imports_and_daily_backup() {
+        let d = tmp_dir("daily");
+        let mut a = AppData::default();
+        merge_into(&mut a, &crate::md::import_from_md("# A\n## Nested\n- [A](https://a.dev)"));
+        a.sites[0].activity.starred = true;
+        save_library(&d, &a, false).unwrap();
+        merge_into(&mut a, &crate::md::import_from_md("# B\n- [B](https://b.dev)"));
+        assert_ne!(a.sites[0].id, a.sites[1].id);
+        assert_ne!(a.sites[0].category_id, a.sites[1].category_id);
+        save_library(&d, &a, false).unwrap();
+        save_library(&d, &a, false).unwrap();
+        assert_eq!(list_backups(&d).len(), 1);
+        assert!(read_library(&d).unwrap().sites[0].activity.starred);
+    }
+
+    #[test]
     fn load_missing_file_returns_empty() {
         let d = tmp_dir("missing");
-        let data = load_data(&d);
+        let data = read_library(&d).unwrap();
         assert!(data.categories.is_empty() && data.sites.is_empty());
     }
 
@@ -488,10 +595,10 @@ mod tests {
             id: "s1".into(), name: "React".into(), url: "https://react.dev".into(),
             category_id: None, tags: vec!["框架".into()], status: "ok".into(), last_check: None,
             note: "".into(),
-            favicon_path: None,
+            favicon_path: None, activity: Default::default(),
         });
         save_data(&d, &data).unwrap();
-        let loaded = load_data(&d);
+        let loaded = read_library(&d).unwrap();
         assert_eq!(loaded.sites.len(), 1);
 assert_eq!(loaded.sites[0].name, "React");
     }
@@ -501,7 +608,7 @@ assert_eq!(loaded.sites[0].name, "React");
         let d = tmp_dir("atomic");
         let data = AppData { version: 1, categories: vec![], sites: vec![], recycle_bin: vec![], tags: vec![] };
         save_data(&d, &data).unwrap();
-        let loaded = load_data(&d);
+        let loaded = read_library(&d).unwrap();
         assert_eq!(loaded.version, 1);
         let tmp = data_file_path(&d).with_extension("json.tmp");
         assert!(!tmp.exists(), "atomic write should clean up .tmp file");
@@ -509,13 +616,12 @@ assert_eq!(loaded.sites[0].name, "React");
     }
 
     #[test]
-    fn corrupt_file_backs_up_and_returns_empty() {
+    fn corrupt_file_blocks_loading_and_preserves_original() {
         let d = tmp_dir("corrupt");
         let p = data_file_path(&d);
         fs::write(&p, "{ not valid json").unwrap();
-        let data = load_data(&d);
-        assert!(data.sites.is_empty());
-        assert!(p.with_extension("json.bak").exists());
+        assert!(read_library(&d).is_err());
+        assert_eq!(fs::read_to_string(p).unwrap(), "{ not valid json");
     }
 
     #[test]
@@ -534,10 +640,10 @@ assert_eq!(loaded.sites[0].name, "React");
     fn import_json_backs_up_and_replaces() {
         let d = tmp_dir("json_bak");
         let mut data = AppData { version: 1, categories: vec![], sites: vec![], recycle_bin: vec![], tags: vec![] };
-        data.sites.push(Site { id: "s1".into(), name: "A".into(), url: "https://a.dev".into(), category_id: None, tags: vec![], status: "ok".into(), last_check: None, note: "".into(), favicon_path: None });
+        data.sites.push(Site { id: "s1".into(), name: "A".into(), url: "https://a.dev".into(), category_id: None, tags: vec![], status: "ok".into(), last_check: None, note: "".into(), favicon_path: None, activity: Default::default() });
         save_data(&d, &data).unwrap();
         let mut fresh = AppData { version: 1, categories: vec![], sites: vec![], recycle_bin: vec![], tags: vec![] };
-        fresh.sites.push(Site { id: "s2".into(), name: "B".into(), url: "https://b.dev".into(), category_id: None, tags: vec![], status: "unknown".into(), last_check: None, note: "".into(), favicon_path: None });
+        fresh.sites.push(Site { id: "s2".into(), name: "B".into(), url: "https://b.dev".into(), category_id: None, tags: vec![], status: "unknown".into(), last_check: None, note: "".into(), favicon_path: None, activity: Default::default() });
         let in_path = d.join("in.json");
         export_json_to_path(&fresh, &in_path).unwrap();
         let back = import_json_from_path(&d, &in_path).unwrap();
@@ -555,10 +661,10 @@ assert_eq!(loaded.sites[0].name, "React");
             id: "s1".into(), name: "React".into(), url: "https://react.dev".into(),
             category_id: None, tags: vec![], status: "ok".into(), last_check: None,
             note: "官方文档".into(),
-            favicon_path: None,
+            favicon_path: None, activity: Default::default(),
         });
         save_data(&d, &data).unwrap();
-        let loaded = load_data(&d);
+        let loaded = read_library(&d).unwrap();
         assert_eq!(loaded.sites[0].note, "官方文档");
         let _ = std::fs::remove_dir_all(&d);
     }
@@ -568,7 +674,7 @@ assert_eq!(loaded.sites[0].name, "React");
         let d = tmp_dir("legacy_note");
         let p = data_file_path(&d);
         std::fs::write(&p, r#"{"version":1,"categories":[],"sites":[{"id":"s1","name":"A","url":"https://a.dev","categoryId":null,"tags":[],"status":"ok","lastCheck":null}],"recycleBin":[],"tags":[]}"#).unwrap();
-        let data = load_data(&d);
+        let data = read_library(&d).unwrap();
         assert_eq!(data.sites[0].note, "");
         assert_eq!(data.sites[0].favicon_path, None, "旧数据缺少 faviconPath 时应为 None");
         let _ = std::fs::remove_dir_all(&d);
@@ -581,10 +687,10 @@ assert_eq!(loaded.sites[0].name, "React");
         data.sites.push(Site {
             id: "s1".into(), name: "React".into(), url: "https://react.dev".into(),
             category_id: None, tags: vec![], status: "ok".into(), last_check: None,
-            note: "".into(), favicon_path: Some("C:/data/favicons/abc.png".into()),
+            note: "".into(), favicon_path: Some("C:/data/favicons/abc.png".into()), activity: Default::default(),
         });
         save_data(&d, &data).unwrap();
-        let loaded = load_data(&d);
+        let loaded = read_library(&d).unwrap();
         assert_eq!(loaded.sites[0].favicon_path.as_deref(), Some("C:/data/favicons/abc.png"));
         let _ = std::fs::remove_dir_all(&d);
     }
@@ -613,9 +719,9 @@ assert_eq!(loaded.sites[0].name, "React");
     #[test]
     fn merge_treats_case_and_trailing_slash_variants_as_same_url() {
         let mut current = AppData { version: 1, categories: vec![], sites: vec![], recycle_bin: vec![], tags: vec![] };
-        current.sites.push(Site { id: "s1".into(), name: "A".into(), url: "https://a.dev".into(), category_id: None, tags: vec![], status: "ok".into(), last_check: None, note: "已有备注".into(), favicon_path: None });
+        current.sites.push(Site { id: "s1".into(), name: "A".into(), url: "https://a.dev".into(), category_id: None, tags: vec![], status: "ok".into(), last_check: None, note: "已有备注".into(), favicon_path: None, activity: Default::default() });
         let mut incoming = AppData { version: 1, categories: vec![], sites: vec![], recycle_bin: vec![], tags: vec![] };
-        incoming.sites.push(Site { id: "x".into(), name: "A2".into(), url: "HTTPS://A.dev/".into(), category_id: None, tags: vec![], status: "unknown".into(), last_check: None, note: "incoming".into(), favicon_path: None });
+        incoming.sites.push(Site { id: "x".into(), name: "A2".into(), url: "HTTPS://A.dev/".into(), category_id: None, tags: vec![], status: "unknown".into(), last_check: None, note: "incoming".into(), favicon_path: None, activity: Default::default() });
         merge_into(&mut current, &incoming);
         assert_eq!(current.sites.len(), 1, "大小写/尾斜杠不同的等价 URL 应合并而非新增");
         assert_eq!(current.sites[0].name, "A2", "名称更新为导入值");
@@ -625,9 +731,9 @@ assert_eq!(loaded.sites[0].name, "React");
     #[test]
     fn merge_unions_incoming_tags_and_keeps_existing_note() {
         let mut current = AppData { version: 1, categories: vec![], sites: vec![], recycle_bin: vec![], tags: vec![] };
-        current.sites.push(Site { id: "s1".into(), name: "A".into(), url: "https://a.dev".into(), category_id: None, tags: vec!["框架".into()], status: "ok".into(), last_check: None, note: "已有备注".into(), favicon_path: None });
+        current.sites.push(Site { id: "s1".into(), name: "A".into(), url: "https://a.dev".into(), category_id: None, tags: vec!["框架".into()], status: "ok".into(), last_check: None, note: "已有备注".into(), favicon_path: None, activity: Default::default() });
         let mut incoming = AppData { version: 1, categories: vec![], sites: vec![], recycle_bin: vec![], tags: vec![] };
-        incoming.sites.push(Site { id: "x".into(), name: "A2".into(), url: "https://a.dev/".into(), category_id: None, tags: vec!["工具".into(), "框架".into()], status: "unknown".into(), last_check: None, note: "incoming".into(), favicon_path: None });
+        incoming.sites.push(Site { id: "x".into(), name: "A2".into(), url: "https://a.dev/".into(), category_id: None, tags: vec!["工具".into(), "框架".into()], status: "unknown".into(), last_check: None, note: "incoming".into(), favicon_path: None, activity: Default::default() });
         merge_into(&mut current, &incoming);
         assert_eq!(current.sites.len(), 1);
         assert_eq!(current.sites[0].tags, vec!["框架".to_string(), "工具".to_string()], "标签取并集");
@@ -639,7 +745,7 @@ assert_eq!(loaded.sites[0].name, "React");
         data.sites.push(Site {
             id: "s1".into(), name: site_name.into(), url: "https://a.dev".into(),
             category_id: None, tags: vec![], status: "ok".into(), last_check: None,
-            note: "".into(), favicon_path: None,
+            note: "".into(), favicon_path: None, activity: Default::default(),
         });
         data
     }
@@ -701,7 +807,7 @@ assert_eq!(loaded.sites[0].name, "React");
         save_data(&d, &backup_sample("B")).unwrap();
         let restored = restore_backup(&d, Path::new(&bk.path)).unwrap();
         assert_eq!(restored.sites[0].name, "A");
-        assert_eq!(load_data(&d).sites[0].name, "A", "恢复后磁盘数据应为备份内容");
+        assert_eq!(read_library(&d).unwrap().sites[0].name, "A", "恢复后磁盘数据应为备份内容");
         let list = list_backups(&d);
         assert_eq!(list.len(), 2, "恢复前应先把当前数据快照进备份目录");
         let names: Vec<String> = list.iter()
@@ -721,7 +827,7 @@ assert_eq!(loaded.sites[0].name, "React");
         assert!(err.contains("备份目录"), "目录外绝对路径应被拒绝：{}", err);
         let traversal = d.join("backups").join("../outside.json");
         assert!(restore_backup(&d, &traversal).is_err(), "../ 穿越到目录外应被拒绝");
-        assert_eq!(load_data(&d).sites[0].name, "A", "拒绝后数据不应变化");
+        assert_eq!(read_library(&d).unwrap().sites[0].name, "A", "拒绝后数据不应变化");
     }
 
     #[test]
@@ -733,7 +839,7 @@ assert_eq!(loaded.sites[0].name, "React");
         fs::write(&bad, "{ not json").unwrap();
         let err = restore_backup(&d, &bad).unwrap_err();
         assert!(err.contains("解析失败"));
-        assert_eq!(load_data(&d).sites[0].name, "A", "无效备份不应覆盖当前数据");
+        assert_eq!(read_library(&d).unwrap().sites[0].name, "A", "无效备份不应覆盖当前数据");
     }
 
     #[test]
@@ -807,10 +913,10 @@ assert_eq!(loaded.sites[0].name, "React");
     #[test]
     fn merge_keeps_existing_note_and_copies_new() {
         let mut current = AppData { version: 1, categories: vec![], sites: vec![], recycle_bin: vec![], tags: vec![] };
-        current.sites.push(Site { id: "s1".into(), name: "A".into(), url: "https://a.dev".into(), category_id: None, tags: vec![], status: "ok".into(), last_check: None, note: "已有备注".into(), favicon_path: None });
+        current.sites.push(Site { id: "s1".into(), name: "A".into(), url: "https://a.dev".into(), category_id: None, tags: vec![], status: "ok".into(), last_check: None, note: "已有备注".into(), favicon_path: None, activity: Default::default() });
         let mut incoming = AppData { version: 1, categories: vec![], sites: vec![], recycle_bin: vec![], tags: vec![] };
-        incoming.sites.push(Site { id: "x".into(), name: "A".into(), url: "https://a.dev".into(), category_id: None, tags: vec![], status: "unknown".into(), last_check: None, note: "incoming 备注".into(), favicon_path: None });
-        incoming.sites.push(Site { id: "y".into(), name: "B".into(), url: "https://b.dev".into(), category_id: None, tags: vec![], status: "unknown".into(), last_check: None, note: "新站点备注".into(), favicon_path: None });
+        incoming.sites.push(Site { id: "x".into(), name: "A".into(), url: "https://a.dev".into(), category_id: None, tags: vec![], status: "unknown".into(), last_check: None, note: "incoming 备注".into(), favicon_path: None, activity: Default::default() });
+        incoming.sites.push(Site { id: "y".into(), name: "B".into(), url: "https://b.dev".into(), category_id: None, tags: vec![], status: "unknown".into(), last_check: None, note: "新站点备注".into(), favicon_path: None, activity: Default::default() });
         merge_into(&mut current, &incoming);
         assert_eq!(current.sites[0].note, "已有备注", "已存在站点保留原备注");
         assert_eq!(current.sites[1].note, "新站点备注", "新站点拷贝备注");

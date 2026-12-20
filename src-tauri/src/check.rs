@@ -98,10 +98,10 @@ pub async fn fetch_site_title(url: &str) -> Result<String, String> {
     let resp = c.get(&full).send().await.map_err(|e| e.to_string())?;
     let body = resp.text().await.map_err(|e| e.to_string())?;
 
-    let lower = body.to_lowercase();
+    let lower = body.to_ascii_lowercase();
     let title_start = lower.find("<title>").ok_or("no title tag")? + 7;
     let title_end = lower.find("</title>").ok_or("no closing title")?;
-    let raw = &body[title_start..title_end];
+    let raw = body.get(title_start..title_end).ok_or("invalid title")?;
 
     let cleaned = raw.trim().replace('\n', " ").replace('\r', "");
     let cleaned = cleaned.split_whitespace().collect::<Vec<_>>().join(" ");
@@ -148,9 +148,29 @@ pub async fn check_site(url: &str) -> CheckResult {
     check_site_with_retries(url, 1).await
 }
 
-/// 单次尝试原语：不内建任何重试，由调用方按设置决定额外重试次数。
-pub async fn check_site_once(url: &str) -> CheckResult {
-    check_site_attempt(url).await
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PageCheck { status: &'static str, used_url: String, reason: String, response_ms: u64 }
+
+/// Interactive checks report the saved page. A working home page cannot prove that a deep link works.
+pub async fn check_page(url: &str) -> PageCheck {
+    static CLIENT: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
+    let started = std::time::Instant::now();
+    let target = normalize_url(url);
+    let (status, reason) = match CLIENT.get_or_init(client).get(&target).send().await {
+        Ok(response) => {
+            let code = response.status().as_u16();
+            let status = match code {
+                200..=399 => "ok",
+                401 | 403 | 407 | 429 => "restricted",
+                _ => "error",
+            };
+            (status, format!("HTTP {code}"))
+        }
+        Err(e) if e.is_timeout() => ("dead", "请求超时".into()),
+        Err(_) => ("dead", "连接失败".into()),
+    };
+    PageCheck { status, used_url: target, reason, response_ms: started.elapsed().as_millis() as u64 }
 }
 
 /// 与前端 `checkLimits()` 对齐的参数钳制：重试 0–5、并发 1–10。
@@ -493,13 +513,12 @@ mod tests {
 
     #[test]
     fn check_site_once_does_not_retry() {
-        // 单次尝试固定产生 4 个连接（http/https × 原路径/根）；全部 404 时即便后续会成功也必须判 dead
-        let (addr, idx, _active, _max) =
-            spawn_test_server(vec!["404 Not Found"], Duration::from_millis(1), 8);
-        let url = format!("http://{}/", addr);
-        let res = tokio::runtime::Runtime::new().unwrap().block_on(async { check_site_once(&url).await });
-        assert_eq!(res.status, "dead");
-        assert_eq!(idx.load(Ordering::SeqCst), 4, "单次尝试不应触发额外重试轮");
+        let (addr, idx, _, _) = spawn_test_server(vec!["404 Not Found"], Duration::from_millis(1), 1);
+        let url = format!("http://{}/missing", addr);
+        let res = tokio::runtime::Runtime::new().unwrap().block_on(check_page(&url));
+        assert_eq!(res.status, "error");
+        assert_eq!(res.reason, "HTTP 404");
+        assert_eq!(idx.load(Ordering::SeqCst), 1);
     }
 
     #[test]

@@ -23,13 +23,13 @@ pub fn get_data_dir(app: tauri::AppHandle) -> String {
 }
 
 #[tauri::command]
-pub fn load_data(app: tauri::AppHandle) -> data::AppData {
-    data::load_data(&active_data_dir(&app))
+pub fn load_data(app: tauri::AppHandle) -> Result<data::AppData, String> {
+    data::read_library(&active_data_dir(&app))
 }
 
 #[tauri::command]
-pub fn save_data(app: tauri::AppHandle, data: data::AppData) -> Result<(), String> {
-    data::save_data(&active_data_dir(&app), &data)
+pub fn save_data(app: tauri::AppHandle, data: data::AppData, importing: Option<bool>) -> Result<(), String> {
+    data::save_library(&active_data_dir(&app), &data, importing.unwrap_or(false))
 }
 
 #[tauri::command]
@@ -45,8 +45,8 @@ pub async fn check_site_cmd(url: String) -> check::CheckResult {
 
 /// 单次尝试，不内建重试；前端按 settings.retryCount 自行控制额外重试。
 #[tauri::command]
-pub async fn check_site_once_cmd(url: String) -> check::CheckResult {
-    check::check_site_once(&url).await
+pub async fn check_site_once_cmd(url: String) -> check::PageCheck {
+    check::check_page(&url).await
 }
 
 #[tauri::command]
@@ -83,13 +83,13 @@ pub async fn verify_site_webview_cmd(app: tauri::AppHandle, url: String) -> chec
 
 #[tauri::command]
 pub fn export_md_to_file(app: tauri::AppHandle, path: String) -> Result<(), String> {
-    let data = data::load_data(&active_data_dir(&app));
+    let data = data::read_library(&active_data_dir(&app))?;
     md::export_md_to_path(&data, std::path::Path::new(&path))
 }
 
 #[tauri::command]
 pub fn export_json_to_file(app: tauri::AppHandle, path: String) -> Result<(), String> {
-    let data = data::load_data(&active_data_dir(&app));
+    let data = data::read_library(&active_data_dir(&app))?;
     data::export_json_to_path(&data, std::path::Path::new(&path))
 }
 
@@ -106,7 +106,7 @@ pub fn import_json_from_file(app: tauri::AppHandle, path: String) -> Result<data
 #[tauri::command]
 pub fn import_bookmarks_html(app: tauri::AppHandle, html: String) -> Result<data::AppData, String> {
     let parsed = bookmarks_html::parse_bookmarks_html(&html)?;
-    let mut current = data::load_data(&active_data_dir(&app));
+    let mut current = data::read_library(&active_data_dir(&app))?;
     let incoming = bookmarks_html::to_app_data(&parsed, &current);
     data::merge_into(&mut current, &incoming);
     data::save_data(&active_data_dir(&app), &current)?;
@@ -115,7 +115,7 @@ pub fn import_bookmarks_html(app: tauri::AppHandle, html: String) -> Result<data
 
 #[tauri::command]
 pub fn export_bookmarks_html_to_file(app: tauri::AppHandle, path: String) -> Result<(), String> {
-    let data = data::load_data(&active_data_dir(&app));
+    let data = data::read_library(&active_data_dir(&app))?;
     let export_data = data::AppData { recycle_bin: vec![], ..data };
     let html = bookmarks_html::export_bookmarks_html(&export_data);
     std::fs::write(&path, html).map_err(|e| e.to_string())
@@ -197,6 +197,65 @@ pub fn set_settings(app: tauri::AppHandle, settings: settings::Settings) -> Resu
     settings::save_settings(&active_data_dir(&app), &settings)
 }
 
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportPreview {
+    data: data::AppData,
+    added: usize,
+    conflicts: usize,
+    duplicates: usize,
+    invalid: usize,
+}
+
+#[tauri::command]
+pub fn preview_import(app: tauri::AppHandle, path: String, format: String, overwrite: bool) -> Result<ImportPreview, String> {
+    let mut current = data::read_library(&active_data_dir(&app))?;
+    let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
+    let mut duplicates = 0;
+    let mut invalid = 0;
+    let mut incoming = match format.as_str() {
+        "json" => serde_json::from_str::<data::AppData>(&text).map_err(|e| e.to_string())?,
+        "md" => {
+            let parsed = md::import_from_md(&text);
+            invalid = text.lines().filter(|l| l.trim().starts_with(['-', '*', '+'])).count().saturating_sub(parsed.sites.len());
+            parsed
+        }
+        "html" => {
+            let parsed = bookmarks_html::parse_bookmarks_html(&text)?;
+            duplicates = parsed.duplicates;
+            bookmarks_html::to_app_data(&parsed, &current)
+        }
+        _ => return Err("不支持的格式".into()),
+    };
+    data::repair_ids(&mut incoming);
+    let mut seen = std::collections::HashSet::new();
+    let existing: std::collections::HashSet<_> = current.sites.iter().map(|s| data::normalize_url(&s.url)).collect();
+    let mut conflicts = 0;
+    incoming.sites.retain(|s| {
+        let valid = url::Url::parse(&s.url).is_ok_and(|u| matches!(u.scheme(), "http" | "https") && u.has_host());
+        if !valid { invalid += 1; return format == "json"; }
+        let key = data::normalize_url(&s.url);
+        if !seen.insert(key.clone()) { duplicates += 1; return overwrite; }
+        if existing.contains(&key) { conflicts += 1; }
+        true
+    });
+    if incoming.sites.is_empty() && !(format == "json" && !incoming.recycle_bin.is_empty()) {
+        return Err(format!("没有可导入的站点，未修改原库（无效 {invalid} 条）"));
+    }
+    let data = if overwrite { incoming } else {
+        data::merge_into(&mut current, &incoming);
+        current
+    };
+    Ok(ImportPreview { data, added: seen.len() - conflicts, conflicts, duplicates, invalid })
+}
+
+#[tauri::command]
+pub fn export_selected(path: String, sites: Vec<data::Site>) -> Result<(), String> {
+    let mut data = data::AppData { sites, ..Default::default() };
+    for s in &mut data.sites { s.category_id = None; }
+    md::export_md_to_path(&data, std::path::Path::new(&path))
+}
 #[cfg(test)]
 mod tests {
     use super::exe_dir;

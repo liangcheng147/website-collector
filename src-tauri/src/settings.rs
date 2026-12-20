@@ -12,7 +12,9 @@ pub struct Settings {
     #[serde(default)] pub collapsed_categories: Vec<String>,
     #[serde(default = "default_true")] pub auto_check_update: bool,
     #[serde(default = "default_true")] pub auto_fetch_favicon: bool,
-    /// 自动检查偏好。当前版本只持久化，定时调度尚未接入（见 Task 12 报告）。
+    #[serde(default = "backup_limit")] pub backup_limit: usize,
+    #[serde(default = "default_true")] pub record_visits: bool,
+    #[serde(default)] pub stale_only: bool,
     #[serde(default)] pub auto_check: bool,
     /// 自动检查间隔（分钟）；0 表示不调度。
     #[serde(default)] pub check_interval: u32,
@@ -24,6 +26,7 @@ pub struct Settings {
     #[serde(default = "default_concurrency")] pub concurrency: u32,
 }
 
+fn backup_limit() -> usize { crate::data::MAX_BACKUPS }
 fn default_palette() -> String { "teal".into() }
 
 fn default_true() -> bool { true }
@@ -41,6 +44,7 @@ impl Settings {
             collapsed_categories: vec![],
             auto_check_update: true,
             auto_fetch_favicon: true,
+            backup_limit: backup_limit(), record_visits: true, stale_only: false,
             auto_check: false,
             check_interval: 0,
             check_scope: default_check_scope(),

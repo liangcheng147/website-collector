@@ -1,9 +1,13 @@
 import { invoke } from '@tauri-apps/api/core'
 import { openUrl } from '@tauri-apps/plugin-opener'
-import type { AppData, BackupInfo, CheckResult, Settings, SiteCheckResult } from './types'
+import type { AppData, BackupInfo, CheckResult, Settings, Site, SiteCheckResult } from './types'
 
 export const loadData = () => invoke<AppData>('load_data')
-export const saveData = (data: AppData) => invoke<void>('save_data', { data })
+export const saveData = (data: AppData, importing = false) => invoke<void>('save_data', { data, importing })
+export interface ImportPreview { data: AppData; added: number; conflicts: number; duplicates: number; invalid: number }
+export const previewImport = (path: string, format: string, overwrite: boolean) =>
+  invoke<ImportPreview>('preview_import', { path, format, overwrite })
+export const exportSelected = (path: string, sites: Site[]) => invoke<void>('export_selected', { path, sites })
 /** 保留旧入口（含内置一次重试），非交互主流程；新代码请用 checkSiteOnce。 */
 export const checkSite = (url: string) => invoke<CheckResult>('check_site_cmd', { url })
 export const checkSiteOnce = (url: string) => invoke<CheckResult>('check_site_once_cmd', { url })

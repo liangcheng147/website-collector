@@ -28,6 +28,8 @@ pub fn run() {
             commands::open_data_dir,
             commands::load_data,
             commands::save_data,
+            commands::preview_import,
+            commands::export_selected,
             commands::get_data_file_path,
             commands::check_site_cmd,
             commands::check_site_once_cmd,
