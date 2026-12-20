@@ -29,6 +29,9 @@ jobs:
       - name: Run unit tests
         run: npm test
 
+      - name: Type check and build
+        run: npm run build
+
       - name: Install Playwright browser
         run: npx playwright install chromium
 
@@ -36,3 +39,15 @@ jobs:
       # so no separate dev-server step is needed.
       - name: Run E2E tests
         run: npx playwright test
+
+  rust:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: './src-tauri -> target'
+      - name: Run Rust tests
+        working-directory: src-tauri
+        run: cargo test --locked
