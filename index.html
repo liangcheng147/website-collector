@@ -5,10 +5,38 @@
     <link rel="icon" type="image/svg+xml" href="/vite.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>归集</title>
+    <style>
+      /* 首帧关键样式：透明无边框窗口不能露白，脚本失败时也有可读的恢复入口。 */
+      html, body, #app { height: 100%; margin: 0; background: transparent; }
+      #app { position: relative; }
+      html.startup .app { transition: none !important; }
+      #boot-fallback {
+        position: fixed; inset: 0; display: grid; place-items: center;
+        background: var(--bg, #fff); color: var(--fg, #20292b);
+        font: 13px/1.6 "Microsoft YaHei UI", "Segoe UI", sans-serif;
+      }
+      #boot-fallback[hidden] { display: none; }
+      #boot-fallback .box {
+        width: min(420px, 86%); padding: 20px 24px; background: var(--bg, #fff);
+        border: 1px solid var(--line, #e5eaea); border-radius: var(--radius-overlay, 10px);
+        box-shadow: 0 8px 30px rgba(0, 0, 0, .12);
+      }
+      #boot-fallback h1 { margin: 0 0 8px; font-size: 17px; }
+      #boot-fallback p { margin: 0 0 16px; color: var(--mut, #58696c); }
+      #boot-fallback button {
+        height: 32px; padding: 0 14px; margin-right: 8px; cursor: pointer;
+        border: 1px solid var(--line, #e5eaea); border-radius: var(--radius-control, 6px);
+        background: var(--bg, #fff); color: var(--fg, #20292b); font: inherit;
+      }
+      #boot-fallback button.primary { background: var(--p, #006f66); border-color: var(--p, #006f66); color: var(--on, #fff); }
+    </style>
     <script>
       // 首帧壳层变量：与 src/theme/palettes.ts 及 theme-tokens.json 保持一致。
       // 解析失败或不支持 localStorage 时回退到石墨青浅色，由 Vue 启动后校正。
       (function () {
+        window.__guijiBootModule = false;
+        window.__guijiBootShown = false;
+        window.__guijiBootState = 'booting';
         try {
           var legacy = {
             teal: 'graphite', slate: 'graphite',
@@ -28,8 +56,17 @@
           var root = document.documentElement;
           root.dataset.palette = palette;
           root.dataset.theme = dark ? 'dark' : 'light';
+          root.style.colorScheme = dark ? 'dark' : 'light';
           if (rawTheme !== theme) localStorage.setItem('site-collector-theme', theme);
           if (rawPalette !== palette) localStorage.setItem('site-collector-palette', palette);
+
+          var rawZoom = Number(localStorage.getItem('site-collector-zoom'));
+          var zoom = isFinite(rawZoom) ? Math.min(200, Math.max(80, Math.round(rawZoom / 10) * 10)) : 100;
+          var scale = zoom / 100;
+          root.classList.add('startup');
+          root.style.setProperty('--startup-scale', String(scale));
+          root.style.setProperty('--startup-width', (100 / scale) + '%');
+          root.style.setProperty('--startup-height', (100 / scale) + '%');
 
           var themes = {
             graphite: {
@@ -86,12 +123,30 @@
           root.style.setProperty('--ring', '0 0 0 2px ' + v[6]);
           root.style.setProperty('--ring-soft', '0 0 0 2px ' + v[8]);
         } catch (e) {}
+        // 原生侧约 5 秒看门狗之外，前端也兜底：脚本完全没跑起来时显示恢复入口。
+        setTimeout(function () {
+          if (window.__guijiBootShown) return;
+          var hasApp = !!document.querySelector('.app');
+          if (!window.__guijiBootModule || (!hasApp && window.__guijiBootState !== 'ready')) {
+            var fallback = document.getElementById('boot-fallback');
+            if (fallback) fallback.hidden = false;
+            try { window.__TAURI_INTERNALS__.invoke('show_main_window') } catch (e) {}
+          }
+        }, 5000);
       })();
     </script>
   </head>
 
   <body>
     <div id="app"></div>
+    <div id="boot-fallback" hidden>
+      <div class="box">
+        <h1>应用暂时没有完成启动</h1>
+        <p>前端资源加载失败或响应超时。收藏文件没有被修改；可以重试，或退出后重新启动。</p>
+        <button class="primary" onclick="location.reload()">重试</button>
+        <button onclick="try{window.__TAURI_INTERNALS__.invoke('exit_app')}catch(e){window.close()}">退出</button>
+      </div>
+    </div>
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

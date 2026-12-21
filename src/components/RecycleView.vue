@@ -66,6 +66,7 @@ function askEmpty() {
       <tbody>
         <tr v-for="t in store.trashedSites" :key="t.site.id"
           :class="{ 'row-selected': sel.selected.value.includes(t.site.id) }"
+          data-ctx="recycle" :data-recycle-id="t.site.id"
           @click="sel.onRowClick($event, t.site.id)">
           <td><n-checkbox :checked="sel.selected.value.includes(t.site.id)" @update:checked="sel.toggle(t.site.id)" @click.stop /></td>
           <td>{{ t.site.name }}</td>

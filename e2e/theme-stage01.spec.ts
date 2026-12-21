@@ -211,17 +211,17 @@ async function screenshot(page: Page, name: string) {
 async function openRowMenu(page: Page) {
   const row = page.locator('.site-table tbody tr:not([aria-hidden="true"])').first()
   await row.click({ button: 'right' })
-  const menu = page.locator('.n-dropdown-menu, .n-dropdown').first()
+  const menu = page.locator('.context-menu').first()
   await expect(menu).toBeVisible()
   return menu
 }
 
 async function closeRowMenu(page: Page) {
   await page.keyboard.press('Escape')
-  if (await page.locator('.n-dropdown-menu, .n-dropdown').first().isVisible().catch(() => false)) {
+  if (await page.locator('.context-menu').first().isVisible().catch(() => false)) {
     await page.mouse.click(500, 10)
   }
-  await expect(page.locator('.n-dropdown-menu, .n-dropdown').first()).toBeHidden()
+  await expect(page.locator('.context-menu').first()).toBeHidden()
 }
 
 test.describe('Stage 01 themes', () => {

@@ -11,6 +11,7 @@ import { collectAllIds } from './tree'
 
 export const THEME_CACHE_KEY = 'site-collector-theme'
 export const PALETTE_CACHE_KEY = 'site-collector-palette'
+export const ZOOM_CACHE_KEY = 'site-collector-zoom'
 
 export type AppearancePreview = Pick<Settings, 'theme' | 'palette'>
 export type SaveAppearanceResult = { ok: true } | { ok: false; error: string }
@@ -20,11 +21,13 @@ let systemThemeListener: ((e: MediaQueryListEvent) => void) | null = null
 /** 应用/取消代次：关闭弹窗后迟到的保存失败不再恢复预览。 */
 let appearanceApplyToken = 0
 
-function writeAppearanceCache(s: Pick<Settings, 'theme' | 'palette'>): void {
+function writeAppearanceCache(s: Pick<Settings, 'theme' | 'palette' | 'zoom'>): void {
   if (typeof localStorage === 'undefined') return
   try {
     localStorage.setItem(THEME_CACHE_KEY, s.theme)
     localStorage.setItem(PALETTE_CACHE_KEY, normalizePaletteId(s.palette))
+    const zoom = Math.min(200, Math.max(80, Math.round(Number(s.zoom) || 100)))
+    localStorage.setItem(ZOOM_CACHE_KEY, String(zoom))
   } catch { /* 缓存失败不阻止已生效设置 */ }
 }
 
@@ -132,7 +135,7 @@ export const settingsActions = actionsFor({
     this.applyAppearance()
     try {
       await api.setSettings(this.settings)
-      if (normalizedPatch.theme !== undefined || normalizedPatch.palette !== undefined) {
+      if (normalizedPatch.theme !== undefined || normalizedPatch.palette !== undefined || normalizedPatch.zoom !== undefined) {
         writeAppearanceCache(this.settings)
       }
     } catch (e) {

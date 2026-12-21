@@ -11,6 +11,12 @@ export const initialState = () => ({
   view: { kind: 'all' } as View,
   search: '',
   loadError: '',
+  /** 数据是否成功读取；失败时保持 false，persist 继续停写。 */
+  dataReady: false,
+  /** 设置是否成功读取；失败时保留首帧缓存的明暗与主题。 */
+  settingsReady: false,
+  /** 启动期间设置/目录读取的隔离警告，不进入致命错误态。 */
+  bootWarnings: [] as string[],
   saveError: '',
   saving: false,
   revision: 0,

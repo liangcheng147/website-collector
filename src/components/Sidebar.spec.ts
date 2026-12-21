@@ -1,13 +1,14 @@
 // @vitest-environment happy-dom
 // src/components/Sidebar.spec.ts
-import { mount } from '@vue/test-utils'
+import { mount, flushPromises } from '@vue/test-utils'
 import { describe, it, expect, beforeEach } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { h, type Component } from 'vue'
 import { NDialogProvider } from 'naive-ui'
 import Sidebar from '../components/Sidebar.vue'
-import ContextMenu from '../components/ContextMenu.vue'
+import ContextMenuHost from '../components/ContextMenuHost.vue'
 import { useAppStore } from '../store/app'
+import { useContextMenuStore } from '../store/contextMenu'
 
 // Sidebar → CategoryNode 在 setup 里调 useDialog()，没有 provider 会抛异常
 function mountWithDialog(component: Component) {
@@ -120,12 +121,21 @@ describe('Sidebar', () => {
       expect(store.settings.collapsedCategories).toContain('root-a')
     })
 
-    it('右键分类行仍打开菜单', async () => {
+    it('右键分类行由文档层打开菜单', async () => {
       seedTree()
-      const w = mountWithDialog(Sidebar)
+      const w = mount({
+        setup: () => () => h(NDialogProvider, null, {
+          default: () => h('div', [h(Sidebar), h(ContextMenuHost)]),
+        }),
+      }, { attachTo: document.body })
+      await flushPromises()
       const row = w.findAll('.tree-row').find(r => r.text().includes('根A'))!
-      await row.trigger('contextmenu')
-      expect(w.findComponent(ContextMenu).exists()).toBe(true)
+      row.element.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 20, clientY: 30 }))
+      await flushPromises()
+      const menu = useContextMenuStore()
+      expect(menu.open).toBe(true)
+      expect(menu.target).toEqual({ kind: 'category', id: 'root-a', depth: 0 })
+      w.unmount()
     })
 
     it('分类行显示站点计数', () => {

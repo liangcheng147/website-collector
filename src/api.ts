@@ -22,6 +22,13 @@ export const getDataDir = () => invoke<string>('get_data_dir')
 export const getDataFilePath = () => invoke<string>('get_data_file_path')
 export const getDataLocation = () => invoke<{ dir: string; isFallback: boolean }>('get_data_location')
 export const openDataDir = () => invoke<void>('open_data_dir')
+/** 显式切换数据目录；写入应用数据目录下的指针文件，下次启动继续生效。 */
+export const setDataDir = (path: string) => invoke<void>('set_data_dir', { path })
+export const clearDataDir = () => invoke<void>('clear_data_dir')
+/** 启动流程：前端脚本开始执行 / 首帧就绪后请求显示主窗口。 */
+export const markBootStarted = () => invoke<void>('mark_boot_started')
+export const showMainWindow = () => invoke<void>('show_main_window')
+export const exitApp = () => invoke<void>('exit_app')
 export const minimizeWindow = () => invoke<void>('minimize_window')
 export const toggleMaximizeWindow = () => invoke<void>('toggle_maximize_window')
 export const closeWindow = () => invoke<void>('close_window')

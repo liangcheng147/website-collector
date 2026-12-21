@@ -81,7 +81,7 @@ test('delete site moves to recycle bin', async ({ page }) => {
 
   // Right-click to open context menu (Naive dropdown)
   await tableRows(page).first().click({ button: 'right' })
-  const deleteOption = page.locator('.n-dropdown-option').filter({ hasText: '删除' })
+  const deleteOption = page.locator('.context-menu [role="menuitem"]').filter({ hasText: '删除' })
   await expect(deleteOption).toBeVisible()
   await deleteOption.click()
 
@@ -97,7 +97,7 @@ test('restore from recycle bin', async ({ page }) => {
 
   // Delete
   await tableRows(page).first().click({ button: 'right' })
-  const deleteOption = page.locator('.n-dropdown-option').filter({ hasText: '删除' })
+  const deleteOption = page.locator('.context-menu [role="menuitem"]').filter({ hasText: '删除' })
   await expect(deleteOption).toBeVisible()
   await deleteOption.click()
 
@@ -119,7 +119,7 @@ test('permanent delete from recycle bin', async ({ page }) => {
 
   // Delete
   await tableRows(page).first().click({ button: 'right' })
-  const deleteOption = page.locator('.n-dropdown-option').filter({ hasText: '删除' })
+  const deleteOption = page.locator('.context-menu [role="menuitem"]').filter({ hasText: '删除' })
   await expect(deleteOption).toBeVisible()
   await deleteOption.click()
 
@@ -138,7 +138,7 @@ test('edit site via context menu', async ({ page }) => {
 
   // Right-click → 编辑
   await tableRows(page).first().click({ button: 'right' })
-  const editOption = page.locator('.n-dropdown-option').filter({ hasText: '编辑' })
+  const editOption = page.locator('.context-menu [role="menuitem"]').filter({ hasText: '编辑' })
   await expect(editOption).toBeVisible()
   await editOption.click()
 

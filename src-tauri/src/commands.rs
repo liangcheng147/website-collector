@@ -1,4 +1,6 @@
 use crate::{bookmarks_html, check, config, data, favicon, md, settings};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::Manager;
 
 fn exe_dir() -> std::path::PathBuf {
@@ -8,9 +10,13 @@ fn exe_dir() -> std::path::PathBuf {
         .unwrap_or_else(|| std::path::PathBuf::from("."))
 }
 
+fn app_data_dir(app: &tauri::AppHandle) -> PathBuf {
+    app.path().app_data_dir().unwrap_or_else(|_| PathBuf::from("."))
+}
+
 fn resolve(app: &tauri::AppHandle) -> (std::path::PathBuf, bool) {
-    let app_dir = app.path().app_data_dir().unwrap_or_else(|_| std::path::PathBuf::from("."));
-    config::resolve_data_dir(&exe_dir(), &app_dir, config::exe_dir_writable(&exe_dir()))
+    let exe = exe_dir();
+    config::resolve_with_override(&exe, &app_data_dir(app), config::exe_dir_writable(&exe))
 }
 
 fn active_data_dir(app: &tauri::AppHandle) -> std::path::PathBuf {
@@ -187,6 +193,55 @@ pub fn is_maximized(app: tauri::AppHandle) -> bool {
     main_window(&app).map(|w| w.is_maximized().unwrap_or(false)).unwrap_or(false)
 }
 
+/// 启动看门狗状态：前端脚本是否开始、主窗口是否已经请求显示。
+#[derive(Default)]
+pub struct BootState {
+    pub started: AtomicBool,
+    pub shown: AtomicBool,
+}
+
+pub fn reveal_main_window(app: &tauri::AppHandle, state: &BootState) -> Result<(), String> {
+    // 幂等：前端首帧、原生 5 秒看门狗和用户重试都可能调用。
+    if state.shown.swap(true, Ordering::SeqCst) {
+        return Ok(());
+    }
+    let win = main_window(app)?;
+    // 用户已经最小化时不要强行恢复；窗口可见时也不要抢焦点。
+    if win.is_minimized().unwrap_or(false) {
+        return Ok(());
+    }
+    if !win.is_visible().unwrap_or(false) {
+        win.show().map_err(|e| e.to_string())?;
+        win.set_focus().map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn mark_boot_started(state: tauri::State<'_, BootState>) {
+    state.started.store(true, Ordering::SeqCst);
+}
+
+#[tauri::command]
+pub fn show_main_window(app: tauri::AppHandle, state: tauri::State<'_, BootState>) -> Result<(), String> {
+    reveal_main_window(&app, &state)
+}
+
+#[tauri::command]
+pub fn exit_app(app: tauri::AppHandle) {
+    app.exit(0);
+}
+
+#[tauri::command]
+pub fn set_data_dir(app: tauri::AppHandle, path: String) -> Result<(), String> {
+    config::write_data_override(&app_data_dir(&app), std::path::Path::new(&path))
+}
+
+#[tauri::command]
+pub fn clear_data_dir(app: tauri::AppHandle) -> Result<(), String> {
+    config::clear_data_override(&app_data_dir(&app))
+}
+
 #[tauri::command]
 pub fn get_settings(app: tauri::AppHandle) -> settings::Settings {
     settings::load_settings(&active_data_dir(&app))
@@ -258,7 +313,8 @@ pub fn export_selected(path: String, sites: Vec<data::Site>) -> Result<(), Strin
 }
 #[cfg(test)]
 mod tests {
-    use super::exe_dir;
+    use super::{exe_dir, BootState};
+    use std::sync::atomic::Ordering;
 
     #[test]
     fn exe_dir_returns_current_dir() {
@@ -266,5 +322,12 @@ mod tests {
         assert!(d.is_absolute() || d.as_os_str().is_empty() || d == std::path::Path::new("."));
         // 测试二进制自身所在目录必然存在
         assert!(d.exists() || d == std::path::Path::new("."));
+    }
+
+    #[test]
+    fn boot_state_starts_hidden_and_unstarted() {
+        let state = BootState::default();
+        assert!(!state.started.load(Ordering::SeqCst));
+        assert!(!state.shown.load(Ordering::SeqCst));
     }
 }

@@ -220,6 +220,7 @@ describe('AddEditModal', () => {
     await nextTick()
     ;(document.body.querySelector('[data-testid="btn-fetch-favicon"]') as HTMLElement).click()
     await flushPromises()
+    await new Promise(resolve => setTimeout(resolve, 0))
     const preview = document.body.querySelector('[data-testid="favicon-preview"]') as HTMLElement
     expect(preview).not.toBeNull()
     const img = preview.querySelector('[data-testid="site-favicon"]') as HTMLImageElement | null
@@ -434,5 +435,24 @@ describe('AddEditModal', () => {
     await flushPromises()
     expect(store.data.sites).toHaveLength(1)
     expect(store.data.sites[0].faviconPath).toBe('C:/data/favicons/b.png')
+  })
+
+  it('opens batch mode with clipboard text from the list context menu', async () => {
+    const store = useAppStore()
+    store.data = { version: 1, categories: [], sites: [], recycleBin: [], tags: [] }
+    mount(AddEditModal, { props: { initialBatch: true, initialClipboard: 'https://a.dev\nhttps://b.dev' } })
+    await nextTick()
+    expect(document.body.textContent).toContain('可添加 2 条')
+    const textarea = document.body.querySelector('textarea') as HTMLTextAreaElement
+    expect(textarea.value).toContain('https://a.dev')
+  })
+
+  it('prefills a single clipboard URL without opening batch mode', async () => {
+    const store = useAppStore()
+    store.data = { version: 1, categories: [], sites: [], recycleBin: [], tags: [] }
+    mount(AddEditModal, { props: { initialClipboard: 'https://single.dev' } })
+    await nextTick()
+    expect(textInputs()[1].value).toBe('https://single.dev')
+    expect(document.body.textContent).not.toContain('可添加')
   })
 })

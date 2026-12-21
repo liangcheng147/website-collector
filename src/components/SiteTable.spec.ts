@@ -94,6 +94,7 @@ describe('SiteTable', () => {
     store.data.categories = []
     const w = mount(SiteTable)
     await flushPromises()
+    await new Promise(resolve => setTimeout(resolve, 0))
     expect(readFaviconMock).toHaveBeenCalledWith('C:/data/favicons/a.png')
     const img = w.find('[data-testid="site-favicon"]')
     expect(img.exists()).toBe(true)

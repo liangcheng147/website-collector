@@ -1,20 +1,38 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue'
+import { onBeforeUnmount, ref, watch } from 'vue'
 import { faviconDataUrl } from '../composables/useFavicon'
 
 const props = withDefaults(defineProps<{ name?: string; path?: string | null; size?: number }>(), { name: '', path: null, size: 18 })
 const src = ref<string | null>(null)
+let idleId: number | null = null
+let timeoutId: number | null = null
+
+function schedule(fn: () => void) {
+  if (typeof requestIdleCallback === 'function') {
+    idleId = requestIdleCallback(() => fn())
+  } else {
+    timeoutId = window.setTimeout(fn, 0)
+  }
+}
 
 watch(
   () => props.path,
-  async (path) => {
+  (path) => {
     src.value = null
     if (!path) return
-    const value = await faviconDataUrl(path)
-    if (props.path === path) src.value = value
+    // 图标读取延后到首屏之后，避免启动时与收藏读取争 IPC。
+    schedule(async () => {
+      const value = await faviconDataUrl(path)
+      if (props.path === path) src.value = value
+    })
   },
   { immediate: true },
 )
+
+onBeforeUnmount(() => {
+  if (idleId !== null && typeof cancelIdleCallback === 'function') cancelIdleCallback(idleId)
+  if (timeoutId !== null) window.clearTimeout(timeoutId)
+})
 </script>
 
 <template>

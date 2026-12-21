@@ -25,6 +25,8 @@ export { normalizeUrl, UNCATEGORIZED_ID }
 const FLASH_DURATION_MS = 2500
 /** 常用筛选存 localStorage：纯前端偏好，不参与 Rust JSON 持久化 */
 export const SAVED_FILTERS_STORAGE_KEY = 'site-collector-saved-filters'
+/** 启动读取只允许一份在途任务；重试必须等上一次结束后再开始。 */
+let initPromise: Promise<void> | null = null
 
 function isFilterStatus(v: unknown): v is FilterStatus {
   return v === 'restricted' || v === 'error' || v === 'all' || v === 'ok' || v === 'dead' || v === 'unknown'
@@ -200,26 +202,52 @@ export const useAppStore = defineStore('app', {
     ...selectionActions,
     ...checkerActions,
     async init() {
-      try {
-        this.data = await api.loadData()
+      if (initPromise) return initPromise
+      initPromise = this.runInit()
+      try { await initPromise } finally { initPromise = null }
+    },
+    /**
+     * 启动读取：数据、设置、目录相互独立，并发发起，单项失败只影响自己。
+     * 数据失败进入可恢复错误态并停写；设置失败保留首帧缓存的明暗/主题，
+     * 不把默认外观覆盖到用户已经看到的界面上。
+     */
+    async runInit() {
+      this.bootWarnings = []
+      const [dataResult, locationResult, settingsResult] = await Promise.allSettled([
+        api.loadData(),
+        api.getDataLocation(),
+        api.getSettings(),
+      ])
+      if (dataResult.status === 'fulfilled') {
+        this.data = dataResult.value
         this.loadError = ''
-      } catch (e) {
-        this.loadError = String(e)
+        this.dataReady = true
+      } else {
+        // 保留内存中的旧快照和原文件，绝不把空库写回去。
+        this.loadError = String(dataResult.reason)
+        this.dataReady = false
       }
-      try {
-        this.location = (await api.getDataLocation()) ?? this.location
-        const loaded = await api.getSettings()
+      if (locationResult.status === 'fulfilled') {
+        this.location = locationResult.value ?? this.location
+      } else {
+        this.bootWarnings.push('读取数据位置失败：' + locationResult.reason)
+      }
+      if (settingsResult.status === 'fulfilled') {
+        const loaded = settingsResult.value
         this.settings = {
           ...this.settings,
           ...loaded,
           palette: normalizePaletteId(loaded?.palette ?? this.settings.palette),
         }
+        this.settingsReady = true
         this.syncAppearanceCache()
-      } catch (e) {
-        this.flash('读取设置或数据位置失败：' + e, 8000)
+        this.applyAppearance()
+      } else {
+        this.settingsReady = false
+        this.bootWarnings.push('读取设置失败：' + settingsResult.reason)
       }
       this.loadSavedFilters()
-      this.applyAppearance()
+      if (this.bootWarnings.length) this.flash(this.bootWarnings.join('；'), 8000)
     },
     async persist() {
       if (this.loadError) return
@@ -238,6 +266,7 @@ export const useAppStore = defineStore('app', {
       this.revision++
       this.undo = null
       this.loadError = ''
+      this.dataReady = true
       this.saveError = ''
       this.resetFilters()
       this.search = ''

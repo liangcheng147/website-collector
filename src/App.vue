@@ -1,10 +1,23 @@
 <script setup lang="ts">
 import { useSchedule } from './composables/useSchedule'
-import { computed, defineAsyncComponent, onMounted, onUnmounted, ref } from 'vue'
-import { NConfigProvider, NDialogProvider, NMessageProvider, darkTheme, zhCN, dateZhCN } from 'naive-ui'
+import { computed, defineAsyncComponent, h, nextTick, onMounted, onUnmounted, ref } from 'vue'
+import {
+  NConfigProvider, NDialogProvider, NMessageProvider, NButton, NInput, NSelect,
+  darkTheme, zhCN, dateZhCN,
+} from 'naive-ui'
+import type { DialogProviderInst } from 'naive-ui'
 import { useAppStore, UNCATEGORIZED_ID } from './store/app'
+import type { MenuTarget } from './store/contextMenu'
+import { collectCategoryIds } from './store/tree'
 import { resolveTheme, buildThemeOverrides } from './theme'
+import * as api from './api'
+import { markBootError, showMainWindowOnce } from './services/boot'
 import TitleBar from './components/TitleBar.vue'
+import BootSkeleton from './components/BootSkeleton.vue'
+import ContextMenuHost from './components/ContextMenuHost.vue'
+import AddCategoryModal from './components/AddCategoryModal.vue'
+import ListSettingsModal from './components/ListSettingsModal.vue'
+import SiteDetailModal from './components/SiteDetailModal.vue'
 import TopBar from './components/TopBar.vue'
 import Sidebar from './components/Sidebar.vue'
 import SiteTable from './components/SiteTable.vue'
@@ -18,7 +31,7 @@ import AddTagsModal from './components/AddTagsModal.vue'
 import DeadCleanupModal from './components/DeadCleanupModal.vue'
 const ManageView = defineAsyncComponent(() => import('./components/ManageView.vue'))
 import CommandPalette from './components/CommandPalette.vue'
-import type { Site, View } from './types'
+import type { Category, Site, View } from './types'
 import { checkForUpdate } from './updater'
 import {
   useSidebarResize,
@@ -27,19 +40,30 @@ import {
 } from './composables/useSidebarResize'
 
 const store = useAppStore()
+const dialogProvider = ref<DialogProviderInst | null>(null)
 useSchedule()
 // 与 store.applyAppearance 读同一个 resolveTheme 与系统偏好，保证 data-theme 与 Naive 主题一致
 const theme = computed(() => resolveTheme(store.appearanceSettings, store.systemDark))
 const themeOverrides = computed(() => buildThemeOverrides(theme.value.palette, theme.value.dark))
 const loading = ref(true)
+const skeleton = ref(false)
+const slowBoot = ref(false)
+let skeletonTimer: number | undefined
+let slowTimer: number | undefined
+const bootStart = typeof performance !== 'undefined' ? performance.now() : Date.now()
 const modal = ref<'' | 'add' | 'import' | 'settings'>('')
 const editing = ref<Site | undefined>()
 const modalDefaultCategoryId = ref<string | null>(null)
+const addBatch = ref(false)
+const addClipboard = ref<string | undefined>(undefined)
 const pickIds = ref<string[]>([])
 const tagIds = ref<string[]>([])
 const deadCleanup = ref(false)
 const manage = ref(false)
 const paletteOpen = ref(false)
+const siteDetail = ref<Site | undefined>(undefined)
+const listSettingsOpen = ref(false)
+const addCategoryParent = ref<string | null | undefined>(undefined)
 const {
   width: sidebarWidth,
   dragging: sidebarDragging,
@@ -47,12 +71,335 @@ const {
   onDoubleClick: onSidebarDoubleClick,
   onKeydown: onSidebarKeydown,
 } = useSidebarResize(() => store.settings.zoom / 100)
-function openAdd() {
+function openAdd(options: { categoryId?: string | null; batch?: boolean; clipboard?: string } = {}) {
   editing.value = undefined
-  modalDefaultCategoryId.value = store.view.kind === 'category' && store.view.id && store.view.id !== UNCATEGORIZED_ID ? store.view.id : null
+  modalDefaultCategoryId.value = options.categoryId !== undefined
+    ? options.categoryId
+    : (store.view.kind === 'category' && store.view.id && store.view.id !== UNCATEGORIZED_ID ? store.view.id : null)
+  addBatch.value = options.batch ?? false
+  addClipboard.value = options.clipboard
   modal.value = 'add'
 }
-function openEdit(site?: Site) { if (!site) return; editing.value = site; modal.value = 'add' }
+function openEdit(site?: Site) {
+  if (!site) return
+  editing.value = site
+  addBatch.value = false
+  addClipboard.value = undefined
+  modal.value = 'add'
+}
+async function switchDataDir() {
+  try {
+    const { open } = await import('@tauri-apps/plugin-dialog')
+    const path = await open({ directory: true })
+    if (!path) return
+    await api.setDataDir(String(path))
+    await store.init()
+  } catch (e) {
+    store.flash('切换数据目录失败：' + e, 8000)
+  }
+}
+function nextPaint(): Promise<void> {
+  return new Promise(resolve => {
+    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => resolve())
+    else setTimeout(resolve, 0)
+  })
+}
+
+function dialog() { return dialogProvider.value }
+function sitesByIds(ids: string[]): Site[] {
+  const set = new Set(ids)
+  return store.data.sites.filter(s => set.has(s.id))
+}
+function recycleSitesByIds(ids: string[]): Site[] {
+  const set = new Set(ids)
+  return store.data.recycleBin.map(t => t.site).filter(s => set.has(s.id))
+}
+function findCategory(id: string): Category | undefined {
+  const walk = (list: Category[]): Category | undefined => {
+    for (const c of list) {
+      if (c.id === id) return c
+      const hit = walk(c.children)
+      if (hit) return hit
+    }
+    return undefined
+  }
+  return walk(store.data.categories)
+}
+function categorySiteIds(id: string): string[] {
+  const ids = new Set(collectCategoryIds(store.data.categories, id))
+  return store.data.sites.filter(s => s.categoryId && ids.has(s.categoryId)).map(s => s.id)
+}
+function tagSiteIds(name: string): string[] {
+  return store.data.sites.filter(s => s.tags.includes(name)).map(s => s.id)
+}
+async function copyText(text: string, label = '已复制') {
+  try {
+    await navigator.clipboard.writeText(text)
+    store.flash(label)
+  } catch {
+    store.flash('无法写入剪贴板')
+  }
+}
+function copySites(kind: 'url' | 'name' | 'md', sites: Site[]) {
+  const text = sites.map(s => kind === 'name' ? s.name : kind === 'md' ? `[${s.name}](${s.url})` : s.url).join('\n')
+  void copyText(text)
+}
+async function exportSites(sites: Site[]) {
+  if (!sites.length) return
+  try {
+    const { save } = await import('@tauri-apps/plugin-dialog')
+    const path = await save({ defaultPath: '归集所选.md', filters: [{ name: 'Markdown', extensions: ['md'] }] })
+    if (path) {
+      await api.exportSelected(path, sites)
+      store.flash('已导出所选')
+    }
+  } catch (e) {
+    store.flash('导出失败：' + e)
+  }
+}
+function confirmOpen(sites: Site[]) {
+  if (sites.length <= 1) { void store.openSites(sites); return }
+  dialog()?.warning({
+    title: '批量打开',
+    content: `即将在浏览器中打开 ${sites.length} 个网站。`,
+    positiveText: '打开',
+    negativeText: '取消',
+    onPositiveClick: () => { void store.openSites(sites) },
+  })
+}
+function toggleStar(sites: Site[]) {
+  const value = !sites.every(s => s.starred)
+  for (const site of sites) {
+    site.starred = value
+    site.updatedAt = new Date().toISOString()
+  }
+  void store.persist()
+}
+function renameCategory(cat: Category) {
+  const name = ref(cat.name)
+  dialog()?.warning({
+    title: '重命名分类',
+    style: { width: 'min(520px, 92%)' },
+    content: () => h('div', { class: 'modal-content' }, [
+      h(NInput, {
+        value: name.value,
+        'onUpdate:value': (v: string) => { name.value = v },
+        placeholder: '分类名',
+      }),
+      h('p', { class: 'muted' }, '修改后所有子分类与网站归属保持不变。'),
+    ]),
+    positiveText: '确定',
+    negativeText: '取消',
+    onPositiveClick: () => {
+      const v = name.value.trim()
+      if (!v) return false
+      store.renameCategory(cat.id, v)
+    },
+  })
+}
+function moveCategory(cat: Category) {
+  const blocked = new Set(collectCategoryIds(store.data.categories, cat.id))
+  const options = store.flatCategories
+    .filter(c => !blocked.has(c.id) && c.depth < 2)
+    .map(c => ({ label: '\u3000'.repeat(c.depth) + c.name, value: c.id }))
+  const target = ref<string | null>(null)
+  dialog()?.warning({
+    title: '移动分类',
+    style: { width: 'min(520px, 92%)' },
+    content: () => h('div', { class: 'modal-content' }, [
+      h(NSelect, {
+        value: target.value ?? '',
+        options: [{ label: '顶层', value: '' }, ...options],
+        'onUpdate:value': (v: string | number | null) => { target.value = v ? String(v) : null },
+      }),
+      h('p', { class: 'muted' }, '不会移动网站；分类最多保持 3 层。'),
+    ]),
+    positiveText: '移动',
+    negativeText: '取消',
+    onPositiveClick: () => { store.moveCategory(cat.id, target.value) },
+  })
+}
+function deleteCategory(cat: Category) {
+  const d = dialog()?.warning({
+    title: '删除分类',
+    style: { width: 'min(520px, 92%)' },
+    content: () => h('div', { class: 'modal-content' }, [
+      h('div', { class: 'modal-cols' }, [
+        h('div', null, [
+          h('p', { class: 'muted' }, `删除「${cat.name}」及其子分类，其中网站如何处理？`),
+          h('div', { class: 'actions', style: 'justify-content:flex-start; flex-wrap:wrap' }, [
+            h(NButton, { onClick: () => { store.deleteCategory(cat.id, 'move-to-uncategorized'); d?.destroy() } }, () => '网站移入未分类'),
+            h(NButton, { type: 'error', onClick: () => { store.deleteCategory(cat.id, 'delete-sites'); d?.destroy() } }, () => '连同网站删除'),
+            h(NButton, { secondary: true, onClick: () => d?.destroy() }, () => '取消'),
+          ]),
+        ]),
+        h('div', { class: 'help' }, [
+          h('label', null, '风险提示'),
+          h('p', { class: 'muted' }, '「连同网站删除」会把该分类下所有网站移入回收站，可在回收站恢复。'),
+        ]),
+      ]),
+    ]),
+    positiveText: '',
+    negativeText: '',
+  })
+}
+function renameTag(name: string) {
+  const next = ref(name)
+  dialog()?.warning({
+    title: '重命名标签',
+    style: { width: 'min(520px, 92%)' },
+    content: () => h('div', { class: 'modal-content' }, [
+      h(NInput, {
+        value: next.value,
+        'onUpdate:value': (v: string) => { next.value = v },
+        placeholder: '标签名',
+      }),
+      h('p', { class: 'muted' }, '所有引用该标签的网站会一起更新。'),
+    ]),
+    positiveText: '确定',
+    negativeText: '取消',
+    onPositiveClick: () => {
+      const v = next.value.trim()
+      if (!v || v === name) return false
+      store.renameTag(name, v)
+    },
+  })
+}
+function mergeTag(name: string) {
+  const target = ref('')
+  dialog()?.warning({
+    title: '合并标签',
+    style: { width: 'min(520px, 92%)' },
+    content: () => h('div', { class: 'modal-content' }, [
+      h(NInput, {
+        value: target.value,
+        'onUpdate:value': (v: string) => { target.value = v },
+        placeholder: '目标标签名（可新建）',
+      }),
+      h('p', { class: 'muted' }, `「${name}」会并入目标标签，网站上的重复标签会自动去重。`),
+    ]),
+    positiveText: '合并',
+    negativeText: '取消',
+    onPositiveClick: () => {
+      const v = target.value.trim()
+      if (!v || v === name) return false
+      store.mergeTags([name], v)
+    },
+  })
+}
+function deleteTag(name: string) {
+  dialog()?.error({
+    title: '删除标签',
+    content: `确定删除标签「${name}」？只会移除标签关联，不会删除网站。`,
+    positiveText: '删除',
+    negativeText: '取消',
+    onPositiveClick: () => { store.deleteTags([name]) },
+  })
+}
+function checkCategory(cat: Category) {
+  const ids = categorySiteIds(cat.id)
+  if (!ids.length) { store.flash('该分类下没有可检测的网站'); return }
+  void store.checkSelected(ids)
+}
+function checkTag(name: string) {
+  const ids = tagSiteIds(name)
+  if (!ids.length) { store.flash('该标签下没有可检测的网站'); return }
+  void store.checkSelected(ids)
+}
+function exportCategory(cat: Category) {
+  const ids = categorySiteIds(cat.id)
+  if (!ids.length) { store.flash('该分类下没有可导出的网站'); return }
+  void exportSites(sitesByIds(ids))
+}
+function restoreRecycle(ids: string[]) {
+  const conflicts = store.restoreSites(ids)
+  if (!conflicts.length) return
+  dialog()?.warning({
+    title: '恢复时发现相同网址',
+    content: `已恢复 ${ids.length - conflicts.length} 条，另有 ${conflicts.length} 条重复。可合并备注和标签、保留两条，或关闭并留在回收站。`,
+    positiveText: '合并备注和标签',
+    negativeText: '保留两条',
+    onPositiveClick: () => { store.restoreSites(conflicts, 'merge') },
+    onNegativeClick: () => { store.restoreSites(conflicts, 'keep') },
+  })
+}
+function permanentDelete(ids: string[]) {
+  if (!ids.length) return
+  dialog()?.error({
+    title: '彻底删除',
+    content: `确定永久删除选中的 ${ids.length} 项？此操作不可恢复。`,
+    positiveText: '彻底删除',
+    negativeText: '取消',
+    onPositiveClick: () => { store.permanentlyDeleteSites(ids) },
+  })
+}
+async function addFromClipboard() {
+  try {
+    const text = (await navigator.clipboard.readText()).trim()
+    if (!text) { store.flash('剪贴板没有文本'); return }
+    const tokens = text.split(/\s+/).filter(Boolean)
+    if (tokens.length > 1) openAdd({ batch: true, clipboard: text })
+    else openAdd({ clipboard: text })
+  } catch {
+    store.flash('无法读取剪贴板，请手动粘贴', 5000)
+  }
+}
+function onCategoryCreated(id: string) {
+  addCategoryParent.value = undefined
+  store.view = { kind: 'category', id }
+}
+function onContextAction(kind: string, target: MenuTarget) {
+  if (target.kind === 'site') {
+    const sites = sitesByIds(target.ids)
+    if (!sites.length) return
+    if (kind === 'open') confirmOpen(sites)
+    else if (kind === 'star') toggleStar(sites)
+    else if (kind === 'copy-url') copySites('url', sites)
+    else if (kind === 'copy-name') copySites('name', sites)
+    else if (kind === 'copy-md') copySites('md', sites)
+    else if (kind === 'edit') openEdit(sites[0])
+    else if (kind === 'move') pickIds.value = target.ids
+    else if (kind === 'tag') tagIds.value = target.ids
+    else if (kind === 'check') void store.checkSelected(target.ids)
+    else if (kind === 'export') void exportSites(sites)
+    else if (kind === 'detail') siteDetail.value = sites[0]
+    else if (kind === 'delete') store.deleteSites(target.ids)
+    return
+  }
+  if (target.kind === 'category') {
+    const cat = findCategory(target.id)
+    if (!cat) return
+    if (kind === 'add-site') openAdd({ categoryId: cat.id })
+    else if (kind === 'add-sub') addCategoryParent.value = cat.id
+    else if (kind === 'rename') renameCategory(cat)
+    else if (kind === 'move-category') moveCategory(cat)
+    else if (kind === 'check-category') checkCategory(cat)
+    else if (kind === 'export-category') exportCategory(cat)
+    else if (kind === 'delete-category') deleteCategory(cat)
+    return
+  }
+  if (target.kind === 'tag') {
+    if (kind === 'rename-tag') renameTag(target.name)
+    else if (kind === 'merge-tag') mergeTag(target.name)
+    else if (kind === 'check-tag') checkTag(target.name)
+    else if (kind === 'delete-tag') deleteTag(target.name)
+    return
+  }
+  if (target.kind === 'recycle') {
+    const sites = recycleSitesByIds(target.ids)
+    if (kind === 'restore') restoreRecycle(target.ids)
+    else if (kind === 'copy-recycle-url') void copyText(sites.map(s => s.url).join('\n'))
+    else if (kind === 'permanent-delete') permanentDelete(target.ids)
+    return
+  }
+  if (target.kind === 'site-blank') {
+    if (kind === 'add-site') openAdd()
+    else if (kind === 'add-batch') openAdd({ batch: true })
+    else if (kind === 'add-clipboard') void addFromClipboard()
+    else if (kind === 'select-all') store.selectAllVisible()
+    else if (kind === 'list-settings') listSettingsOpen.value = true
+  }
+}
 function onPaletteView(view: View) {
   manage.value = false
   store.setView(view)
@@ -87,16 +434,40 @@ function onGlobalKey(e: KeyboardEvent) {
 onMounted(async () => {
   document.addEventListener('keydown', onGlobalKey)
   store.startSystemThemeWatch()
-  await store.init()
-  loading.value = false
+  const elapsed = typeof performance !== 'undefined' ? performance.now() - bootStart : 0
+  skeletonTimer = window.setTimeout(() => { skeleton.value = true }, Math.max(0, 300 - elapsed))
+  slowTimer = window.setTimeout(() => { slowBoot.value = true }, Math.max(0, 2000 - elapsed))
+  try {
+    await store.init()
+  } catch (e) {
+    // init 内部已隔离单项失败；这里只兜住不可预期的异常，保证窗口不会永久隐藏。
+    store.loadError = String(e)
+    markBootError(e)
+  } finally {
+    loading.value = false
+    skeleton.value = false
+    slowBoot.value = false
+    if (skeletonTimer !== undefined) window.clearTimeout(skeletonTimer)
+    if (slowTimer !== undefined) window.clearTimeout(slowTimer)
+    await nextTick()
+    await nextPaint()
+    document.documentElement.classList.remove('startup')
+    await showMainWindowOnce()
+  }
   if (store.settings.autoCheckUpdate) {
-    const res = await checkForUpdate()
-    if (res.ok && res.update) store.flash(`发现新版本 v${res.update.version}，请到设置 → 关于中更新`, 6000)
+    // 更新检查放到首屏之后，避免和首帧绘制、收藏读取抢时间。
+    window.setTimeout(() => {
+      void checkForUpdate().then(res => {
+        if (res.ok && res.update) store.flash(`发现新版本 v${res.update.version}，请到设置 → 关于中更新`, 6000)
+      })
+    }, 0)
   }
 })
 onUnmounted(() => {
   document.removeEventListener('keydown', onGlobalKey)
   store.stopSystemThemeWatch()
+  if (skeletonTimer !== undefined) window.clearTimeout(skeletonTimer)
+  if (slowTimer !== undefined) window.clearTimeout(slowTimer)
 })
 </script>
 
@@ -111,15 +482,25 @@ onUnmounted(() => {
     :locale="zhCN"
     :date-locale="dateZhCN"
   >
-    <n-dialog-provider>
+    <n-dialog-provider ref="dialogProvider">
       <n-message-provider>
         <div class="app">
           <TitleBar />
+          <ContextMenuHost @action="onContextAction" />
           <TopBar v-if="!loading && !store.loadError" @add="openAdd" @import-export="modal = 'import'" @settings="modal = 'settings'" @cancel-check="store.cancelCheck" @check-scope="(scope) => store.checkByScope(scope)" @manage="manage = true" />
           <div class="body" :style="{ gridTemplateColumns: sidebarWidth + 'px 1fr' }">
-            <div v-if="loading" role="status" class="load-error">正在读取收藏…</div>
-            <div v-else-if="store.loadError" role="alert" class="load-error">读取失败，已停止写入。{{ store.loadError }}
-              <button @click="store.init()">重试</button><button @click="modal = 'settings'">从设置恢复备份</button>
+            <div v-if="loading" class="boot-screen" role="status" data-testid="boot-screen">
+              <BootSkeleton v-if="skeleton" />
+              <div v-if="slowBoot" class="boot-slow" data-testid="boot-slow">正在读取收藏…</div>
+            </div>
+            <div v-else-if="store.loadError" role="alert" class="load-error" data-testid="load-error">
+              <b>读取失败，已停止写入。</b>
+              <span>{{ store.loadError }}</span>
+              <div class="load-error-actions">
+                <button data-testid="btn-retry-load" @click="store.init()">重试</button>
+                <button data-testid="btn-switch-data-dir" @click="switchDataDir">切换数据目录</button>
+                <button data-testid="btn-restore-backup" @click="modal = 'settings'">从设置恢复备份</button>
+              </div>
             </div>
             <ManageView v-else-if="manage" @back="manage = false" @dead-cleanup="deadCleanup = true" />
             <template v-else>
@@ -146,13 +527,28 @@ onUnmounted(() => {
               />
             </template>
           </div>
-          <StatusBar />
-          <AddEditModal v-if="modal === 'add'" :editing="editing" :default-category-id="modalDefaultCategoryId" @close="modal = ''" />
+          <StatusBar v-if="!loading && !store.loadError" />
+          <AddEditModal
+            v-if="modal === 'add'"
+            :editing="editing"
+            :default-category-id="modalDefaultCategoryId"
+            :initial-batch="addBatch"
+            :initial-clipboard="addClipboard"
+            @close="modal = ''; addBatch = false; addClipboard = undefined"
+          />
           <ImportExportModal v-if="modal === 'import'" @close="modal = ''" />
           <SettingsModal v-if="modal === 'settings'" @close="modal = ''" />
           <PickCategoryModal v-if="pickIds.length" :site-ids="pickIds" @close="pickIds = []" />
           <AddTagsModal v-if="tagIds.length" :site-ids="tagIds" @close="tagIds = []" />
           <DeadCleanupModal v-if="deadCleanup" @close="deadCleanup = false" />
+          <SiteDetailModal v-if="siteDetail" :site="siteDetail" @close="siteDetail = undefined" />
+          <ListSettingsModal v-if="listSettingsOpen" @close="listSettingsOpen = false" />
+          <AddCategoryModal
+            v-if="addCategoryParent !== undefined"
+            :parent-id="addCategoryParent"
+            @created="onCategoryCreated"
+            @close="addCategoryParent = undefined"
+          />
           <CommandPalette
             v-if="paletteOpen"
             @close="paletteOpen = false"
@@ -171,7 +567,19 @@ onUnmounted(() => {
 </template>
 
 <style scoped>
-.load-error { grid-column:1/-1; padding:24px; }
+.load-error { grid-column:1/-1; padding:24px; display:flex; flex-direction:column; gap:8px; }
+.load-error-actions { display:flex; flex-wrap:wrap; gap:8px; margin-top:4px; }
+.load-error-actions button {
+  height:32px; padding:0 12px; border:1px solid var(--border); border-radius:var(--radius-control);
+  background:var(--bg); color:var(--text); cursor:pointer;
+}
+.load-error-actions button:hover { border-color:var(--primary); color:var(--primary); }
+.boot-screen { grid-column:1/-1; position:relative; min-height:0; display:flex; flex-direction:column; }
+.boot-screen > * { flex:1; min-height:0; }
+.boot-slow {
+  position:absolute; left:0; right:0; bottom:0; padding:16px; text-align:center;
+  color:var(--text-2); background:var(--bg); border-top:1px solid var(--line);
+}
 .body { position: relative; flex: 1; min-height: 0; display: grid; }
 .body > * { min-height: 0; }
 .content { overflow: auto; padding: 12px; background: var(--bg); }

@@ -9,6 +9,8 @@ mod md;
 mod settings;
 mod verify;
 
+use tauri::Manager;
+
 #[tauri::command]
 fn greet(name: &str) -> String {
     format!("Hello, {}! You've been greeted from Rust!", name)
@@ -21,11 +23,25 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
+        .manage(commands::BootState::default())
+        .setup(|app| {
+            // 原生看门狗：前端脚本失败或卡住时，5 秒后仍要保证窗口可见，
+            // 让用户看到首帧/骨架/错误态，而不是永久停在隐藏窗口。
+            let handle = app.handle().clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(std::time::Duration::from_secs(5));
+                let state = handle.state::<commands::BootState>();
+                let _ = commands::reveal_main_window(&handle, &state);
+            });
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             greet,
             commands::get_data_dir,
             commands::get_data_location,
             commands::open_data_dir,
+            commands::set_data_dir,
+            commands::clear_data_dir,
             commands::load_data,
             commands::save_data,
             commands::preview_import,
@@ -49,6 +65,9 @@ pub fn run() {
             commands::create_backup,
             commands::restore_backup,
             commands::read_text_file,
+            commands::mark_boot_started,
+            commands::show_main_window,
+            commands::exit_app,
             commands::minimize_window,
             commands::toggle_maximize_window,
             commands::close_window,

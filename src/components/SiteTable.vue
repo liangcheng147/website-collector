@@ -5,21 +5,15 @@ import { NButton, NCheckbox, NDropdown, NPopover, NSelect, NModal } from 'naive-
 import { useAppStore, UNCATEGORIZED_ID } from '../store/app'
 import type { Site } from '../types'
 import * as api from '../api'
-import ContextMenu from './ContextMenu.vue'
 import SiteFavicon from './SiteFavicon.vue'
 import SearchText from './SearchText.vue'
 import { useTableLayout } from '../composables/useTableLayout'
+import { TABLE_COLUMNS } from '../composables/tableColumns'
 
 const store = useAppStore()
-const menu = ref<{ x: number; y: number } | null>(null)
 const emit = defineEmits(['edit', 'check-site', 'move', 'tag', 'cleanup', 'import'])
 const statusLabels = { ok:'正常', error:'页面异常', restricted:'访问受限', dead:'失效', unknown:'待检测' }
-const columns = [
-  { key:'name', label:'名称', width:170 }, { key:'url', label:'链接', width:188 },
-  { key:'category', label:'分类', width:88 }, { key:'tags', label:'标签', width:100 },
-  { key:'status', label:'状态', width:92 }, { key:'lastCheck', label:'检测时间', width:106 },
-  { key:'note', label:'备注', width:128 },
-] as const
+const columns = TABLE_COLUMNS
 const { layout, table, rowHeight, start, end, resize, reset } = useTableLayout()
 const visible = computed(() => columns.filter(c => !layout.hidden.includes(c.key)))
 const rows = computed(() => store.filteredSites.slice(start.value, end.value))
@@ -56,12 +50,7 @@ function open(sites: Site[]) {
   if (sites.length > 1) opening.value = [...sites]
   else void store.openSites(sites)
 }
-function onRight(e: MouseEvent, siteId: string) {
-  if (!selected.value.has(siteId)) store.selectOne(siteId)
-  menu.value = { x: e.clientX, y: e.clientY }
-}
 function onKey(e: KeyboardEvent) {
-  if (e.key === 'Escape') { menu.value = null; return }
   if (e.defaultPrevented || e.isComposing || document.querySelector('.n-modal,.n-dialog,.n-popover') ||
       (e.target as HTMLElement)?.closest?.('input,textarea,select,button,[contenteditable=true]')) return
   if (e.ctrlKey || e.metaKey) {
@@ -97,7 +86,6 @@ watch(() => store.filteredSites, list => {
 async function onAction(kind: string) {
   const sites = selectedSites.value
   const ids = sites.map(s => s.id)
-  menu.value = null
   if (!ids.length) return
   if (kind === 'check') emit('check-site', ids)
   else if (kind === 'move') emit('move', ids)
@@ -170,7 +158,7 @@ function onRowDragOver(e: DragEvent) {
     >清理失效…</n-button>
     <n-button v-if="hasSelection" size="small" class="batch-cancel" @click="store.clearSelection()"><X :size="14" /> 取消选择</n-button>
   </div>
-  <div class="table-wrap">
+  <div class="table-wrap" data-ctx="site-blank">
     <table ref="table" class="site-table library" :style="{ '--rh': rowHeight + 'px', minWidth: (68 + visible.reduce((n,c) => n + (layout.widths[c.key] ?? c.width), 0)) + 'px' }">
       <thead>
         <tr>
@@ -201,7 +189,8 @@ function onRowDragOver(e: DragEvent) {
       <tbody>
         <tr v-if="start" aria-hidden="true"><td class="spacer" :colspan="visible.length+1" :style="{height:start*rowHeight+'px'}" /></tr>
         <tr v-for="s in rows" :key="s.id" :class="{ 'row-selected': selected.has(s.id) }"
-          @click="onRowClick($event, s)" @dblclick="open([s])" @contextmenu.prevent="onRight($event, s.id)"
+          data-ctx="site" :data-site-id="s.id"
+          @click="onRowClick($event, s)" @dblclick="open([s])"
           @dragover="onRowDragOver" @drop="onRowDrop($event, s)">
           <td class="controls" @dblclick.stop>
             <n-checkbox :checked="selected.has(s.id)" @update:checked="store.toggleSelect(s.id)" @click.stop />
@@ -257,7 +246,6 @@ function onRowDragOver(e: DragEvent) {
       <span class="hint" v-else>试着切换分类、标签或清空搜索</span>
       <n-button v-if="!store.data.sites.length" size="small" @click="emit('import')">导入现有书签</n-button>
     </div>
-    <ContextMenu v-if="menu" :x="menu.x" :y="menu.y" @action="onAction" @close="menu = null" />
   </div>
 </template>
 

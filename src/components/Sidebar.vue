@@ -145,6 +145,7 @@ const visibleTags = computed(() => {
         </button>
         <div v-if="!isCollapsed('标签')" class="tag-list">
           <button v-for="t in visibleTags" :key="t" :title="t" class="tag-chip"
+            data-ctx="tag" :data-tag="t"
             :class="{ active: store.view.kind === 'tag' && store.view.id === t, 'drop-over': tagDrop === t }"
             draggable="true" @click="setView('tag', t)" @dragstart="onTagDragStart($event, t)"
             @dragover="onTagDragOver($event, t)" @dragleave="tagDrop = null" @drop="onTagDrop($event, t)">

@@ -115,6 +115,14 @@ input[readonly] { background:var(--bg); color:var(--text-2); }
   display:flex; flex-direction:column; height:100%; background:var(--bg);
   border-radius:var(--win-radius); overflow:hidden; transition:transform .2s var(--ease);
 }
+/* 启动首帧：按缓存缩放直接落位，禁止从 100% 动画到新缩放。 */
+html.startup .app {
+  transform:scale(var(--startup-scale, 1));
+  transform-origin:0 0;
+  width:var(--startup-width, 100%);
+  height:var(--startup-height, 100%);
+  transition:none !important;
+}
 html.win-maximized .app { border-radius:0; }
 
 .titlebar {
@@ -424,6 +432,50 @@ html[data-palette="iris"] .topbar .topbar-search .n-input-wrapper {
 html[data-palette="iris"] .topbar .topbar-search .n-input-wrapper { padding-inline:15px; }
 html[data-palette="iris"] .titlebar .mark { border-radius:8px; }
 html[data-palette="iris"] .site-table .name-text { font-weight:500; }
+
+/* ---- 文档层统一右键菜单（Teleport 到 body，固定定位不受 .app 缩放影响） ---- */
+.context-menu {
+  position: fixed;
+  z-index: 1000;
+  padding: 4px;
+  background: var(--bg);
+  color: var(--fg);
+  border: 1px solid var(--line);
+  border-radius: var(--radius-overlay);
+  box-shadow: 0 8px 28px rgba(15, 23, 32, .18), 0 1px 3px rgba(15, 23, 32, .12);
+  font-size: 13px;
+  outline: none;
+  user-select: none;
+}
+.context-menu-group { display: flex; flex-direction: column; gap: 1px; }
+.context-menu-divider { height: 1px; margin: 4px 6px; background: var(--line); }
+.context-menu-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 0 8px;
+  border: 0;
+  background: transparent;
+  color: var(--fg);
+  border-radius: var(--radius-sm);
+  font: inherit;
+  text-align: left;
+  cursor: default;
+}
+.context-menu-item:hover,
+.context-menu-item.active { background: var(--hover); }
+.context-menu-item.danger { color: var(--danger); }
+.context-menu-item.danger:hover,
+.context-menu-item.danger.active { background: color-mix(in srgb, var(--danger) 12%, var(--bg)); }
+.context-menu-item[aria-disabled="true"] { color: var(--mut); opacity: .55; }
+.context-menu-item[aria-disabled="true"]:hover { background: transparent; }
+.context-menu-icon { flex: none; width: 16px; height: 16px; color: var(--mut); }
+.context-menu-item.active .context-menu-icon { color: var(--primary); }
+.context-menu-item.danger .context-menu-icon { color: var(--danger); }
+.context-menu-icon-placeholder { display: inline-block; }
+.context-menu-label { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.context-menu-shortcut { flex: none; color: var(--mut); font-size: 11px; font-variant-numeric: tabular-nums; }
 
 /* ---- 减弱动效：尊重系统偏好 ---- */
 @media (prefers-reduced-motion: reduce) {

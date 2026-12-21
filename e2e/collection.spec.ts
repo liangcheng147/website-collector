@@ -79,7 +79,7 @@ test('context check uses the selected IDs captured before the menu closes',async
   await page.locator('tbody .n-checkbox').nth(0).click()
   await page.locator('tbody .n-checkbox').nth(1).click()
   await page.locator('tbody .name-text').first().click({button:'right'})
-  await page.locator('.n-dropdown-option').getByText('检测所选').click()
+  await page.locator('.context-menu [role="menuitem"]').getByText('检测所选').click()
   await expect(page.locator('tbody .status.ok')).toHaveCount(2)
 })
 

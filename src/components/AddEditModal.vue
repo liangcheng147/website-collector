@@ -8,10 +8,16 @@ import AddCategoryModal from './AddCategoryModal.vue'
 import SiteFavicon from './SiteFavicon.vue'
 import * as api from '../api'
 const store = useAppStore()
-const props = defineProps<{ editing?: Site | null; defaultCategoryId?: string | null }>()
+const props = defineProps<{
+  editing?: Site | null
+  defaultCategoryId?: string | null
+  initialBatch?: boolean
+  initialClipboard?: string
+}>()
 const emit = defineEmits(['close'])
+const initialClipboard = (props.initialClipboard ?? '').trim()
 const name = ref(props.editing?.name ?? '')
-const url = ref(props.editing?.url ?? '')
+const url = ref(props.editing?.url ?? (!props.editing && initialClipboard && !props.initialBatch ? initialClipboard : ''))
 const tags = ref<string[]>((props.editing?.tags ?? []).slice())
 const note = ref(props.editing?.note ?? '')
 const validationMsg = ref('')
@@ -27,15 +33,15 @@ const faviconPath = ref<string | null>(props.editing?.faviconPath ?? null)
 const faviconUrl = ref<string | null>(props.editing?.url ?? null)
 let faviconRequestSeq = 0
 let pendingFavicon: { url: string; promise: Promise<void> } | null = null
-const batch = ref(false)
-const batchInput = ref('')
+const batch = ref(props.initialBatch ?? false)
+const batchInput = ref(props.initialBatch ? initialClipboard : '')
 const continuous = ref(false)
 const busy = ref(false)
 let closed = false
 onBeforeUnmount(() => { closed = true })
-const clipboard = ref('')
+const clipboard = ref(initialClipboard)
 onMounted(async () => {
-  if (props.editing || !navigator.clipboard?.readText) return
+  if (props.editing || initialClipboard || !navigator.clipboard?.readText) return
   try {
     const value = (await navigator.clipboard.readText()).trim()
     if (/^https?:\/\//i.test(value)) clipboard.value = value

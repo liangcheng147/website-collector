@@ -1,87 +1,130 @@
 <script setup lang="ts">
-import { computed, h, nextTick, onMounted, onUnmounted, ref } from 'vue'
-import { NDropdown } from 'naive-ui'
-import { Play, FolderInput, Tag, Pencil, Trash2 } from 'lucide-vue-next'
-import { useAppStore } from '../store/app'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
+import type { MenuGroup, MenuItem } from '../composables/useContextMenuItems'
 
-const store = useAppStore()
-const emit = defineEmits(['action', 'close'])
-const props = defineProps<{ x: number; y: number; items?: { kind: string; label: string; danger?: boolean }[] }>()
+const props = defineProps<{ x: number; y: number; groups: MenuGroup[] }>()
+const emit = defineEmits<{ action: [kind: string]; close: [] }>()
 
-type Item = { kind: string; label: string; danger?: boolean; icon?: () => ReturnType<typeof h> }
-
-const defaultItems: Item[] = [
-  { kind: 'open', label: '在浏览器中打开', icon: () => h(Play, { size:14 }) },
-  { kind: 'copy', label: '复制网址' },
-  { kind: 'name', label: '复制名称' },
-  { kind: 'md', label: '复制为 Markdown' },
-  { kind: 'star', label: '切换星标' },
-  { kind: 'detail', label: '网站信息' },
-  { kind: 'check', label: '检测所选', icon: () => h(Play, { size: 14 }) },
-  { kind: 'move', label: '移动分类…', icon: () => h(FolderInput, { size: 14 }) },
-  { kind: 'tag', label: '添加标签…', icon: () => h(Tag, { size: 14 }) },
-  { kind: 'edit', label: '编辑', icon: () => h(Pencil, { size: 14 }) },
-  { kind: 'delete', label: '删除所选', danger: true, icon: () => h(Trash2, { size: 14 }) },
-]
-
-const options = computed(() => {
-  const items: Item[] = props.items?.length ? props.items : defaultItems
-  return items.map(it => ({
-    key: it.kind,
-    label: it.label,
-    icon: it.icon,
-    props: it.danger ? { class: 'danger', style: { color: 'var(--danger)' } } : undefined,
-  }))
-})
-
+const menuRef = ref<HTMLElement>()
 const pos = ref({ x: props.x, y: props.y })
+const active = ref(0)
+const flat = computed(() => props.groups.flatMap(g => g.items))
+const enabled = computed(() => flat.value.map((item, i) => item.disabled ? -1 : i).filter(i => i >= 0))
+let previousFocus: HTMLElement | null = null
+let openedAt = 0
 
-function onSelect(key: string | number) {
-  emit('action', String(key))
-  if (!props.items && !['remove', 'detail', 'edit'].includes(String(key))) store.clearSelection()
+function firstEnabled(): number { return enabled.value[0] ?? -1 }
+function move(delta: number) {
+  const list = enabled.value
+  if (!list.length) return
+  const current = list.indexOf(active.value)
+  const next = current < 0 ? 0 : (current + delta + list.length) % list.length
+  active.value = list[next]
 }
-
-function onUpdateShow(show: boolean) {
-  if (!show) emit('close')
+function activate(item: MenuItem) {
+  if (item.disabled) return
+  emit('action', item.kind)
 }
-
+function onKey(e: KeyboardEvent) {
+  if (e.key === 'ArrowDown') { e.preventDefault(); e.stopPropagation(); move(1); return }
+  if (e.key === 'ArrowUp') { e.preventDefault(); e.stopPropagation(); move(-1); return }
+  if (e.key === 'Home') { e.preventDefault(); e.stopPropagation(); active.value = firstEnabled(); return }
+  if (e.key === 'End') { e.preventDefault(); e.stopPropagation(); active.value = enabled.value[enabled.value.length - 1] ?? -1; return }
+  if (e.key === 'Enter' || e.key === ' ') {
+    e.preventDefault(); e.stopPropagation()
+    const item = flat.value[active.value]
+    if (item) activate(item)
+    return
+  }
+  if (e.key === 'Escape') {
+    e.preventDefault(); e.stopPropagation()
+    emit('close')
+  }
+}
+function onDocPointerDown(e: PointerEvent) {
+  if (menuRef.value && !menuRef.value.contains(e.target as Node)) emit('close')
+}
+function onScroll(e: Event) {
+  const target = e.target as Node | null
+  // 聚焦菜单时浏览器可能滚动列表；这不是用户滚动，不能因此关闭菜单。
+  if (Date.now() - openedAt < 150) return
+  if (!target || target === document || target === document.documentElement || target === document.body) return
+  if (!menuRef.value?.contains(target)) emit('close')
+}
 function onWheel(e: WheelEvent) {
-  const el = document.body.querySelector<HTMLElement>('.n-dropdown')
-  if (el?.contains(e.target as Node)) return
+  if (menuRef.value?.contains(e.target as Node)) return
   emit('close')
+}
+function restoreFocus() {
+  const el = previousFocus
+  if (el && el.isConnected && typeof el.focus === 'function') el.focus({ preventScroll: true })
 }
 
 onMounted(async () => {
+  openedAt = Date.now()
+  previousFocus = document.activeElement as HTMLElement | null
   await nextTick()
-  // Naive 的菜单传送到 body，渲染后按视口做一次夹取，保留原右键菜单的定位行为
-  const el = document.body.querySelector<HTMLElement>('.n-dropdown')
+  const el = menuRef.value
   if (el) {
-    const w = el.offsetWidth
+    const w = el.offsetWidth || 200
     const h = el.offsetHeight
     const pad = 6
-    let nx = props.x
-    let ny = props.y
-    if (props.x + w > window.innerWidth - pad) nx = Math.max(pad, window.innerWidth - w - pad)
-    if (props.y + h > window.innerHeight - pad) ny = Math.max(pad, window.innerHeight - h - pad)
-    pos.value = { x: nx, y: ny }
+    let x = props.x
+    let y = props.y
+    if (x + w > window.innerWidth - pad) x = Math.max(pad, window.innerWidth - w - pad)
+    if (y + h > window.innerHeight - pad) y = Math.max(pad, window.innerHeight - h - pad)
+    pos.value = { x, y }
   }
-  document.addEventListener('wheel', onWheel)
+  active.value = firstEnabled()
+  await nextTick()
+  el?.focus({ preventScroll: true })
+  document.addEventListener('pointerdown', onDocPointerDown, true)
+  document.addEventListener('scroll', onScroll, true)
+  window.addEventListener('wheel', onWheel, true)
 })
 
-onUnmounted(() => {
-  document.removeEventListener('wheel', onWheel)
+onBeforeUnmount(() => {
+  document.removeEventListener('pointerdown', onDocPointerDown, true)
+  document.removeEventListener('scroll', onScroll, true)
+  window.removeEventListener('wheel', onWheel, true)
+  restoreFocus()
 })
 </script>
 
 <template>
-  <n-dropdown
-    :show="true"
-    trigger="manual"
-    :x="pos.x"
-    :y="pos.y"
-    :options="options"
-    :on-clickoutside="() => emit('close')"
-    @select="onSelect"
-    @update:show="onUpdateShow"
-  />
+  <Teleport to="body">
+    <div
+      ref="menuRef"
+      class="context-menu"
+      role="menu"
+      aria-label="操作菜单"
+      tabindex="-1"
+      data-testid="context-menu"
+      :style="{ left: pos.x + 'px', top: pos.y + 'px', width: '200px' }"
+      @keydown="onKey"
+      @mousedown.prevent
+    >
+      <div v-for="(group, gi) in groups" :key="gi" class="context-menu-group">
+        <div v-if="gi > 0" class="context-menu-divider" role="separator" />
+        <button
+          v-for="(item, ii) in group.items"
+          :key="item.kind + '-' + ii"
+          type="button"
+          class="context-menu-item"
+          :class="{ active: flat.indexOf(item) === active, danger: item.danger }"
+          role="menuitem"
+          :aria-disabled="item.disabled ? 'true' : undefined"
+          :tabindex="-1"
+          :style="{ height: '32px' }"
+          @mouseenter="!item.disabled && (active = flat.indexOf(item))"
+          @click="activate(item)"
+        >
+          <component :is="item.icon" v-if="item.icon" :size="16" :stroke-width="1.75" class="context-menu-icon" />
+          <span v-else class="context-menu-icon context-menu-icon-placeholder" aria-hidden="true" />
+          <span class="context-menu-label">{{ item.label }}</span>
+          <span v-if="item.shortcut" class="context-menu-shortcut">{{ item.shortcut }}</span>
+        </button>
+      </div>
+    </div>
+  </Teleport>
 </template>

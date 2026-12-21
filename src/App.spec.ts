@@ -31,6 +31,7 @@ vi.mock('./updater', () => ({ checkForUpdate: vi.fn().mockResolvedValue({ ok: fa
 // Tauri 窗口 API 与大量子交互在命令面板测试中不需要，全部打桩；CommandPalette/AddEditModal 保持真实
 const stubs = {
   TitleBar: true,
+  ContextMenuHost: true,
   TopBar: true,
   Sidebar: true,
   SiteTable: true,
