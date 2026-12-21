@@ -221,7 +221,7 @@ function onRowDragOver(e: DragEvent) {
           <td v-if="!layout.hidden.includes('category')" class="muted" :title="category(s)"><SearchText :text="category(s)" /></td>
           <td v-if="!layout.hidden.includes('tags')" :title="s.tags.join('、')"><span v-for="t in s.tags" :key="t" class="chip"><SearchText :text="t" /></span></td>
           <td v-if="!layout.hidden.includes('status')" :title="[s.checkReason, s.responseMs != null ? s.responseMs+' ms' : ''].filter(Boolean).join(' · ')">
-            <span class="status" :class="['ok','dead'].includes(s.status) ? s.status : 'pending'"><span class="dot" />{{ statusLabels[s.status] }}</span>
+            <span class="status" :class="['ok','restricted','error','dead'].includes(s.status) ? s.status : 'pending'"><span class="dot" />{{ statusLabels[s.status] }}</span>
           </td>
           <td v-if="!layout.hidden.includes('lastCheck')" class="muted">{{ s.lastCheck ? new Date(s.lastCheck).toLocaleDateString() : '—' }}</td>
           <td v-if="!layout.hidden.includes('note')" class="muted" :title="s.note"><SearchText :text="s.note || '—'" /></td>
@@ -269,7 +269,7 @@ function onRowDragOver(e: DragEvent) {
 .library .controls { padding-inline:6px; text-align:center; width:66px; white-space:nowrap; }
 .icon,.library .link-text { padding:0; height:24px; border:0; background:transparent; color:var(--text-2); }
 .icon { vertical-align:middle; margin-left:6px; width:20px; }
-.starred { color:var(--pending-txt); }
+.starred { color:var(--status-star); }
 .library .link-text { text-align:left; width:100%; border-radius:0; }
 .library .link-text:hover { text-decoration:underline; color:var(--primary); }
 .grip { position:absolute; top:20%; bottom:20%; right:0; width:7px; border-right:1px solid var(--border); cursor:col-resize; touch-action:none; }

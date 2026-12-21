@@ -28,7 +28,7 @@ async function mockInvoke(page: Page) {
           case 'check_connectivity_cmd': return true
           case 'check_site_once_cmd': return { status: 'ok', usedUrl: args.url }
           case 'verify_site_webview_cmd': return { status: 'ok', usedUrl: args.url }
-          case 'get_settings': return { theme: 'system', zoom: 100, sidebarCollapsed: [], collapsedCategories: [] }
+          case 'get_settings': return { theme: 'system', palette: 'graphite', zoom: 100, sidebarCollapsed: [], collapsedCategories: [] }
           case 'set_settings': return undefined
           case 'get_data_location': return { dir: '/tmp', isFallback: false }
           case 'fetch_site_title': try { return new URL(args.url).hostname } catch { return args.url }

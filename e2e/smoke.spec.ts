@@ -36,7 +36,7 @@ async function mockInvoke(page: Page) {
           case 'verify_site_webview_cmd':
             return { status: 'ok', usedUrl: args.url }
           case 'get_settings':
-            return { theme: 'system', zoom: 100, sidebarCollapsed: [], collapsedCategories: [] }
+            return { theme: 'system', palette: 'graphite', zoom: 100, sidebarCollapsed: [], collapsedCategories: [] }
           case 'set_settings':
             return undefined
           case 'get_data_location':

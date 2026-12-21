@@ -16,7 +16,7 @@ vi.mock('./api', () => ({
   loadData: vi.fn().mockResolvedValue({ version: 1, categories: [], sites: [], recycleBin: [], tags: [] }),
   getDataLocation: vi.fn().mockResolvedValue({ dir: '', isFallback: false }),
   getSettings: vi.fn().mockResolvedValue({
-    theme: 'system', palette: 'teal', zoom: 100, sidebarCollapsed: [], collapsedCategories: [],
+    theme: 'system', palette: 'graphite', zoom: 100, sidebarCollapsed: [], collapsedCategories: [],
     autoCheckUpdate: false, autoFetchFavicon: true, autoCheck: false, checkInterval: 0,
     checkScope: 'all', retryCount: 1, concurrency: 3,
   }),

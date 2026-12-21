@@ -17,7 +17,7 @@ test.beforeEach(async ({page}) => {
           data: { ...data, sites: [...sites, { ...sites[0], id: 'new', url: 'https://new.example/' }] },
           added: 1, conflicts: 2, duplicates: 3, invalid: 4,
         }
-        case 'get_settings': return { autoCheckUpdate:false, autoFetchFavicon:false }
+        case 'get_settings': return { theme: 'system', palette: 'graphite', autoCheckUpdate:false, autoFetchFavicon:false }
         case 'get_data_location': return {dir:'fixture', isFallback:false}
         case 'is_maximized': return false
         case 'check_connectivity_cmd': return true

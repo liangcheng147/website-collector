@@ -1,0 +1,709 @@
+/**
+ * Stage 01 acceptance: four themes × light/dark across main page, context menu,
+ * settings/add modals and manage page, plus legacy palette mapping, system
+ * theme switching, preview cancel, save failure/retry, restart and zoom.
+ *
+ * All IPC is mocked in-memory / localStorage. No user data or backend files.
+ * Set STAGE01_SCREENSHOTS=1 to write evidence screenshots to
+ * output/playwright/stage01/.
+ */
+import { test, expect, type Page } from '@playwright/test'
+import fs from 'node:fs'
+import path from 'node:path'
+
+const SHOTS = process.env.STAGE01_SCREENSHOTS === '1'
+const SHOT_DIR = path.resolve('output/playwright/stage01')
+
+type ThemeId = 'graphite' | 'harbor' | 'paper' | 'iris'
+type Mode = 'light' | 'dark'
+type TokenMap = Record<Mode, Record<string, string>>
+
+const THEMES: Record<ThemeId, { radius: number; chip: number; tokens: TokenMap }> = {
+  graphite: {
+    radius: 6, chip: 4,
+    tokens: {
+      light: { bg: '#ffffff', side: '#f6f8f8', fg: '#20292b', mut: '#58696c', p: '#006f66', soft: '#dcf2ed', rail: '#f1f4f4', tag: '#eff3f3', tagInk: '#4f6161' },
+      dark: { bg: '#1b2023', side: '#20272a', fg: '#e6edef', mut: '#a3b0b6', p: '#56d5c3', soft: '#193f3d', rail: '#151a1d', tag: '#273134', tagInk: '#b4c4c7' },
+    },
+  },
+  harbor: {
+    radius: 5, chip: 4,
+    tokens: {
+      light: { bg: '#ffffff', side: '#f2f5fa', fg: '#192941', mut: '#526580', p: '#2658bf', soft: '#e0ebff', rail: '#192e4a', tag: '#e8effb', tagInk: '#325693' },
+      dark: { bg: '#151f30', side: '#19263a', fg: '#e4edff', mut: '#a4b8d4', p: '#91b9ff', soft: '#243d62', rail: '#0d1728', tag: '#243853', tagInk: '#b4d0ff' },
+    },
+  },
+  paper: {
+    radius: 4, chip: 3,
+    tokens: {
+      light: { bg: '#fffdf6', side: '#f8f4e9', fg: '#313729', mut: '#686756', p: '#365f46', soft: '#e2ecdc', rail: '#f2eddf', tag: '#f1ead8', tagInk: '#71532e' },
+      dark: { bg: '#23241e', side: '#292a22', fg: '#f4efdf', mut: '#bfb9a3', p: '#a6d3a6', soft: '#344938', rail: '#1b1f18', tag: '#393327', tagInk: '#e6c695' },
+    },
+  },
+  iris: {
+    radius: 9, chip: 16,
+    tokens: {
+      light: { bg: '#ffffff', side: '#f8f7fc', fg: '#28263b', mut: '#68647c', p: '#6546b5', soft: '#eee7ff', rail: '#f1eefb', tag: '#f0eafa', tagInk: '#634b93' },
+      dark: { bg: '#201e2b', side: '#272433', fg: '#f0ebfa', mut: '#b7adc9', p: '#c3aaff', soft: '#453663', rail: '#191625', tag: '#382e50', tagInk: '#d8c5ff' },
+    },
+  },
+}
+
+const STATUS = {
+  light: { ok: '#18805c', restricted: '#45629e', error: '#935c06', dead: '#b8313b', star: '#da9417' },
+  dark: { ok: '#60c599', restricted: '#97baf9', error: '#efb748', dead: '#ff8585', star: '#efb748' },
+}
+
+const LEGACY: Record<string, string> = {
+  teal: 'graphite', slate: 'graphite',
+  ocean: 'harbor', sky: 'harbor', indigo: 'harbor',
+  amber: 'paper', stone: 'paper', emerald: 'paper',
+  violet: 'iris', rose: 'iris', plum: 'iris',
+}
+
+const BASE_SETTINGS = {
+  theme: 'system', palette: 'graphite', zoom: 100,
+  sidebarCollapsed: [], collapsedCategories: [],
+  autoCheckUpdate: false, autoFetchFavicon: false,
+  autoCheck: false, checkInterval: 0, checkScope: 'all', retryCount: 1, concurrency: 3,
+  backupLimit: 10, recordVisits: false, staleOnly: false,
+}
+
+function hexToRgb(hex: string): string {
+  const value = parseInt(hex.slice(1), 16)
+  return `rgb(${(value >> 16) & 255}, ${(value >> 8) & 255}, ${value & 255})`
+}
+
+interface Seed {
+  settings?: Record<string, unknown>
+  paletteCache?: string
+  themeCache?: string
+  failSave?: boolean
+  colorScheme?: 'light' | 'dark'
+}
+
+async function mockApp(page: Page, seed: Seed = {}) {
+  if (seed.colorScheme) await page.emulateMedia({ colorScheme: seed.colorScheme })
+  await page.addInitScript((initial) => {
+    const defaults = {
+      theme: 'system', palette: 'graphite', zoom: 100,
+      sidebarCollapsed: [], collapsedCategories: [],
+      autoCheckUpdate: false, autoFetchFavicon: false,
+      autoCheck: false, checkInterval: 0, checkScope: 'all', retryCount: 1, concurrency: 3,
+      backupLimit: 10, recordVisits: false, staleOnly: false,
+    }
+    if (!localStorage.getItem('mock-seeded')) {
+      if (initial.settings) localStorage.setItem('mock-settings', JSON.stringify(initial.settings))
+      if (initial.paletteCache) localStorage.setItem('site-collector-palette', initial.paletteCache)
+      if (initial.themeCache) localStorage.setItem('site-collector-theme', initial.themeCache)
+      if (initial.failSave) localStorage.setItem('mock-fail-save', '1')
+      localStorage.setItem('mock-seeded', '1')
+    }
+    function loadSettings() {
+      try {
+        const raw = localStorage.getItem('mock-settings')
+        return raw ? { ...defaults, ...JSON.parse(raw) } : { ...defaults }
+      } catch {
+        return { ...defaults }
+      }
+    }
+    const sites = [
+      { id: 's1', name: '归集文档', url: 'https://docs.example.org/guide', categoryId: 'cat-fe', tags: ['前端', '文档'], status: 'ok', lastCheck: '2026-12-20T08:00:00Z', note: '主站' },
+      { id: 's2', name: '港湾工具', url: 'https://harbor.example.org/tools', categoryId: 'cat-tools', tags: ['工具'], status: 'restricted', lastCheck: '2026-12-19T08:00:00Z', note: '需登录' },
+      { id: 's3', name: '纸墨笔记', url: 'https://paper.example.org/notes', categoryId: 'cat-be', tags: ['文档'], status: 'error', lastCheck: '2026-12-18T08:00:00Z', note: '' },
+      { id: 's4', name: '暮紫归档', url: 'https://iris.example.org/archive', categoryId: 'cat-dev', tags: ['前端'], status: 'dead', lastCheck: '2026-12-17T08:00:00Z', note: '' },
+    ]
+    const categories = [
+      { id: 'cat-dev', name: '开发', children: [
+        { id: 'cat-fe', name: '前端', children: [] },
+        { id: 'cat-be', name: '后端', children: [] },
+      ] },
+      { id: 'cat-tools', name: '工具', children: [] },
+    ]
+    let nextId = 10
+    ;(window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = {
+      invoke: async (cmd: string, args: Record<string, unknown>) => {
+        switch (cmd) {
+          case 'load_data':
+            return { version: 1, categories, sites, recycleBin: [], tags: ['前端', '后端', '工具', '文档'] }
+          case 'save_data':
+            return undefined
+          case 'get_settings':
+            return loadSettings()
+          case 'set_settings':
+            if (localStorage.getItem('mock-fail-save') === '1') throw new Error('disk full')
+            localStorage.setItem('mock-settings', JSON.stringify(args.settings))
+            return undefined
+          case 'get_data_location':
+            return { dir: '/tmp/stage01-data', isFallback: false }
+          case 'get_data_file_path':
+            return '/tmp/stage01-data/data.json'
+          case 'list_backups':
+            return []
+          case 'plugin:app|version':
+            return '0.5.0-test'
+          case 'is_maximized':
+            return false
+          case 'check_connectivity_cmd':
+            return true
+          case 'check_site_once_cmd':
+            return { status: 'ok', usedUrl: args.url }
+          case 'verify_site_webview_cmd':
+            return { status: 'ok', usedUrl: args.url }
+          case 'fetch_site_title':
+            try { return new URL(String(args.url)).hostname } catch { return args.url }
+          case 'plugin:event|listen':
+            return 1
+          case 'plugin:window|is_maximized':
+            return false
+          default:
+            return undefined
+        }
+      },
+    }
+    void nextId
+  }, seed)
+}
+
+async function boot(page: Page, seed: Seed = {}) {
+  await mockApp(page, seed)
+  await page.goto('/')
+  await page.waitForLoadState('networkidle')
+  await expect(page.locator('[data-testid="btn-settings"]')).toBeVisible()
+}
+
+async function readSettings(page: Page) {
+  return page.evaluate(() => JSON.parse(localStorage.getItem('mock-settings') || 'null'))
+}
+
+async function cache(page: Page) {
+  return page.evaluate(() => ({
+    theme: localStorage.getItem('site-collector-theme'),
+    palette: localStorage.getItem('site-collector-palette'),
+  }))
+}
+
+async function openSettings(page: Page) {
+  await page.click('[data-testid="btn-settings"]')
+  await expect(page.locator('[data-testid="modal-settings"]')).toBeVisible()
+}
+
+async function closeSettingsWithEsc(page: Page) {
+  await page.keyboard.press('Escape')
+  await expect(page.locator('[data-testid="modal-settings"]')).toBeHidden()
+}
+
+async function applyAppearance(page: Page, palette: ThemeId, mode: Mode) {
+  await openSettings(page)
+  await page.click(`[data-testid="theme-card-${palette}"]`)
+  await page.click(`[data-testid="appearance-mode-${mode}"]`)
+  await page.click('[data-testid="btn-apply-appearance"]')
+  await expect(page.locator('[data-testid="appearance-msg"]')).toContainText('外观已应用')
+  await closeSettingsWithEsc(page)
+}
+
+async function screenshot(page: Page, name: string) {
+  if (!SHOTS) return
+  fs.mkdirSync(SHOT_DIR, { recursive: true })
+  await page.screenshot({ path: path.join(SHOT_DIR, `${name}.png`), animations: 'disabled' })
+}
+
+async function openRowMenu(page: Page) {
+  const row = page.locator('.site-table tbody tr:not([aria-hidden="true"])').first()
+  await row.click({ button: 'right' })
+  const menu = page.locator('.n-dropdown-menu, .n-dropdown').first()
+  await expect(menu).toBeVisible()
+  return menu
+}
+
+async function closeRowMenu(page: Page) {
+  await page.keyboard.press('Escape')
+  if (await page.locator('.n-dropdown-menu, .n-dropdown').first().isVisible().catch(() => false)) {
+    await page.mouse.click(500, 10)
+  }
+  await expect(page.locator('.n-dropdown-menu, .n-dropdown').first()).toBeHidden()
+}
+
+test.describe('Stage 01 themes', () => {
+  test('defaults are graphite + system + 100%, with 2×2 theme cards and mode controls', async ({ page }) => {
+    await boot(page)
+    await expect(page.locator('html')).toHaveAttribute('data-palette', 'graphite')
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'light')
+    expect(await cache(page)).toEqual({ theme: 'system', palette: 'graphite' })
+    await expect(page.locator('.app')).toHaveCSS('transform', 'none')
+
+    await openSettings(page)
+    const pane = page.locator('[data-testid="appearance-pane"]')
+    await expect(pane).toBeVisible()
+    // 旧控件/独立色点/自定义强调色不再出现
+    await expect(page.locator('.n-radio-group')).toHaveCount(0)
+    await expect(page.locator('.palette-swatch, .palette-dot, .palette-grid, input[type="color"]')).toHaveCount(0)
+
+    const grid = pane.locator('.theme-grid')
+    await expect(grid).toHaveCSS('grid-template-columns', /^\d+(\.\d+)?px \d+(\.\d+)?px$/)
+    const cards = pane.locator('.theme-card')
+    await expect(cards).toHaveCount(4)
+    for (const id of ['graphite', 'harbor', 'paper', 'iris'] as ThemeId[]) {
+      const card = page.locator(`[data-testid="theme-card-${id}"]`)
+      await expect(card).toHaveAttribute('role', 'radio')
+      await expect(card.locator('.theme-sketch.sketch i')).toHaveCount(4)
+      await expect(card.locator('.theme-swatches i')).toHaveCount(5)
+      await expect(card).toContainText({ graphite: '石墨青', harbor: '深港蓝', paper: '松墨纸', iris: '暮紫' }[id])
+      const box = await card.boundingBox()
+      expect(box?.height).toBeGreaterThanOrEqual(76)
+      expect(box?.height).toBeLessThanOrEqual(80)
+    }
+    await expect(page.locator('[data-testid="theme-card-graphite"]')).toHaveAttribute('aria-checked', 'true')
+    await expect(page.locator('[data-testid="theme-card-graphite"] .theme-check')).toHaveCount(1)
+    await expect(page.locator('[data-testid="theme-card-harbor"]')).toHaveAttribute('aria-checked', 'false')
+    await expect(page.locator('[data-testid="appearance-mode-system"]')).toHaveAttribute('aria-checked', 'true')
+    await expect(page.locator('[data-testid="appearance-mode-light"]')).toHaveAttribute('role', 'radio')
+    await expect(page.locator('[data-testid="appearance-mode-dark"]')).toHaveAttribute('role', 'radio')
+  })
+
+  test('4 themes × light/dark render home, context menu, modals and manage page', async ({ page }) => {
+    test.setTimeout(180_000)
+    await boot(page)
+
+    for (const palette of ['graphite', 'harbor', 'paper', 'iris'] as ThemeId[]) {
+      for (const mode of ['light', 'dark'] as Mode[]) {
+        const spec = THEMES[palette]
+        const t = spec.tokens[mode]
+        const label = `${palette}-${mode}`
+        await applyAppearance(page, palette, mode)
+
+        const root = await page.evaluate((paletteId) => {
+          const html = document.documentElement
+          const rs = getComputedStyle(html)
+          const cssVar = (name: string) => rs.getPropertyValue(name).trim()
+          const bg = (sel: string) => {
+            const el = document.querySelector(sel)
+            return el ? getComputedStyle(el).backgroundColor : null
+          }
+          const sideRow = document.querySelector('.sidebar .side-row.active')
+          const before = sideRow ? getComputedStyle(sideRow, '::before') : null
+          return {
+            palette: html.dataset.palette,
+            theme: html.dataset.theme,
+            vars: {
+              bg: cssVar('--bg'), side: cssVar('--side'), fg: cssVar('--fg'), p: cssVar('--p'),
+              soft: cssVar('--soft'), rail: cssVar('--rail'), tag: cssVar('--tag'), tagInk: cssVar('--tag-ink'),
+              statusOk: cssVar('--status-ok'),
+              radiusControl: cssVar('--radius-control'), radiusOverlay: cssVar('--radius-overlay'), radiusChip: cssVar('--radius-chip'),
+            },
+            sidebarBg: bg('.sidebar'),
+            titlebarBg: bg('.titlebar'),
+            contentBg: bg('.content'),
+            titlebarBrandFont: getComputedStyle(document.querySelector('.titlebar .brand')!).fontFamily,
+            markRadius: getComputedStyle(document.querySelector('.titlebar .mark')!).borderRadius,
+            sidebarActive: sideRow ? {
+              clipPath: getComputedStyle(sideRow).clipPath,
+              boxShadow: getComputedStyle(sideRow).boxShadow,
+              beforeWidth: before?.width,
+              beforeHeight: before?.height,
+              beforeBg: before?.backgroundColor,
+            } : null,
+            chipRadius: getComputedStyle(document.querySelector('.site-table .chip')!).borderRadius,
+            chipShadow: getComputedStyle(document.querySelector('.site-table .chip')!).boxShadow,
+            addRadius: getComputedStyle(document.querySelector('[data-testid="btn-add"]')!).borderRadius,
+            addPadding: getComputedStyle(document.querySelector('[data-testid="btn-add"]')!).paddingInlineStart,
+            searchRadius: getComputedStyle(document.querySelector('.topbar-search .n-input-wrapper')!).borderRadius,
+            firstOddBg: bg('.site-table tbody tr:not([aria-hidden="true"])'),
+            firstOddTdBorder: getComputedStyle(document.querySelector('.site-table tbody td')!).borderBottomColor,
+            nameWeight: getComputedStyle(document.querySelector('.site-table .name-text')!).fontWeight,
+            nameSize: getComputedStyle(document.querySelector('.site-table .name-text')!).fontSize,
+            bodySize: getComputedStyle(document.body).fontSize,
+            bodyFont: getComputedStyle(document.body).fontFamily,
+          }
+        }, palette)
+
+        expect(root.palette, label).toBe(palette)
+        expect(root.theme, label).toBe(mode)
+        expect(root.vars.bg, label).toBe(t.bg)
+        expect(root.vars.side, label).toBe(t.side)
+        expect(root.vars.fg, label).toBe(t.fg)
+        expect(root.vars.p, label).toBe(t.p)
+        expect(root.vars.soft, label).toBe(t.soft)
+        expect(root.vars.rail, label).toBe(t.rail)
+        expect(root.vars.tag, label).toBe(t.tag)
+        expect(root.vars.tagInk, label).toBe(t.tagInk)
+        expect(root.vars.statusOk, label).toBe(STATUS[mode].ok)
+        expect(root.vars.radiusControl, label).toBe(`${spec.radius}px`)
+        expect(root.vars.radiusOverlay, label).toBe(`${spec.radius + 4}px`)
+        expect(root.vars.radiusChip, label).toBe(`${spec.chip}px`)
+        expect(root.sidebarBg, label).toBe(hexToRgb(t.rail))
+        expect(root.titlebarBg, label).toBe(hexToRgb(palette === 'harbor' ? t.rail : t.side))
+        expect(root.contentBg, label).toBe(hexToRgb(t.bg))
+        expect(root.bodySize, label).toBe('13px')
+        expect(root.bodyFont, label).toContain('Microsoft YaHei UI')
+        expect(root.nameSize, label).toBe('14px')
+        expect(root.nameWeight, label).toBe('500')
+        expect(root.markRadius, label).toBe(palette === 'iris' ? '8px' : `${spec.radius + 1}px`)
+
+        // 主题特有视觉
+        if (palette === 'graphite') {
+          expect(root.sidebarActive?.beforeWidth, label).toBe('3px')
+          expect(root.sidebarActive?.beforeHeight, label).toBe('17px')
+          expect(root.sidebarActive?.beforeBg, label).toBe(hexToRgb(t.p))
+          expect(root.firstOddTdBorder, label).not.toBe('rgba(0, 0, 0, 0)')
+        }
+        if (palette === 'harbor') {
+          expect(root.firstOddBg, label).not.toBe('rgba(0, 0, 0, 0)')
+          expect(root.firstOddBg, label).not.toBe(hexToRgb(t.bg))
+          expect(root.firstOddTdBorder, label).toBe('rgba(0, 0, 0, 0)')
+        }
+        if (palette === 'paper') {
+          expect(root.titlebarBrandFont, label).toContain('Georgia')
+          expect(root.sidebarActive?.clipPath, label).toContain('polygon')
+          expect(root.chipShadow, label).toContain('inset')
+        }
+        if (palette === 'iris') {
+          expect(root.chipRadius, label).toBe('16px')
+          expect(root.addRadius, label).toBe('20px')
+          expect(root.addPadding, label).toBe('15px')
+          expect(root.searchRadius, label).toBe('20px')
+          expect(root.firstOddTdBorder, label).toBe('rgba(0, 0, 0, 0)')
+        }
+        if (palette === 'graphite' || palette === 'harbor' || palette === 'paper') {
+          expect(root.chipRadius, label).toBe(`${spec.chip}px`)
+        } else {
+          expect(root.sidebarActive?.boxShadow, label).not.toBe('none')
+        }
+
+        // 选中行：soft 底 + fg 字 + 3px p 左沿
+        const row = page.locator('.site-table tbody tr:not([aria-hidden="true"])').first()
+        await row.click()
+        await expect(row).toHaveClass(/row-selected/)
+        const selected = await row.evaluate((el, paletteId) => {
+          const tr = el as HTMLElement
+          const tds = Array.from(tr.querySelectorAll('td'))
+          const first = tds.find(td => !td.classList.contains('spacer'))!
+          const cs = getComputedStyle(tr)
+          const firstCs = getComputedStyle(first)
+          return {
+            color: cs.color,
+            boxShadow: cs.boxShadow,
+            clipPath: cs.clipPath,
+            firstBoxShadow: firstCs.boxShadow,
+            firstBackground: firstCs.backgroundImage,
+            selectedBg: paletteId === 'iris' ? firstCs.backgroundColor : cs.backgroundColor,
+          }
+        }, palette)
+        expect(selected.color, label).toBe(hexToRgb(t.fg))
+        if (palette === 'paper') {
+          expect(selected.clipPath, label).toContain('polygon')
+          expect(selected.boxShadow, label).toContain(hexToRgb(t.p))
+        } else if (palette === 'iris') {
+          expect(selected.firstBoxShadow, label).toContain(hexToRgb(t.p))
+          expect(selected.firstBackground, label).toContain('linear-gradient')
+        } else {
+          expect(selected.boxShadow, label).toContain(hexToRgb(t.p))
+        }
+        await screenshot(page, `${label}-main`)
+
+        // 右键菜单
+        const menu = await openRowMenu(page)
+        const menuStyle = await menu.evaluate((el) => {
+          const cs = getComputedStyle(el)
+          return { background: cs.backgroundColor, radius: cs.borderRadius, shadow: cs.boxShadow }
+        })
+        expect(menuStyle.background, label).toBe(hexToRgb(t.bg))
+        expect(menuStyle.radius, label).toBe(`${spec.radius + 4}px`)
+        await screenshot(page, `${label}-menu`)
+        await closeRowMenu(page)
+
+        // 设置弹窗（外观页）
+        await openSettings(page)
+        const modal = page.locator('[data-testid="modal-settings"]')
+        const modalStyle = await modal.evaluate((el) => {
+          const cs = getComputedStyle(el)
+          const title = el.querySelector('.n-card-header__main') as HTMLElement | null
+          const titleCs = title ? getComputedStyle(title) : null
+          return {
+            background: cs.backgroundColor,
+            radius: cs.borderRadius,
+            titleSize: titleCs?.fontSize,
+            titleWeight: titleCs?.fontWeight,
+          }
+        })
+        expect(modalStyle.background, label).toBe(hexToRgb(t.bg))
+        expect(modalStyle.radius, label).toBe(`${spec.radius + 4}px`)
+        expect(modalStyle.titleSize, label).toBe('17px')
+        expect(modalStyle.titleWeight, label).toBe('700')
+        await expect(page.locator(`[data-testid="theme-card-${palette}"]`)).toHaveAttribute('aria-checked', 'true')
+        await expect(page.locator(`[data-testid="appearance-mode-${mode}"]`)).toHaveAttribute('aria-checked', 'true')
+        await screenshot(page, `${label}-settings`)
+        await closeSettingsWithEsc(page)
+        await page.locator('.batch-cancel, [data-testid="modal-settings"]').first().waitFor({ state: 'hidden' }).catch(() => {})
+
+        // 添加弹窗：主题色、圆角、按钮 32 / 输入 34
+        if (await page.locator('.row-selected').count()) {
+          await page.locator('.site-table tbody tr:not([aria-hidden="true"])').first().click()
+        }
+        await page.click('[data-testid="btn-add"]')
+        const addModal = page.locator('[data-testid="modal-add-edit"]')
+        await expect(addModal).toBeVisible()
+        const addStyle = await addModal.evaluate((el) => {
+          const cs = getComputedStyle(el)
+          return { background: cs.backgroundColor, radius: cs.borderRadius }
+        })
+        expect(addStyle.background, label).toBe(hexToRgb(t.bg))
+        expect(addStyle.radius, label).toBe(`${spec.radius + 4}px`)
+        const inputBox = await page.locator('[data-testid="input-url"]').boundingBox()
+        const saveBox = await page.locator('[data-testid="btn-save"]').boundingBox()
+        expect(Math.round(inputBox?.height ?? 0), label).toBe(34)
+        expect(Math.round(saveBox?.height ?? 0), label).toBe(32)
+        await screenshot(page, `${label}-add-modal`)
+        await page.keyboard.press('Escape')
+        await expect(addModal).toBeHidden()
+
+        // 管理页：无残留旧样式，四主题颜色一致
+        await page.click('[data-testid="btn-manage"]')
+        const manage = page.locator('.manage')
+        await expect(manage).toBeVisible()
+        const manageStyle = await page.evaluate(() => {
+          const title = document.querySelector('.manage-title') as HTMLElement
+          const card = document.querySelector('.manage-card') as HTMLElement
+          const bar = document.querySelector('.manage-bar') as HTMLElement
+          const cs = getComputedStyle(card)
+          return {
+            titleFont: getComputedStyle(title).fontFamily,
+            cardBg: cs.backgroundColor,
+            cardRadius: cs.borderRadius,
+            barBg: getComputedStyle(bar).backgroundColor,
+          }
+        })
+        expect(manageStyle.cardBg, label).toBe(hexToRgb(t.bg))
+        expect(manageStyle.cardRadius, label).toBe(`${spec.radius + 4}px`)
+        expect(manageStyle.barBg, label).toBe(hexToRgb(t.side))
+        if (palette === 'paper') expect(manageStyle.titleFont, label).toContain('Georgia')
+        await screenshot(page, `${label}-manage`)
+        await page.locator('.manage-bar .n-button').first().click()
+        await expect(manage).toBeHidden()
+        // 清除选择，避免下一步受批量条影响
+        await page.keyboard.press('Escape')
+        await expect(page.locator('.batchbar')).toHaveCount(0)
+      }
+    }
+  })
+
+  test('all 11 legacy palette ids and unknown values normalize to the new themes', async ({ page }) => {
+    test.setTimeout(120_000)
+    await boot(page)
+    for (const [legacy, target] of Object.entries(LEGACY)) {
+      await page.evaluate((legacyId) => {
+        const settings = JSON.parse(localStorage.getItem('mock-settings') || '{}')
+        localStorage.setItem('mock-settings', JSON.stringify({ ...settings, palette: legacyId }))
+        localStorage.setItem('site-collector-palette', legacyId)
+      }, legacy)
+      await page.reload()
+      await page.waitForLoadState('networkidle')
+      await expect(page.locator('html')).toHaveAttribute('data-palette', target)
+      await expect(page.locator('html')).toHaveAttribute('data-theme', 'light')
+      const c = await cache(page)
+      expect(c.palette, legacy).toBe(target)
+      await openSettings(page)
+      await expect(page.locator(`[data-testid="theme-card-${target}"]`)).toHaveAttribute('aria-checked', 'true')
+      await closeSettingsWithEsc(page)
+    }
+    // 未知值回退 graphite
+    await page.evaluate(() => {
+      const settings = JSON.parse(localStorage.getItem('mock-settings') || '{}')
+      localStorage.setItem('mock-settings', JSON.stringify({ ...settings, palette: 'not-a-theme' }))
+      localStorage.setItem('site-collector-palette', 'not-a-theme')
+    })
+    await page.reload()
+    await page.waitForLoadState('networkidle')
+    await expect(page.locator('html')).toHaveAttribute('data-palette', 'graphite')
+    expect((await cache(page)).palette).toBe('graphite')
+    // 保存时也会规范化旧 ID
+    await openSettings(page)
+    await page.click('[data-testid="theme-card-paper"]')
+    await page.click('[data-testid="btn-apply-appearance"]')
+    await expect(page.locator('[data-testid="appearance-msg"]')).toContainText('外观已应用')
+    expect((await readSettings(page)).palette).toBe('paper')
+    expect((await cache(page)).palette).toBe('paper')
+  })
+
+  test('system mode follows live system changes; explicit modes stay fixed', async ({ page }) => {
+    await boot(page, { colorScheme: 'light' })
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'light')
+    expect(await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--bg').trim()))
+      .toBe(THEMES.graphite.tokens.light.bg)
+
+    await page.emulateMedia({ colorScheme: 'dark' })
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
+    expect(await page.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--bg').trim()))
+      .toBe(THEMES.graphite.tokens.dark.bg)
+    expect(await page.locator('.content').evaluate(el => getComputedStyle(el).backgroundColor))
+      .toBe(hexToRgb(THEMES.graphite.tokens.dark.bg))
+
+    await page.emulateMedia({ colorScheme: 'light' })
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'light')
+
+    // 固定浅色时系统变深色不跟随
+    await applyAppearance(page, 'paper', 'light')
+    await page.emulateMedia({ colorScheme: 'dark' })
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'light')
+    await expect(page.locator('html')).toHaveAttribute('data-palette', 'paper')
+
+    // 切回跟随系统会立即采用当前系统深色
+    await openSettings(page)
+    await page.click('[data-testid="appearance-mode-system"]')
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
+    await screenshot(page, 'system-dark-preview-settings')
+    await closeSettingsWithEsc(page)
+    expect((await readSettings(page)).theme).toBe('light')
+    expect((await cache(page)).theme).toBe('light')
+  })
+
+  test('preview only changes the UI; cancel, close and Esc restore previous appearance and cache', async ({ page }) => {
+    await boot(page, { colorScheme: 'light' })
+    await applyAppearance(page, 'graphite', 'light')
+    expect(await cache(page)).toEqual({ theme: 'light', palette: 'graphite' })
+    const savedBefore = await readSettings(page)
+
+    await openSettings(page)
+    await page.click('[data-testid="theme-card-harbor"]')
+    await page.click('[data-testid="appearance-mode-dark"]')
+    await expect(page.locator('html')).toHaveAttribute('data-palette', 'harbor')
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
+    expect(await readSettings(page)).toEqual(savedBefore)
+    expect(await cache(page)).toEqual({ theme: 'light', palette: 'graphite' })
+    await screenshot(page, 'preview-harbor-dark-before-cancel')
+
+    // 取消按钮恢复
+    await page.click('[data-testid="btn-cancel-appearance"]')
+    await expect(page.locator('[data-testid="modal-settings"]')).toBeHidden()
+    await expect(page.locator('html')).toHaveAttribute('data-palette', 'graphite')
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'light')
+    expect(await readSettings(page)).toEqual(savedBefore)
+    expect(await cache(page)).toEqual({ theme: 'light', palette: 'graphite' })
+
+    // Esc 恢复
+    await openSettings(page)
+    await page.click('[data-testid="theme-card-iris"]')
+    await expect(page.locator('html')).toHaveAttribute('data-palette', 'iris')
+    await closeSettingsWithEsc(page)
+    await expect(page.locator('html')).toHaveAttribute('data-palette', 'graphite')
+    expect(await readSettings(page)).toEqual(savedBefore)
+
+    // 关闭按钮（底部「关闭」）也走取消预览并恢复原外观
+    await openSettings(page)
+    await page.click('[data-testid="theme-card-paper"]')
+    await expect(page.locator('html')).toHaveAttribute('data-palette', 'paper')
+    await page.locator('[data-testid="modal-settings"] .modal-footer button').click()
+    await expect(page.locator('[data-testid="modal-settings"]')).toBeHidden()
+    await expect(page.locator('html')).toHaveAttribute('data-palette', 'graphite')
+    expect(await readSettings(page)).toEqual(savedBefore)
+    expect(await cache(page)).toEqual({ theme: 'light', palette: 'graphite' })
+  })
+
+  test('save failure shows retry message, keeps preview, then retry persists and survives restart; zoom and default reset', async ({ page }) => {
+    await boot(page, { colorScheme: 'light' })
+    await page.evaluate(() => localStorage.setItem('mock-fail-save', '1'))
+
+    await openSettings(page)
+    await page.click('[data-testid="theme-card-harbor"]')
+    await page.click('[data-testid="appearance-mode-dark"]')
+    await page.click('[data-testid="btn-apply-appearance"]')
+    const msg = page.locator('[data-testid="appearance-msg"]')
+    await expect(msg).toContainText('保存失败')
+    await expect(msg).toContainText('disk full')
+    await expect(msg).toContainText('重试')
+    await expect(page.locator('html')).toHaveAttribute('data-palette', 'harbor')
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
+    expect(await readSettings(page)).toBeNull()
+    expect(await cache(page)).toEqual({ theme: 'system', palette: 'graphite' })
+    await expect(page.locator('[data-testid="theme-card-harbor"]')).toHaveAttribute('aria-checked', 'true')
+    await expect(page.locator('[data-testid="btn-apply-appearance"]')).toBeEnabled()
+    await screenshot(page, 'save-failure-retry')
+
+    // 清除失败标记后直接重试
+    await page.evaluate(() => localStorage.removeItem('mock-fail-save'))
+    await page.click('[data-testid="btn-apply-appearance"]')
+    await expect(msg).toContainText('外观已应用')
+    const persisted = await readSettings(page)
+    expect(persisted).toMatchObject({ palette: 'harbor', theme: 'dark' })
+    expect(await cache(page)).toEqual({ theme: 'dark', palette: 'harbor' })
+    await expect(page.locator('[data-testid="btn-apply-appearance"]')).toBeDisabled()
+
+    // 缩放：显示页滑条 80–200，应用缩放 transform
+    await page.locator('[data-testid="settings-tab-display"]').click()
+    const slider = page.locator('.slider-row [role="slider"]').first()
+    await expect(slider).toHaveAttribute('aria-valuemin', '80')
+    await expect(slider).toHaveAttribute('aria-valuemax', '200')
+    await slider.focus()
+    for (let i = 0; i < 10; i++) await slider.press('ArrowRight')
+    await expect.poll(async () => (await readSettings(page)).zoom).toBe(200)
+    expect((await readSettings(page)).zoom).toBe(200)
+    await expect(page.locator('.app')).toHaveCSS('transform', 'matrix(2, 0, 0, 2, 0, 0)')
+    for (let i = 0; i < 12; i++) await slider.press('ArrowLeft')
+    await expect.poll(async () => (await readSettings(page)).zoom).toBe(80)
+    await expect(page.locator('.app')).toHaveCSS('transform', 'matrix(0.8, 0, 0, 0.8, 0, 0)')
+
+    // 恢复默认外观只改主题/明暗，不清收藏也不改缩放
+    await page.locator('[data-testid="settings-tab-theme"]').click()
+    await page.click('[data-testid="theme-card-iris"]')
+    await page.click('[data-testid="btn-reset-appearance"]')
+    await expect(page.locator('html')).toHaveAttribute('data-palette', 'graphite')
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'light')
+    await page.click('[data-testid="btn-apply-appearance"]')
+    await expect(msg).toContainText('外观已应用')
+    const reset = await readSettings(page)
+    expect(reset).toMatchObject({ theme: 'system', palette: 'graphite', zoom: 80 })
+    expect(await cache(page)).toEqual({ theme: 'system', palette: 'graphite' })
+    await expect(page.locator('.site-table tbody tr:not([aria-hidden="true"])')).toHaveCount(4)
+    await closeSettingsWithEsc(page)
+
+    // 重启后保留已保存的外观与缩放
+    await applyAppearance(page, 'paper', 'dark')
+    await openSettings(page)
+    await page.locator('[data-testid="settings-tab-display"]').click()
+    const slider2 = page.locator('.slider-row [role="slider"]').first()
+    await slider2.focus()
+    for (let i = 0; i < 2; i++) await slider2.press('ArrowRight')
+    await expect.poll(async () => (await readSettings(page)).zoom).toBe(100)
+    await closeSettingsWithEsc(page)
+
+    await page.reload()
+    await page.waitForLoadState('networkidle')
+    await expect(page.locator('html')).toHaveAttribute('data-palette', 'paper')
+    await expect(page.locator('html')).toHaveAttribute('data-theme', 'dark')
+    expect(await cache(page)).toEqual({ theme: 'dark', palette: 'paper' })
+    expect((await readSettings(page)).zoom).toBe(100)
+    await expect(page.locator('.site-table tbody tr:not([aria-hidden="true"])')).toHaveCount(4)
+    await screenshot(page, 'restart-paper-dark')
+  })
+
+  test('900×600 and 1200×800 keep themed table, sidebar and settings usable', async ({ page }) => {
+    await boot(page)
+    await applyAppearance(page, 'iris', 'light')
+    for (const [width, height] of [[900, 600], [1200, 800]] as const) {
+      await page.setViewportSize({ width, height })
+      await expect(page.locator('.sidebar')).toBeVisible()
+      await expect(page.locator('.site-table tbody tr:not([aria-hidden="true"])').first()).toBeVisible()
+      const metrics = await page.evaluate(() => {
+        const sidebar = document.querySelector('.sidebar')!.getBoundingClientRect()
+        const table = document.querySelector('.site-table')!.getBoundingClientRect()
+        const topbar = document.querySelector('.topbar')!.getBoundingClientRect()
+        return {
+          sidebarWidth: sidebar.width,
+          tableWidth: table.width,
+          topbarHeight: topbar.height,
+          viewportWidth: window.innerWidth,
+          scrollWidth: document.documentElement.scrollWidth,
+        }
+      })
+      expect(metrics.sidebarWidth).toBeGreaterThan(120)
+      expect(metrics.tableWidth).toBeGreaterThan(300)
+      expect(metrics.topbarHeight).toBeGreaterThan(30)
+      expect(metrics.scrollWidth).toBeLessThanOrEqual(metrics.viewportWidth)
+      await screenshot(page, `viewport-${width}x${height}-iris-light`)
+    }
+    await openSettings(page)
+    await expect(page.locator('[data-testid="appearance-pane"]')).toBeVisible()
+    await screenshot(page, 'viewport-1200x800-iris-light-settings')
+    await closeSettingsWithEsc(page)
+  })
+})

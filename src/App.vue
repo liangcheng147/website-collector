@@ -28,8 +28,8 @@ import {
 
 const store = useAppStore()
 useSchedule()
-// 与 store.applyAppearance 读同一个 resolveTheme，保证 data-theme 与 Naive 主题一致
-const theme = computed(() => resolveTheme(store.settings))
+// 与 store.applyAppearance 读同一个 resolveTheme 与系统偏好，保证 data-theme 与 Naive 主题一致
+const theme = computed(() => resolveTheme(store.appearanceSettings, store.systemDark))
 const themeOverrides = computed(() => buildThemeOverrides(theme.value.palette, theme.value.dark))
 const loading = ref(true)
 const modal = ref<'' | 'add' | 'import' | 'settings'>('')
@@ -86,6 +86,7 @@ function onGlobalKey(e: KeyboardEvent) {
 }
 onMounted(async () => {
   document.addEventListener('keydown', onGlobalKey)
+  store.startSystemThemeWatch()
   await store.init()
   loading.value = false
   if (store.settings.autoCheckUpdate) {
@@ -93,7 +94,10 @@ onMounted(async () => {
     if (res.ok && res.update) store.flash(`发现新版本 v${res.update.version}，请到设置 → 关于中更新`, 6000)
   }
 })
-onUnmounted(() => document.removeEventListener('keydown', onGlobalKey))
+onUnmounted(() => {
+  document.removeEventListener('keydown', onGlobalKey)
+  store.stopSystemThemeWatch()
+})
 </script>
 
 <template>

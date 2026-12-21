@@ -16,6 +16,7 @@ import { tagsActions } from './tags'
 import { recycleActions } from './recycle'
 import { settingsActions } from './settings'
 import { sitesActions } from './sites'
+import { normalizePaletteId } from '../theme'
 
 export { resolveScopeIds } from './checker'
 export { DUPLICATE_TAG } from './sites'
@@ -185,6 +186,10 @@ export const useAppStore = defineStore('app', {
         .map(([key, sites]) => ({ key, sites }))
         .sort((a, b) => b.sites.length - a.sites.length || a.key.localeCompare(b.key))
     },
+    /** 当前生效外观（含未应用的预览），供 App 与 Naive 主题保持同步。 */
+    appearanceSettings(state) {
+      return state.appearancePreview ? { ...state.settings, ...state.appearancePreview } : state.settings
+    },
   },
   actions: {
     ...sitesActions,
@@ -203,7 +208,13 @@ export const useAppStore = defineStore('app', {
       }
       try {
         this.location = (await api.getDataLocation()) ?? this.location
-        this.settings = { ...this.settings, ...(await api.getSettings()) }
+        const loaded = await api.getSettings()
+        this.settings = {
+          ...this.settings,
+          ...loaded,
+          palette: normalizePaletteId(loaded?.palette ?? this.settings.palette),
+        }
+        this.syncAppearanceCache()
       } catch (e) {
         this.flash('读取设置或数据位置失败：' + e, 8000)
       }

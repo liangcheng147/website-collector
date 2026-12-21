@@ -33,8 +33,14 @@ export const initialState = () => ({
   connectivityError: false,
   flashMsg: '',
   location: { dir: '', isFallback: false },
+  /** 外观预览（主题/显示模式）：不写入设置文件，关闭或取消时清除。 */
+  appearancePreview: null as null | { theme?: Settings['theme']; palette?: string },
+  /** 最近的系统深色偏好；null 表示尚未开始监听，可按 matchMedia 即时读取。 */
+  systemDark: null as boolean | null,
+  /** 系统主题监听的引用计数，App 与设置弹窗共享同一监听。 */
+  systemThemeRefs: 0,
   settings: {
-    theme: 'system', palette: 'teal', zoom: 100, sidebarCollapsed: [], collapsedCategories: [],
+    theme: 'system', palette: 'graphite', zoom: 100, sidebarCollapsed: [], collapsedCategories: [],
     autoCheckUpdate: true, autoFetchFavicon: true,
     autoCheck: false, checkInterval: 0, checkScope: 'all', retryCount: 1, concurrency: 3,
   } as Settings,

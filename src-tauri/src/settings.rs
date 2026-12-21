@@ -27,7 +27,7 @@ pub struct Settings {
 }
 
 fn backup_limit() -> usize { crate::data::MAX_BACKUPS }
-fn default_palette() -> String { "teal".into() }
+fn default_palette() -> String { "graphite".into() }
 
 fn default_true() -> bool { true }
 fn default_check_scope() -> String { "all".into() }
@@ -38,7 +38,7 @@ impl Settings {
     pub fn defaults() -> Self {
         Settings {
             theme: "system".into(),
-            palette: "teal".into(),
+            palette: default_palette(),
             zoom: 100,
             sidebar_collapsed: vec![],
             collapsed_categories: vec![],
@@ -58,14 +58,36 @@ pub fn settings_file_path(data_dir: &Path) -> PathBuf {
     data_dir.join("settings.json")
 }
 
+/// 旧版本 11 套色板 ID → 当前四套主题；未知值回退 graphite。
+pub fn normalize_palette(id: &str) -> String {
+    let trimmed = id.trim();
+    match trimmed {
+        "graphite" | "harbor" | "paper" | "iris" => return trimmed.to_string(),
+        _ => {}
+    }
+    match trimmed.to_ascii_lowercase().as_str() {
+        "teal" | "slate" => "graphite".into(),
+        "ocean" | "sky" | "indigo" => "harbor".into(),
+        "amber" | "stone" | "emerald" => "paper".into(),
+        "violet" | "rose" | "plum" => "iris".into(),
+        _ => "graphite".into(),
+    }
+}
+
 pub fn load_settings(data_dir: &Path) -> Settings {
     let path = settings_file_path(data_dir);
     if !path.exists() { return Settings::defaults(); }
     match fs::read_to_string(&path) {
-        Ok(s) => serde_json::from_str::<Settings>(&s).unwrap_or_else(|_| {
-            let _ = fs::copy(&path, path.with_extension("json.bak"));
-            Settings::defaults()
-        }),
+        Ok(s) => match serde_json::from_str::<Settings>(&s) {
+            Ok(mut parsed) => {
+                parsed.palette = normalize_palette(&parsed.palette);
+                parsed
+            }
+            Err(_) => {
+                let _ = fs::copy(&path, path.with_extension("json.bak"));
+                Settings::defaults()
+            }
+        },
         Err(_) => Settings::defaults(),
     }
 }
@@ -73,7 +95,9 @@ pub fn load_settings(data_dir: &Path) -> Settings {
 pub fn save_settings(data_dir: &Path, s: &Settings) -> Result<(), String> {
     let path = settings_file_path(data_dir);
     if let Some(parent) = path.parent() { fs::create_dir_all(parent).map_err(|e| e.to_string())?; }
-    let json = serde_json::to_string_pretty(s).map_err(|e| e.to_string())?;
+    let mut normalized = s.clone();
+    normalized.palette = normalize_palette(&normalized.palette);
+    let json = serde_json::to_string_pretty(&normalized).map_err(|e| e.to_string())?;
     fs::write(&path, json).map_err(|e| e.to_string())
 }
 
@@ -159,17 +183,67 @@ mod tests {
     fn palette_roundtrip() {
         let d = tmp_dir("palette_roundtrip");
         let mut s = Settings::defaults();
-        s.palette = "ocean".into();
+        s.palette = "harbor".into();
         save_settings(&d, &s).unwrap();
-        assert_eq!(load_settings(&d).palette, "ocean");
+        assert_eq!(load_settings(&d).palette, "harbor");
         let _ = fs::remove_dir_all(&d);
     }
 
     #[test]
-    fn missing_palette_defaults_teal() {
+    fn missing_palette_defaults_graphite() {
         let d = tmp_dir("palette_missing");
         fs::write(settings_file_path(&d), r#"{"theme":"dark","zoom":110}"#).unwrap();
-        assert_eq!(load_settings(&d).palette, "teal");
+        assert_eq!(load_settings(&d).palette, "graphite");
+        assert_eq!(Settings::defaults().palette, "graphite");
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn legacy_palette_ids_map_to_themes() {
+        for id in ["teal", "slate"] {
+            assert_eq!(normalize_palette(id), "graphite");
+        }
+        for id in ["ocean", "sky", "indigo"] {
+            assert_eq!(normalize_palette(id), "harbor");
+        }
+        for id in ["emerald", "amber", "stone"] {
+            assert_eq!(normalize_palette(id), "paper");
+        }
+        for id in ["violet", "rose", "plum"] {
+            assert_eq!(normalize_palette(id), "iris");
+        }
+        // 新 ID 原样保留，空白与大小写容错，未知值回退默认主题
+        for id in ["graphite", "harbor", "paper", "iris"] {
+            assert_eq!(normalize_palette(id), id);
+        }
+        assert_eq!(normalize_palette("  paper  "), "paper");
+        assert_eq!(normalize_palette("OCEAN"), "harbor");
+        assert_eq!(normalize_palette("nope"), "graphite");
+        assert_eq!(normalize_palette(""), "graphite");
+    }
+
+    #[test]
+    fn load_normalizes_legacy_and_unknown_palette() {
+        let d = tmp_dir("palette_load_normalize");
+        fs::write(settings_file_path(&d), r#"{"theme":"dark","palette":"stone","zoom":110}"#).unwrap();
+        assert_eq!(load_settings(&d).palette, "paper");
+        fs::write(settings_file_path(&d), r#"{"theme":"dark","palette":"nope","zoom":110}"#).unwrap();
+        assert_eq!(load_settings(&d).palette, "graphite");
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn save_normalizes_palette_before_writing() {
+        let d = tmp_dir("palette_save_normalize");
+        let mut s = Settings::defaults();
+        s.palette = "rose".into();
+        save_settings(&d, &s).unwrap();
+        let raw = fs::read_to_string(settings_file_path(&d)).unwrap();
+        assert!(raw.contains("\"palette\": \"iris\""), "unexpected settings: {}", raw);
+        assert_eq!(load_settings(&d).palette, "iris");
+        s.palette = "unknown-legacy".into();
+        save_settings(&d, &s).unwrap();
+        assert_eq!(load_settings(&d).palette, "graphite");
         let _ = fs::remove_dir_all(&d);
     }
 

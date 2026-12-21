@@ -2,10 +2,11 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { h, nextTick, type Component } from 'vue'
-import { mount } from '@vue/test-utils'
-import { NDialogProvider } from 'naive-ui'
+import { mount, flushPromises } from '@vue/test-utils'
+import { NDialogProvider, NSlider } from 'naive-ui'
 import { useAppStore } from '../store/app'
 import { PALETTES } from '../theme'
+import { THEME_CACHE_KEY, PALETTE_CACHE_KEY } from '../store/settings'
 import SettingsModal from './SettingsModal.vue'
 import type { AppData, BackupInfo } from '../types'
 
@@ -58,9 +59,15 @@ function seedData(ids: string[] = []): AppData {
 
 // n-modal teleports into document.body, so assert against document.body
 describe('SettingsModal', () => {
+  const mounted: ReturnType<typeof mount>[] = []
+
   beforeEach(() => {
     setActivePinia(createPinia())
     document.body.innerHTML = ''
+    document.documentElement.removeAttribute('style')
+    document.documentElement.removeAttribute('data-theme')
+    document.documentElement.removeAttribute('data-palette')
+    localStorage.clear()
     getDataFilePathMock.mockReset().mockResolvedValue('C:/data/data.json')
     getVersionMock.mockReset().mockResolvedValue('0.2.1')
     checkForUpdateMock.mockReset().mockResolvedValue({ ok: true, update: null })
@@ -73,11 +80,19 @@ describe('SettingsModal', () => {
     saveDataMock.mockReset().mockResolvedValue(undefined)
   })
 
+  afterEach(() => {
+    for (const wrapper of mounted.splice(0)) wrapper.unmount()
+    document.body.innerHTML = ''
+    localStorage.clear()
+  })
+
   // useDialog 与 n-modal 都需要 provider；modal 内容 teleport 到 document.body
   function mountWithProvider(component: Component) {
-    return mount({
+    const wrapper = mount({
       setup: () => () => h(NDialogProvider, null, { default: () => h(component) }),
     })
+    mounted.push(wrapper)
+    return wrapper
   }
 
   async function mountModal() {
@@ -92,6 +107,19 @@ describe('SettingsModal', () => {
   async function openTab(testid: string) {
     ;(document.body.querySelector(`[data-testid="${testid}"]`) as HTMLElement).click()
     await nextTick()
+  }
+
+  function byTestId<T extends Element = HTMLElement>(testid: string): T {
+    const el = document.body.querySelector(`[data-testid="${testid}"]`)
+    if (!el) throw new Error(`missing [data-testid="${testid}"]`)
+    return el as T
+  }
+
+  function clickButton(text: string) {
+    const btn = Array.from(document.body.querySelectorAll('button'))
+      .find(el => el.textContent?.trim() === text) as HTMLElement | undefined
+    if (!btn) throw new Error(`missing button: ${text}`)
+    btn.click()
   }
 
   async function mountAndOpenAbout() {
@@ -165,15 +193,237 @@ describe('SettingsModal', () => {
     expect(document.body.querySelector('.n-progress')).not.toBeNull()
   })
 
-  it('renders theme mode and palette as naive-ui controls', async () => {
+  it('renders theme mode and palette as themed radio cards', async () => {
     await mountModal()
-    expect(document.body.querySelector('.n-select')).not.toBeNull()
-    expect(document.body.querySelector('.n-radio-group')).not.toBeNull()
-    expect(document.body.querySelectorAll('.n-radio')).toHaveLength(PALETTES.length)
+    // 外观页不再使用 naive radio 或独立色点/自定义强调色
+    expect(document.body.querySelector('.n-radio-group')).toBeNull()
+    expect(document.body.querySelector('.n-radio')).toBeNull()
     expect(document.body.querySelector('.palette-swatch')).toBeNull()
+    expect(document.body.querySelector('.palette-dot')).toBeNull()
+    expect(document.body.querySelector('.palette-grid')).toBeNull()
+    expect(document.body.querySelector('input[type="color"]')).toBeNull()
+
+    const pane = byTestId('appearance-pane')
+    expect(pane.querySelector('.theme-grid')).not.toBeNull()
+    const cards = Array.from(pane.querySelectorAll<HTMLElement>('.theme-card'))
+    expect(cards).toHaveLength(4)
+    expect(cards).toHaveLength(PALETTES.length)
     for (const p of PALETTES) {
       expect(document.body.textContent).toContain(p.name)
+      const card = byTestId('theme-card-' + p.id)
+      expect(card.tagName).toBe('BUTTON')
+      expect(card.getAttribute('role')).toBe('radio')
+      expect(card.getAttribute('aria-label')).toBe(p.name)
+      expect(card.querySelectorAll('.theme-sketch i')).toHaveLength(4)
+      expect(card.querySelectorAll('.theme-swatches i')).toHaveLength(5)
+      expect(card.textContent).toContain(p.name)
     }
+    const graphite = byTestId('theme-card-graphite')
+    expect(graphite.getAttribute('aria-checked')).toBe('true')
+    expect(graphite.querySelector('.theme-check')).not.toBeNull()
+    expect(byTestId('theme-card-harbor').getAttribute('aria-checked')).toBe('false')
+    expect(byTestId('theme-card-harbor').querySelector('.theme-check')).toBeNull()
+    expect(byTestId('theme-caption').textContent).toBe(PALETTES[0].caption)
+
+    for (const mode of ['light', 'dark', 'system']) {
+      const btn = byTestId('appearance-mode-' + mode)
+      expect(btn.getAttribute('role')).toBe('radio')
+      expect(btn.getAttribute('aria-checked')).toBe(mode === 'system' ? 'true' : 'false')
+    }
+    expect(byTestId('appearance-mode-light').textContent).toContain('浅色')
+    expect(byTestId('appearance-mode-dark').textContent).toContain('深色')
+    expect(byTestId('appearance-mode-system').textContent).toContain('跟随系统')
+    expect(document.body.querySelector('[data-testid="appearance-msg"]')).toBeNull()
+  })
+
+  it('clicking a theme card previews the whole window without persisting', async () => {
+    const store = await mountModal()
+    store.applyAppearance()
+    byTestId('theme-card-harbor').click()
+    await nextTick()
+    expect(document.documentElement.dataset.palette).toBe('harbor')
+    expect(store.appearanceSettings.palette).toBe('harbor')
+    // 未点击应用前不修改已保存设置和启动缓存
+    expect(store.settings.palette).toBe('graphite')
+    expect(localStorage.getItem(PALETTE_CACHE_KEY)).toBeNull()
+    expect(setSettingsMock).not.toHaveBeenCalled()
+    expect(byTestId('theme-card-harbor').getAttribute('aria-checked')).toBe('true')
+    expect(byTestId('theme-card-harbor').querySelector('.theme-check')).not.toBeNull()
+    expect(byTestId('theme-card-graphite').getAttribute('aria-checked')).toBe('false')
+    expect(byTestId('theme-caption').textContent).toBe(PALETTES[1].caption)
+
+    byTestId('appearance-mode-dark').click()
+    await nextTick()
+    expect(document.documentElement.dataset.theme).toBe('dark')
+    expect(store.settings.theme).toBe('system')
+    expect(store.appearanceSettings.theme).toBe('dark')
+    expect(byTestId('appearance-mode-dark').getAttribute('aria-checked')).toBe('true')
+    expect(setSettingsMock).not.toHaveBeenCalled()
+  })
+
+  it('cancelling or closing restores the previous appearance without touching other settings', async () => {
+    const store = await mountModal()
+    await store.updateSettings({ palette: 'paper', theme: 'light', zoom: 120 })
+    setSettingsMock.mockClear()
+    byTestId('theme-card-iris').click()
+    await nextTick()
+    expect(document.documentElement.dataset.palette).toBe('iris')
+    await store.updateSettings({ zoom: 140 })
+    expect(store.settings.zoom).toBe(140)
+    clickButton('取消')
+    await nextTick()
+    expect(store.appearancePreview).toBeNull()
+    expect(document.documentElement.dataset.palette).toBe('paper')
+    expect(document.documentElement.dataset.theme).toBe('light')
+    expect(store.settings.palette).toBe('paper')
+    expect(store.settings.zoom).toBe(140)
+    expect(localStorage.getItem(PALETTE_CACHE_KEY)).toBe('paper')
+  })
+
+  it('closing via the modal close button discards preview', async () => {
+    const store = await mountModal()
+    store.applyAppearance()
+    byTestId('theme-card-harbor').click()
+    await nextTick()
+    expect(document.documentElement.dataset.palette).toBe('harbor')
+    clickButton('关闭')
+    await nextTick()
+    expect(store.appearancePreview).toBeNull()
+    expect(document.documentElement.dataset.palette).toBe('graphite')
+  })
+
+  it('pressing Esc discards preview and closes the modal', async () => {
+    const store = await mountModal()
+    store.applyAppearance()
+    byTestId('theme-card-iris').click()
+    await nextTick()
+    expect(document.documentElement.dataset.palette).toBe('iris')
+    const modal = document.body.querySelector('.n-modal') as HTMLElement
+    expect(modal).not.toBeNull()
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true, cancelable: true }))
+    modal.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', code: 'Escape', bubbles: true, cancelable: true }))
+    await nextTick()
+    await nextTick()
+    expect(store.appearancePreview).toBeNull()
+    expect(document.documentElement.dataset.palette).toBe('graphite')
+  })
+
+  it('applying saves settings and updates the startup cache', async () => {
+    const store = await mountModal()
+    store.applyAppearance()
+    byTestId('theme-card-harbor').click()
+    byTestId('appearance-mode-dark').click()
+    await nextTick()
+    byTestId('btn-apply-appearance').click()
+    await flushPromises()
+    await nextTick()
+    expect(setSettingsMock).toHaveBeenCalledTimes(1)
+    expect(setSettingsMock).toHaveBeenCalledWith(expect.objectContaining({ palette: 'harbor', theme: 'dark' }))
+    expect(store.settings.palette).toBe('harbor')
+    expect(store.settings.theme).toBe('dark')
+    expect(store.appearancePreview).toBeNull()
+    expect(localStorage.getItem(THEME_CACHE_KEY)).toBe('dark')
+    expect(localStorage.getItem(PALETTE_CACHE_KEY)).toBe('harbor')
+    expect(byTestId('appearance-msg').textContent).toContain('外观已应用')
+    expect(byTestId('theme-card-harbor').getAttribute('aria-checked')).toBe('true')
+    expect((byTestId('btn-apply-appearance') as HTMLButtonElement).disabled).toBe(true)
+  })
+
+  it('shows a failure message and allows retrying when saving settings fails', async () => {
+    const store = await mountModal()
+    store.applyAppearance()
+    setSettingsMock.mockRejectedValueOnce(new Error('disk full'))
+    byTestId('theme-card-iris').click()
+    await nextTick()
+    byTestId('btn-apply-appearance').click()
+    await flushPromises()
+    await nextTick()
+    expect(byTestId('appearance-msg').textContent).toContain('保存失败：disk full')
+    expect(byTestId('appearance-msg').textContent).toContain('重试')
+    expect(store.settings.palette).toBe('graphite')
+    expect(store.appearancePreview?.palette).toBe('iris')
+    expect(document.documentElement.dataset.palette).toBe('iris')
+    expect(localStorage.getItem(PALETTE_CACHE_KEY)).toBeNull()
+    expect((byTestId('btn-apply-appearance') as HTMLButtonElement).disabled).toBe(false)
+
+    byTestId('btn-apply-appearance').click()
+    await flushPromises()
+    await nextTick()
+    expect(setSettingsMock).toHaveBeenCalledTimes(2)
+    expect(store.settings.palette).toBe('iris')
+    expect(localStorage.getItem(PALETTE_CACHE_KEY)).toBe('iris')
+    expect(byTestId('appearance-msg').textContent).toContain('外观已应用')
+  })
+
+  it('restoring default appearance only previews/resets appearance, never collections', async () => {
+    const store = await mountModal()
+    store.data = seedData(['keep-a', 'keep-b'])
+    await store.updateSettings({ palette: 'iris', theme: 'dark' })
+    byTestId('theme-card-paper').click()
+    await nextTick()
+    byTestId('btn-reset-appearance').click()
+    await nextTick()
+    expect(store.appearanceSettings.theme).toBe('system')
+    expect(store.appearanceSettings.palette).toBe('graphite')
+    expect(document.documentElement.dataset.palette).toBe('graphite')
+    expect(store.data.sites.map(s => s.id)).toEqual(['keep-a', 'keep-b'])
+
+    byTestId('btn-apply-appearance').click()
+    await flushPromises()
+    await nextTick()
+    expect(store.settings.theme).toBe('system')
+    expect(store.settings.palette).toBe('graphite')
+    expect(store.data.sites.map(s => s.id)).toEqual(['keep-a', 'keep-b'])
+  })
+
+  it('unmounting with an active preview clears it and releases the system listener', async () => {
+    const listeners = new Set<() => void>()
+    const media = {
+      matches: false,
+      media: '(prefers-color-scheme: dark)',
+      addEventListener: vi.fn((_t: string, fn: () => void) => listeners.add(fn)),
+      removeEventListener: vi.fn((_t: string, fn: () => void) => listeners.delete(fn)),
+    }
+    const original = window.matchMedia
+    window.matchMedia = vi.fn().mockReturnValue(media) as unknown as typeof window.matchMedia
+    try {
+      const store = await mountModal()
+      await flushPromises()
+      store.applyAppearance()
+      expect(media.addEventListener).toHaveBeenCalledTimes(1)
+      byTestId('theme-card-harbor').click()
+      await nextTick()
+      expect(document.documentElement.dataset.palette).toBe('harbor')
+      mounted[0].unmount()
+      mounted.length = 0
+      await nextTick()
+      expect(store.appearancePreview).toBeNull()
+      expect(document.documentElement.dataset.palette).toBe('graphite')
+      expect(media.removeEventListener).toHaveBeenCalledTimes(1)
+      expect(listeners.size).toBe(0)
+      expect(store.systemThemeRefs).toBe(0)
+    } finally {
+      window.matchMedia = original
+    }
+  })
+
+  it('renders display zoom as n-slider with an 80–200 range and persists changes', async () => {
+    const appStore = await mountModal()
+    await openTab('settings-tab-display')
+    const wrapper = mounted[mounted.length - 1]
+    const sliders = wrapper.findAllComponents(NSlider)
+    expect(sliders.length).toBeGreaterThan(0)
+    const zoomSlider = sliders.find(s => s.props('min') === 80 && s.props('max') === 200)
+    expect(zoomSlider).toBeTruthy()
+    expect(zoomSlider!.props('step')).toBe(10)
+    zoomSlider!.vm.$emit('update:value', 200)
+    await nextTick()
+    expect(appStore.settings.zoom).toBe(200)
+    expect(setSettingsMock).toHaveBeenCalledWith(expect.objectContaining({ zoom: 200 }))
+    zoomSlider!.vm.$emit('update:value', 80)
+    await nextTick()
+    expect(appStore.settings.zoom).toBe(80)
+    expect(document.body.textContent).toContain('80%')
   })
 
   it('renders display zoom as n-slider with the current value', async () => {
@@ -282,12 +532,17 @@ describe('SettingsModal', () => {
     expect(document.body.querySelector('[data-testid="modal-settings"] .modal-content')).toBeNull()
   })
 
-  it('selecting a palette option updates the store palette', async () => {
+  it('selecting a theme card only previews until applied', async () => {
     const store = await mountModal()
-    const options = document.body.querySelectorAll('.n-radio')
-    ;(options[1] as HTMLElement).click()
+    byTestId('theme-card-iris').click()
     await nextTick()
-    expect(store.settings.palette).toBe(PALETTES[1].id)
+    expect(store.settings.palette).toBe('graphite')
+    expect(store.appearanceSettings.palette).toBe('iris')
+    expect(setSettingsMock).not.toHaveBeenCalled()
+    byTestId('btn-apply-appearance').click()
+    await flushPromises()
+    expect(store.settings.palette).toBe('iris')
+    expect(setSettingsMock).toHaveBeenCalledWith(expect.objectContaining({ palette: 'iris' }))
   })
 
   it('renders an auto-fetch favicon switch defaulting to on in the display section', async () => {

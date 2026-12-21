@@ -1,16 +1,17 @@
 <script setup lang="ts">
-import { ref, shallowRef, computed, onMounted } from 'vue'
-import type { HTMLAttributes } from 'vue'
+import { ref, shallowRef, computed, onMounted, onBeforeUnmount } from 'vue'
+import type { Component, HTMLAttributes } from 'vue'
 import { getVersion } from '@tauri-apps/api/app'
 import {
   NModal, NTabs, NTabPane, NSelect, NSlider, NSwitch, NProgress, NButton,
-  NInput, NRadioGroup, NRadio, NText, NSpace, NAlert, useDialog,
+  NInput, NText, NSpace, NAlert, useDialog,
 } from 'naive-ui'
+import { CircleCheck, Monitor, Moon, Sun } from 'lucide-vue-next'
 import * as api from '../api'
 import * as updater from '../updater'
-import { PALETTES, type Palette } from '../theme'
+import { PALETTES, resolveTheme, type Palette } from '../theme'
 import { useAppStore } from '../store/app'
-import type { BackupInfo, CheckScope } from '../types'
+import type { BackupInfo, CheckScope, Settings } from '../types'
 const emit = defineEmits(['close'])
 const store = useAppStore()
 const dialog = useDialog()
@@ -21,6 +22,11 @@ onMounted(async () => {
   filePath.value = await api.getDataFilePath()
   appVersion.value = await getVersion()
   await refreshBackups()
+})
+onMounted(() => { store.startSystemThemeWatch() })
+onBeforeUnmount(() => {
+  store.cancelAppearancePreview()
+  store.stopSystemThemeWatch()
 })
 const appVersion = ref('')
 const updateState = ref<'idle' | 'checking' | 'available' | 'none' | 'downloading' | 'ready' | 'error'>('idle')
@@ -35,13 +41,75 @@ const downloadPct = ref(0)
 const downloadKnown = ref(false)
 const updateMsg = ref('')
 
-const themeModeOptions = [
-  { label: '跟随系统', value: 'system' },
-  { label: '亮色', value: 'light' },
-  { label: '暗色', value: 'dark' },
+const themeModeOptions: { label: string; value: Settings['theme']; icon: Component }[] = [
+  { label: '浅色', value: 'light', icon: Sun },
+  { label: '深色', value: 'dark', icon: Moon },
+  { label: '跟随系统', value: 'system', icon: Monitor },
 ]
-function setTheme(v: string | number | null) {
-  store.updateSettings({ theme: v === 'light' || v === 'dark' ? v : 'system' })
+const appearanceMessage = ref('')
+const appearanceError = ref(false)
+const applyingAppearance = ref(false)
+const resolvedTheme = computed(() => resolveTheme(store.appearanceSettings, store.systemDark))
+const appearance = computed(() => store.appearanceSettings)
+const isDark = computed(() => resolvedTheme.value.dark)
+const activePalette = computed(() => resolvedTheme.value.palette)
+const SWATCH_KEYS = ['rail', 'railActive', 'p', 'tag', 'fg'] as const
+function clearAppearanceMessage() {
+  appearanceMessage.value = ''
+  appearanceError.value = false
+}
+function previewAppearance(patch: Partial<Pick<Settings, 'theme' | 'palette'>>) {
+  clearAppearanceMessage()
+  store.previewAppearance(patch)
+}
+function previewThemeMode(mode: Settings['theme']) {
+  previewAppearance({ theme: mode })
+}
+function previewPalette(id: string) {
+  previewAppearance({ palette: id })
+}
+function resetAppearance() {
+  previewAppearance({ theme: 'system', palette: 'graphite' })
+}
+async function applyAppearance() {
+  if (applyingAppearance.value) return
+  applyingAppearance.value = true
+  clearAppearanceMessage()
+  try {
+    const result = await store.applyAppearancePreview()
+    if (result.ok) {
+      appearanceMessage.value = '外观已应用'
+    } else {
+      appearanceError.value = true
+      appearanceMessage.value = `保存失败：${result.error}，可再次点击「应用外观」重试`
+    }
+  } finally {
+    applyingAppearance.value = false
+  }
+}
+function closeModal() {
+  store.cancelAppearancePreview()
+  emit('close')
+}
+function cardVars(p: Palette) {
+  const t = p[isDark.value ? 'dark' : 'light']
+  return {
+    '--card-bg': t.bg,
+    '--card-side': t.side,
+    '--card-line': t.line,
+    '--card-fg': t.fg,
+    '--card-mut': t.mut,
+    '--card-p': t.p,
+    '--card-soft': t.soft,
+    '--card-rail': t.rail,
+    '--card-rail-active': t.railActive,
+    '--card-rail-muted': t.railMuted,
+    '--card-chip': `${p.chip}px`,
+  }
+}
+function swatchesFor(p: Palette) {
+  const t = p[isDark.value ? 'dark' : 'light']
+  return SWATCH_KEYS.map(key => t[key])
 }
 // 用 computed get/set 走 updateSettings，直接写 store.settings 不会持久化
 const zoom = computed({
@@ -52,9 +120,6 @@ const autoCheckUpdate = computed({
   get: () => store.settings.autoCheckUpdate,
   set: (v: boolean) => { store.updateSettings({ autoCheckUpdate: v }) },
 })
-function setPalette(id: string | number | boolean | null) {
-  if (typeof id === 'string') store.updateSettings({ palette: id })
-}
 function toggleAutoCheck() {
   store.updateSettings({ autoCheckUpdate: !store.settings.autoCheckUpdate })
 }
@@ -91,16 +156,6 @@ const checkScopeOptions = [
   { label: '当前标签', value: 'tag' },
   { label: '所选站点', value: 'selected' },
 ]
-// 色板色块跟随当前主题（跟随系统时按系统偏好），保证预览与生效配色一致
-const isDark = computed(() => {
-  const mode = store.settings.theme
-  if (mode === 'dark') return true
-  if (mode === 'light') return false
-  return typeof window !== 'undefined' && !!window.matchMedia?.('(prefers-color-scheme: dark)')?.matches
-})
-function swatchColor(p: Palette) {
-  return (isDark.value ? p.dark : p.light).primary
-}
 async function checkNow() {
   updateState.value = 'checking'; updateMsg.value = ''
   const res = await updater.checkForUpdate()
@@ -230,7 +285,7 @@ function askRestore(b: BackupInfo) {
     :style="{ width: 'min(640px, 92%)' }"
     content-style="padding: 0"
     data-testid="modal-settings"
-    @update:show="emit('close')"
+    @update:show="closeModal"
   >
     <n-tabs
       class="settings-tabs"
@@ -238,31 +293,82 @@ function askRestore(b: BackupInfo) {
       type="line"
       v-model:value="section"
     >
-      <!-- 主题 -->
-      <n-tab-pane name="theme" tab="主题" :tab-props="{ 'data-testid': 'settings-tab-theme' } as HTMLAttributes">
-        <n-space vertical :size="16" class="settings-pane">
-          <div class="settings-group">
-            <n-text class="group-title" depth="1">主题模式</n-text>
-            <n-select :value="store.settings.theme" :options="themeModeOptions" @update:value="setTheme" />
-            <n-text class="group-hint" depth="3">跟随系统：启动时读取系统主题，运行中不实时切换。</n-text>
-          </div>
-          <div class="settings-group">
-            <n-text class="group-title" depth="1">配色方案</n-text>
-            <n-radio-group :value="store.settings.palette" class="palette-grid" @update:value="setPalette">
-              <n-radio
+      <!-- 外观 -->
+      <n-tab-pane name="theme" tab="外观" :tab-props="{ 'data-testid': 'settings-tab-theme' } as HTMLAttributes">
+        <div class="appearance-pane settings-pane" data-testid="appearance-pane">
+          <section class="settings-group">
+            <div class="appearance-head">
+              <span class="group-title">显示模式</span>
+              <span class="group-hint">浅色、深色或跟随系统；系统切换时实时预览。</span>
+            </div>
+            <div class="mode-switch" role="radiogroup" aria-label="显示模式">
+              <button
+                v-for="m in themeModeOptions"
+                :key="m.value"
+                type="button"
+                class="mode-btn"
+                :class="{ active: appearance.theme === m.value }"
+                role="radio"
+                :aria-checked="appearance.theme === m.value"
+                :data-testid="'appearance-mode-' + m.value"
+                @click="previewThemeMode(m.value)"
+              >
+                <component :is="m.icon" :size="15" />{{ m.label }}
+              </button>
+            </div>
+          </section>
+          <section class="settings-group">
+            <div class="appearance-head">
+              <span class="group-title">主题</span>
+              <span class="group-hint">点选卡片实时预览整窗，点击「应用外观」后保存。</span>
+            </div>
+            <div class="theme-grid" role="radiogroup" aria-label="主题">
+              <button
                 v-for="p in PALETTES"
                 :key="p.id"
-                :value="p.id"
-                class="palette-option"
-                :label="p.name"
+                type="button"
+                class="theme-card"
+                :class="{ active: activePalette.id === p.id }"
+                :style="cardVars(p)"
+                role="radio"
+                :aria-checked="activePalette.id === p.id"
+                :aria-label="p.name"
+                :data-testid="'theme-card-' + p.id"
+                @click="previewPalette(p.id)"
               >
-                <span class="palette-dot" :style="{ '--swatch-color': swatchColor(p) }"></span>
-                <span class="palette-name">{{ p.name }}</span>
-              </n-radio>
-            </n-radio-group>
-            <n-text class="group-hint" depth="3">配色实时应用到界面与弹窗。</n-text>
+                <span class="sketch theme-sketch" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+                <span class="theme-card-body">
+                  <b class="theme-card-name">{{ p.name }}</b>
+                  <span class="theme-swatches" aria-hidden="true">
+                    <i v-for="(color, i) in swatchesFor(p)" :key="i" :style="{ background: color }"></i>
+                  </span>
+                </span>
+                <CircleCheck v-if="activePalette.id === p.id" class="theme-check" :size="15" aria-hidden="true" />
+              </button>
+            </div>
+            <p class="group-hint theme-caption" data-testid="theme-caption">{{ activePalette.caption }}</p>
+          </section>
+          <div class="appearance-actions">
+            <n-button size="small" quaternary data-testid="btn-reset-appearance" @click="resetAppearance">恢复默认外观</n-button>
+            <span
+              v-if="appearanceMessage"
+              class="appearance-msg"
+              :class="{ error: appearanceError }"
+              role="status"
+              data-testid="appearance-msg"
+            >{{ appearanceMessage }}</span>
+            <span class="appearance-spacer"></span>
+            <n-button size="small" data-testid="btn-cancel-appearance" @click="closeModal">取消</n-button>
+            <n-button
+              size="small"
+              type="primary"
+              :loading="applyingAppearance"
+              :disabled="!store.appearancePreview || applyingAppearance"
+              data-testid="btn-apply-appearance"
+              @click="applyAppearance"
+            >应用外观</n-button>
           </div>
-        </n-space>
+        </div>
       </n-tab-pane>
 
       <!-- 显示 -->
@@ -456,7 +562,7 @@ function askRestore(b: BackupInfo) {
       </n-tab-pane>
     </n-tabs>
     <template #footer>
-      <div class="modal-footer"><n-button @click="emit('close')">关闭</n-button></div>
+      <div class="modal-footer"><n-button @click="closeModal">关闭</n-button></div>
     </template>
   </n-modal>
 </template>
@@ -502,13 +608,48 @@ function askRestore(b: BackupInfo) {
   padding: 1px 4px;
   font-family: var(--mono);
 }
-.palette-grid { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; width: 100%; }
-.palette-option { margin: 0; padding: 6px 8px; border: 1px solid var(--border); border-radius: var(--radius-md); transition: border-color .15s var(--ease); }
-.palette-option:hover { border-color: var(--primary); }
-.palette-option.n-radio--checked { border-color: var(--primary); box-shadow: var(--ring); }
-.palette-option :deep(.n-radio__label) { display: flex; align-items: center; gap: 6px; width: 100%; }
-.palette-dot { width: 14px; height: 14px; border-radius: 50%; background: var(--swatch-color); flex-shrink: 0; }
-.palette-name { font-size: 12px; color: var(--text-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.appearance-pane { display: flex; flex-direction: column; gap: 14px; }
+.appearance-head { display: flex; flex-direction: column; gap: 3px; }
+.appearance-head .group-hint { font-size: 12px; }
+.mode-switch { display: flex; gap: 6px; background: var(--side); padding: 4px; border-radius: var(--radius-control); width: 100%; }
+.mode-btn { flex: 1; height: 32px; border: none; background: transparent; color: var(--text-2); border-radius: calc(var(--radius-control) - 1px); padding: 0 8px; font-size: 13px; gap: 6px; }
+.mode-btn:hover { background: var(--hover); color: var(--text); }
+.mode-btn.active { background: var(--bg); color: var(--primary); font-weight: 600; box-shadow: 0 1px 4px rgba(23, 33, 40, .13); }
+.mode-btn:focus-visible { outline: 2px solid var(--primary); outline-offset: 1px; box-shadow: none; }
+.theme-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; width: 100%; }
+.theme-card {
+  position: relative; display: flex; align-items: center; justify-content: flex-start; gap: 12px;
+  width: 100%; height: 78px; padding: 8px 11px; text-align: left; overflow: hidden;
+  background: var(--card-bg); color: var(--card-fg); border: 1px solid var(--card-line);
+  border-radius: calc(var(--radius-control) + 3px); box-shadow: 0 1px 3px rgba(19, 35, 49, .07);
+  transition: border-color .15s var(--ease), box-shadow .15s var(--ease);
+}
+.theme-card:hover { background: var(--card-bg); border-color: var(--card-p); }
+.theme-card.active { border-color: var(--primary); outline: 2px solid var(--primary); outline-offset: -2px; }
+.theme-card:focus-visible { outline: 2px solid var(--primary); outline-offset: 1px; box-shadow: none; }
+.theme-sketch {
+  position: relative; width: 92px; height: 54px; flex: none; display: block; overflow: hidden;
+  background: var(--card-bg); border: 1px solid var(--card-line); border-radius: var(--card-chip);
+  box-shadow: 0 1px 3px rgba(19, 35, 49, .07);
+}
+.theme-sketch i { display: block; position: absolute; }
+.theme-sketch i:nth-child(1) { top: 0; left: 0; right: 0; height: 11px; background: var(--card-side); border-bottom: 1px solid var(--card-line); }
+.theme-sketch i:nth-child(1)::after { content: ''; position: absolute; right: 4px; top: 2px; width: 14px; height: 6px; border-radius: 2px; background: var(--card-p); }
+.theme-sketch i:nth-child(2) { left: 0; top: 11px; bottom: 0; width: 30%; background: var(--card-rail); }
+.theme-sketch i:nth-child(2)::before { content: ''; display: block; height: 7px; margin: 4px 3px; border-radius: 2px; background: var(--card-rail-active); }
+.theme-sketch i:nth-child(2)::after { content: ''; display: block; height: 2px; margin: 6px; width: 13px; background: var(--card-rail-muted); box-shadow: 0 7px var(--card-rail-muted), 0 14px var(--card-rail-muted); }
+.theme-sketch i:nth-child(3) { top: 18px; left: 36%; width: 28%; height: 3px; background: var(--card-mut); box-shadow: 0 9px var(--card-mut), 0 18px var(--card-mut), 0 27px var(--card-mut); }
+.theme-sketch i:nth-child(4) { top: 17px; left: 77%; width: 16%; height: 5px; border-radius: var(--card-chip); background: var(--card-soft); box-shadow: 0 9px var(--card-soft), 0 18px var(--card-soft), 0 27px var(--card-soft); }
+.theme-card-body { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
+.theme-card-name { display: block; font-size: 14px; font-weight: 600; line-height: 1.2; color: inherit; white-space: nowrap; }
+.theme-swatches { display: flex; gap: 3px; }
+.theme-swatches i { display: block; width: 15px; height: 10px; border-radius: 2px; box-shadow: inset 0 0 0 1px rgba(119, 136, 153, .15); }
+.theme-check { position: absolute; top: 8px; right: 8px; color: var(--primary); }
+.theme-caption { font-size: 12px; color: var(--text-2); }
+.appearance-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 2px; }
+.appearance-spacer { flex: 1; }
+.appearance-msg { font-size: 12px; color: var(--status-ok); }
+.appearance-msg.error { color: var(--danger-txt); }
 .slider-row { display: flex; align-items: center; gap: 10px; width: 100%; }
 .slider-row .n-slider { flex: 1; }
 .slider-bound { flex: none; }

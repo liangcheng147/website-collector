@@ -1,18 +1,92 @@
 <!doctype html>
-<html lang="zh-CN">
+<html lang="zh-CN" data-palette="graphite" data-theme="light">
   <head>
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/vite.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>归集</title>
     <script>
-      try {
-        var t = localStorage.getItem('site-collector-theme');
-        if (t === 'light' || t === 'dark') document.documentElement.dataset.theme = t;
-        else if (t === 'system') document.documentElement.dataset.theme = window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
-        var p = localStorage.getItem('site-collector-palette');
-        if (p) document.documentElement.dataset.palette = p;
-      } catch (e) {}
+      // 首帧壳层变量：与 src/theme/palettes.ts 及 theme-tokens.json 保持一致。
+      // 解析失败或不支持 localStorage 时回退到石墨青浅色，由 Vue 启动后校正。
+      (function () {
+        try {
+          var legacy = {
+            teal: 'graphite', slate: 'graphite',
+            ocean: 'harbor', sky: 'harbor', indigo: 'harbor',
+            amber: 'paper', stone: 'paper', emerald: 'paper',
+            violet: 'iris', rose: 'iris', plum: 'iris'
+          };
+          var ids = ['graphite', 'harbor', 'paper', 'iris'];
+          var rawPalette = localStorage.getItem('site-collector-palette');
+          var palette = rawPalette && ids.indexOf(rawPalette) >= 0
+            ? rawPalette
+            : (legacy[String(rawPalette || '').trim().toLowerCase()] || 'graphite');
+          var rawTheme = localStorage.getItem('site-collector-theme');
+          var theme = rawTheme === 'light' || rawTheme === 'dark' || rawTheme === 'system' ? rawTheme : 'system';
+          var media = window.matchMedia ? window.matchMedia('(prefers-color-scheme: dark)') : null;
+          var dark = theme === 'dark' || (theme === 'system' && !!(media && media.matches));
+          var root = document.documentElement;
+          root.dataset.palette = palette;
+          root.dataset.theme = dark ? 'dark' : 'light';
+          if (rawTheme !== theme) localStorage.setItem('site-collector-theme', theme);
+          if (rawPalette !== palette) localStorage.setItem('site-collector-palette', palette);
+
+          var themes = {
+            graphite: {
+              radius: 6, chip: 4,
+              light: ['#ffffff', '#f6f8f8', '#20292b', '#58696c', '#e5eaea', '#f2f6f6', '#006f66', '#ffffff', '#dcf2ed', '#f1f4f4', '#263738', '#5b6d6c', '#e6edec', '#d5ebe6', '#005d55', '#eff3f3', '#4f6161', '#e2e8e8'],
+              dark: ['#1b2023', '#20272a', '#e6edef', '#a3b0b6', '#30383c', '#252e31', '#56d5c3', '#0c2a29', '#193f3d', '#151a1d', '#dbe9e9', '#95a8ae', '#212b2e', '#1b403e', '#7be4d2', '#273134', '#b4c4c7', '#0d1214']
+            },
+            harbor: {
+              radius: 5, chip: 4,
+              light: ['#ffffff', '#f2f5fa', '#192941', '#526580', '#e1e7f0', '#ebf1fd', '#2658bf', '#ffffff', '#e0ebff', '#192e4a', '#edf3fd', '#b2c5dc', '#243f60', '#305fbc', '#ffffff', '#e8effb', '#325693', '#dce4ef'],
+              dark: ['#151f30', '#19263a', '#e4edff', '#a4b8d4', '#2a3a51', '#22334d', '#91b9ff', '#0b2345', '#243d62', '#0d1728', '#e4edff', '#9db2d4', '#1b304f', '#274f91', '#ffffff', '#243853', '#b4d0ff', '#080e19']
+            },
+            paper: {
+              radius: 4, chip: 3,
+              light: ['#fffdf6', '#f8f4e9', '#313729', '#686756', '#e7e1d1', '#f5f1e4', '#365f46', '#ffffff', '#e2ecdc', '#f2eddf', '#354432', '#696952', '#e9e2cf', '#365f46', '#fffdf6', '#f1ead8', '#71532e', '#e4dfd2'],
+              dark: ['#23241e', '#292a22', '#f4efdf', '#bfb9a3', '#3a3b31', '#303329', '#a6d3a6', '#1d3221', '#344938', '#1b1f18', '#e5e5d2', '#b0b09a', '#2c3429', '#375b41', '#effde8', '#393327', '#e6c695', '#131510']
+            },
+            iris: {
+              radius: 9, chip: 16,
+              light: ['#ffffff', '#f8f7fc', '#28263b', '#68647c', '#eae7f3', '#f4f1fd', '#6546b5', '#ffffff', '#eee7ff', '#f1eefb', '#362f52', '#6d6385', '#e9e4f9', '#ffffff', '#5736a9', '#f0eafa', '#634b93', '#e7e4f2'],
+              dark: ['#201e2b', '#272433', '#f0ebfa', '#b7adc9', '#383247', '#302b40', '#c3aaff', '#29184b', '#453663', '#191625', '#e3d9f9', '#b5a7d1', '#2a253b', '#3a3057', '#e7dcff', '#382e50', '#d8c5ff', '#100e19']
+            }
+          };
+          var status = {
+            light: ['#18805c', '#45629e', '#935c06', '#b8313b', '#da9417'],
+            dark: ['#60c599', '#97baf9', '#efb748', '#ff8585', '#efb748']
+          };
+          var def = themes[palette] || themes.graphite;
+          var v = def[dark ? 'dark' : 'light'];
+          var names = ['bg', 'side', 'fg', 'mut', 'line', 'hover', 'p', 'on', 'soft', 'rail', 'railText', 'railMuted', 'railHover', 'railActive', 'railInk', 'tag', 'tagInk', 'desk'];
+          var cssVars = ['bg', 'side', 'fg', 'mut', 'line', 'hover', 'p', 'on', 'soft', 'rail', 'rail-text', 'rail-muted', 'rail-hover', 'rail-active', 'rail-ink', 'tag', 'tag-ink', 'desk'];
+          for (var i = 0; i < names.length; i++) root.style.setProperty('--' + cssVars[i], v[i]);
+          var st = status[dark ? 'dark' : 'light'];
+          root.style.setProperty('--status-ok', st[0]);
+          root.style.setProperty('--status-restricted', st[1]);
+          root.style.setProperty('--status-error', st[2]);
+          root.style.setProperty('--status-dead', st[3]);
+          root.style.setProperty('--status-star', st[4]);
+          root.style.setProperty('--panel', v[0]);
+          root.style.setProperty('--text', v[2]);
+          root.style.setProperty('--text-2', v[3]);
+          root.style.setProperty('--border', v[4]);
+          root.style.setProperty('--border-2', 'color-mix(in srgb, ' + v[3] + ' 24%, ' + v[0] + ')');
+          root.style.setProperty('--primary', v[6]);
+          root.style.setProperty('--primary-t', v[8]);
+          root.style.setProperty('--on-primary', v[7]);
+          root.style.setProperty('--primary-w', 'color-mix(in srgb, ' + v[6] + ' 90%, ' + v[2] + ')');
+          root.style.setProperty('--radius-control', def.radius + 'px');
+          root.style.setProperty('--radius-overlay', (def.radius + 4) + 'px');
+          root.style.setProperty('--radius-chip', def.chip + 'px');
+          root.style.setProperty('--radius-sm', Math.max(2, def.radius - 2) + 'px');
+          root.style.setProperty('--radius-md', def.radius + 'px');
+          root.style.setProperty('--radius-lg', (def.radius + 4) + 'px');
+          root.style.setProperty('--ring', '0 0 0 2px ' + v[6]);
+          root.style.setProperty('--ring-soft', '0 0 0 2px ' + v[8]);
+        } catch (e) {}
+      })();
     </script>
   </head>
 

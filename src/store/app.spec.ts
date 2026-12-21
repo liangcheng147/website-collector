@@ -243,14 +243,15 @@ describe('app store', () => {
     const s = useAppStore()
     await s.updateSettings({ zoom: 150 })
     expect(s.settings.zoom).toBe(150)
-    expect(api.setSettings).toHaveBeenCalledWith({ theme: 'system', palette: 'teal', zoom: 150, sidebarCollapsed: [], collapsedCategories: [], autoCheckUpdate: true, autoFetchFavicon: true, autoCheck: false, checkInterval: 0, checkScope: 'all', retryCount: 1, concurrency: 3 })
+    expect(api.setSettings).toHaveBeenCalledWith({ theme: 'system', palette: 'graphite', zoom: 150, sidebarCollapsed: [], collapsedCategories: [], autoCheckUpdate: true, autoFetchFavicon: true, autoCheck: false, checkInterval: 0, checkScope: 'all', retryCount: 1, concurrency: 3 })
   })
 
   it('init loads settings', async () => {
     vi.mocked(api.getSettings).mockResolvedValue({ theme: 'dark', palette: 'teal', zoom: 130, sidebarCollapsed: [], collapsedCategories: [], autoCheckUpdate: true, autoFetchFavicon: false, autoCheck: true, checkInterval: 15, checkScope: 'category', retryCount: 2, concurrency: 6 })
     const s = useAppStore()
     await s.init()
-    expect(s.settings).toEqual({ theme: 'dark', palette: 'teal', zoom: 130, sidebarCollapsed: [], collapsedCategories: [], autoCheckUpdate: true, autoFetchFavicon: false, autoCheck: true, checkInterval: 15, checkScope: 'category', retryCount: 2, concurrency: 6 })
+    // 旧色板 ID 在加载时映射到当前主题
+    expect(s.settings).toEqual({ theme: 'dark', palette: 'graphite', zoom: 130, sidebarCollapsed: [], collapsedCategories: [], autoCheckUpdate: true, autoFetchFavicon: false, autoCheck: true, checkInterval: 15, checkScope: 'category', retryCount: 2, concurrency: 6 })
   })
 
   it('init keeps defaults when getSettings omits collapsedCategories', async () => {
@@ -1238,9 +1239,9 @@ describe('app store', () => {
     const store = useAppStore()
     store.applyAppearance()
     expect(document.documentElement.dataset.theme).toMatch(/light|dark/)
-    expect(document.documentElement.dataset.palette).toBeTruthy()
+    expect(document.documentElement.dataset.palette).toBe('graphite')
     expect(document.documentElement.style.getPropertyValue('--primary').trim())
-      .toBe(getPalette('teal').light.primary)
+      .toBe(getPalette('graphite').light.p)
   })
 })
 
