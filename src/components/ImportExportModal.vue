@@ -25,6 +25,8 @@ const csvHeaders = ref<string[]>([])
 const csvSelected = ref<Set<string>>(new Set())
 const csvTargetVersion = ref<number | null>(null)
 const importStatus = ref<{ kind: 'idle' | 'busy' | 'success' | 'error'; text: string }>({ kind: 'idle', text: '' })
+const lastExportPath = ref('')
+const exportStatus = ref<{ kind: 'idle' | 'busy' | 'success' | 'error'; text: string }>({ kind: 'idle', text: '' })
 const csvSearch = ref('')
 const csvStrategy = ref<'skip' | 'smart' | 'incoming' | 'keep-both'>('skip')
 const csvTargetCategory = ref<string | null>(null)
@@ -39,6 +41,20 @@ function dateStr() { return new Date().toISOString().slice(0, 10) }
 function canUseDisk() {
   if (store.saving || store.saveError || store.checking || store.checkingConnection || store.loadError) {
     msg.value = '请等待检测结束并确认收藏已保存'
+    return false
+  }
+  return true
+}
+
+async function canExport(): Promise<boolean> {
+  if (store.loadError) { msg.value = '收藏读取失败，无法导出'; return false }
+  if (store.saveError) { msg.value = '收藏尚未保存，请先重试保存'; return false }
+  if (store.saving) {
+    exportStatus.value = { kind: 'busy', text: '正在保存最新数据…' }
+    await store.persist()
+  }
+  if (store.saveError) {
+    exportStatus.value = { kind: 'error', text: '保存失败，未导出旧快照' }
     return false
   }
   return true
@@ -299,24 +315,31 @@ function exportData(): AppData {
 }
 
 async function exportAs(format: 'md' | 'json' | 'html' | 'csv') {
-  if (!canUseDisk() || busy.value) return
+  if (busy.value) return
+  if (!await canExport()) return
   const { save } = await import('@tauri-apps/plugin-dialog')
   const ext = format === 'md' ? 'md' : format === 'json' ? 'json' : format === 'html' ? 'html' : 'csv'
   const path = await save({ defaultPath: `归集_${dateStr()}.${ext}`, filters: [{ name: ext.toUpperCase(), extensions: [ext] }] })
   if (!path) return
   busy.value = true
+  exportStatus.value = { kind: 'busy', text: '正在导出…' }
   try {
     if (format === 'csv') await api.exportCsvToFile(String(path), exportSites.value, includeVisits.value, includeCheck.value)
     else if (format === 'md') await api.exportSelected(String(path), exportSites.value)
     else if (format === 'json') await api.exportJsonDataToFile(String(path), exportData())
     else await api.exportHtmlDataToFile(String(path), exportData())
-    store.flash('已导出 ' + ext.toUpperCase())
-    emit('close')
-  } catch (e) { msg.value = '导出失败：' + e }
-  finally { busy.value = false }
+    lastExportPath.value = String(path)
+    const text = '已导出 ' + ext.toUpperCase()
+    exportStatus.value = { kind: 'success', text }
+    store.flash(text)
+  } catch (e) {
+    exportStatus.value = { kind: 'error', text: '导出失败：' + e }
+    msg.value = exportStatus.value.text
+  } finally { busy.value = false }
 }
 
 function openDataDir() { void api.openDataDir() }
+function revealExportFolder() { if (lastExportPath.value) void api.revealPath(lastExportPath.value) }
 </script>
 
 <template>
@@ -476,15 +499,24 @@ function openDataDir() { void api.openDataDir() }
           </template>
           <n-checkbox v-model:checked="includeVisits">包含访问次数</n-checkbox>
           <n-checkbox v-model:checked="includeCheck">包含检测信息</n-checkbox>
+          <span class="muted">仅 CSV 使用；JSON 始终完整</span>
           <span class="muted">共 {{ exportSites.length }} 条</span>
         </div>
+        <details class="help" data-testid="export-help">
+          <summary>各格式包含内容</summary>
+          <n-text depth="3">MD：层级、名称、网址、标签、备注、星标。HTML：名称、网址、分类结构。CSV：名称、网址、分类、标签、备注、星标，可选访问与检测。JSON：完整元数据（含访问与检测）。</n-text>
+        </details>
         <n-grid :cols="4" :x-gap="8" :y-gap="8" class="import-grid">
           <n-gi><n-button type="primary" @click="exportAs('md')">导出 MD</n-button></n-gi>
-          <n-gi><n-button type="primary" @click="exportAs('json')">导出 JSON</n-button></n-gi>
+          <n-gi><n-button type="primary" @click="exportAs('json')">导出 JSON（完整）</n-button></n-gi>
           <n-gi><n-button type="primary" @click="exportAs('html')">导出 HTML</n-button></n-gi>
           <n-gi><n-button type="primary" @click="exportAs('csv')">导出 CSV</n-button></n-gi>
         </n-grid>
-        <n-button size="small" quaternary @click="openDataDir">打开数据目录</n-button>
+        <n-space>
+          <n-button size="small" quaternary @click="openDataDir">打开数据目录</n-button>
+          <n-button v-if="lastExportPath" size="small" data-testid="open-export-folder" @click="revealExportFolder">打开所在文件夹</n-button>
+        </n-space>
+        <n-text v-if="exportStatus.text" :type="exportStatus.kind === 'error' ? 'error' : exportStatus.kind === 'success' ? 'success' : 'info'" data-testid="export-status">{{ exportStatus.text }}</n-text>
       </template>
 
       <n-text v-if="importStatus.text" :type="importStatus.kind === 'error' ? 'error' : importStatus.kind === 'success' ? 'success' : 'info'" data-testid="import-status">{{ importStatus.text }}</n-text>

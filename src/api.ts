@@ -1,5 +1,5 @@
 import { invoke } from '@tauri-apps/api/core'
-import { openUrl } from '@tauri-apps/plugin-opener'
+import { openUrl, revealItemInDir } from '@tauri-apps/plugin-opener'
 import type { AppData, BackupInfo, CheckResult, Settings, Site, SiteCheckResult } from './types'
 
 export const loadData = () => invoke<AppData>('load_data')
@@ -54,3 +54,4 @@ export const readTextFile = (path: string) => invoke<string>('read_text_file', {
 export const getSettings = () => invoke<Settings>('get_settings')
 export const setSettings = (settings: Settings) => invoke<void>('set_settings', { settings })
 export const openLink = (url: string) => openUrl(url)
+export const revealPath = (path: string) => revealItemInDir(path)

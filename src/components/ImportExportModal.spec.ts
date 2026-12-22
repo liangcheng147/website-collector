@@ -6,7 +6,7 @@ import { mount, flushPromises } from '@vue/test-utils'
 import { useAppStore } from '../store/app'
 import ImportExportModal from './ImportExportModal.vue'
 
-const { openMock, saveMock, previewImportMock, previewCsvMock, createBackupMock, saveDataMock, exportCsvMock, exportSelectedMock, exportJsonMock, exportHtmlMock } = vi.hoisted(() => ({
+const { openMock, saveMock, previewImportMock, previewCsvMock, createBackupMock, saveDataMock, exportCsvMock, exportSelectedMock, exportJsonMock, exportHtmlMock, revealPathMock } = vi.hoisted(() => ({
   openMock: vi.fn(),
   saveMock: vi.fn(),
   previewImportMock: vi.fn(),
@@ -17,6 +17,7 @@ const { openMock, saveMock, previewImportMock, previewCsvMock, createBackupMock,
   exportSelectedMock: vi.fn(),
   exportJsonMock: vi.fn(),
   exportHtmlMock: vi.fn(),
+  revealPathMock: vi.fn(),
 }))
 vi.mock('@tauri-apps/plugin-dialog', () => ({ open: openMock, save: saveMock }))
 vi.mock('../api', () => ({
@@ -29,6 +30,7 @@ vi.mock('../api', () => ({
   exportJsonDataToFile: exportJsonMock,
   exportHtmlDataToFile: exportHtmlMock,
   openDataDir: vi.fn(),
+  revealPath: revealPathMock,
 }))
 
 function actionButton(label: string): HTMLElement | undefined {
@@ -62,9 +64,10 @@ describe('ImportExportModal', () => {
   async function mountModal() {
     const store = useAppStore()
     store.data = { version: 1, categories: [], sites: [], recycleBin: [], tags: [], tagColors: {}, ignoredDuplicateKeys: [] }
-    mount(ImportExportModal)
+    const w = mount(ImportExportModal)
     await nextTick()
     await nextTick()
+    return w
   }
 
   it('renders import/export tabs and format actions', async () => {
@@ -76,7 +79,7 @@ describe('ImportExportModal', () => {
     }
     actionButton('导出')!.click()
     await nextTick()
-    for (const label of ['导出 MD', '导出 JSON', '导出 HTML', '导出 CSV']) {
+    for (const label of ['导出 MD', '导出 JSON（完整）', '导出 HTML', '导出 CSV']) {
       expect(actionButton(label), `missing ${label}`).toBeDefined()
     }
   })
@@ -200,6 +203,60 @@ describe('ImportExportModal', () => {
     expect(store.flashMsg).toContain('新增 2')
     expect(store.flashMsg).toContain('跳过 0')
     expect(store.flashMsg).toContain('无效 0')
+  })
+
+  it('flushes pending saves before exporting and can reveal the folder', async () => {
+    const store = useAppStore()
+    await mountModal()
+    store.data.sites = [{ id: '1', name: 'A', url: 'https://a.dev', categoryId: null, tags: [], status: 'ok', lastCheck: null, note: '' }]
+    store.saving = true
+    const persistSpy = vi.spyOn(store, 'persist').mockImplementation(async () => { store.saving = false })
+    actionButton('导出')!.click()
+    await nextTick()
+    actionButton('导出 CSV')!.click()
+    await flushPromises()
+    expect(persistSpy).toHaveBeenCalled()
+    expect(exportCsvMock).toHaveBeenCalledTimes(1)
+    expect(exportCsvMock.mock.calls[0][1]).toHaveLength(1)
+    expect(document.body.querySelector('[data-testid="export-status"]')?.textContent).toContain('已导出 CSV')
+    ;(document.body.querySelector('[data-testid="open-export-folder"]') as HTMLElement).click()
+    expect(revealPathMock).toHaveBeenCalledWith('C:/out.csv')
+  })
+
+  it('exports selected, category and tag scopes', async () => {
+    const store = useAppStore()
+    const w = await mountModal()
+    store.data.categories = [{ id: 'c1', name: '开发', children: [{ id: 'c2', name: '前端', children: [] }] }]
+    store.data.sites = [
+      { id: '1', name: 'A', url: 'https://a.dev', categoryId: 'c2', tags: ['x'], status: 'ok', lastCheck: null, note: '' },
+      { id: '2', name: 'B', url: 'https://b.dev', categoryId: null, tags: ['y'], status: 'ok', lastCheck: null, note: '' },
+    ]
+    store.selectedIds = ['2']
+    await nextTick()
+    actionButton('导出')!.click()
+    await nextTick()
+    const selects = () => w.findAllComponents({ name: 'Select' })
+    selects()[0].vm.$emit('update:value', 'selected')
+    await nextTick()
+    actionButton('导出 CSV')!.click()
+    await flushPromises()
+    expect(exportCsvMock.mock.calls[exportCsvMock.mock.calls.length - 1][1].map((s: { id: string }) => s.id)).toEqual(['2'])
+
+    selects()[0].vm.$emit('update:value', 'category')
+    await nextTick()
+    selects()[1].vm.$emit('update:value', 'c1')
+    await nextTick()
+    actionButton('导出 CSV')!.click()
+    await flushPromises()
+    expect(exportCsvMock.mock.calls[exportCsvMock.mock.calls.length - 1][1].map((s: { id: string }) => s.id)).toEqual(['1'])
+
+    selects()[0].vm.$emit('update:value', 'tag')
+    await nextTick()
+    selects()[1].vm.$emit('update:value', 'x')
+    await nextTick()
+    actionButton('导出 CSV')!.click()
+    await flushPromises()
+    expect(exportCsvMock.mock.calls[exportCsvMock.mock.calls.length - 1][1].map((s: { id: string }) => s.id)).toEqual(['1'])
   })
 
   it('keeps preview selection by stable id while searching', async () => {
