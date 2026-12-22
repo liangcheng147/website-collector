@@ -1,8 +1,11 @@
 import * as api from '../api'
 import { actionsFor } from './state'
-import type { Site } from '../types'
-import { normalizeUrl } from '../utils/url'
+import type { DuplicateGroup, DuplicateMergePreview, Site, TrashedSite } from '../types'
+import { normalizeUrl, urlKeys } from '../utils/url'
 export const DUPLICATE_TAG = '重复'
+
+function cloneSite(s: Site): Site { return { ...s, tags: [...s.tags] } }
+function cloneTrashed(t: TrashedSite): TrashedSite { return { site: cloneSite(t.site), deletedAt: t.deletedAt } }
 
 export const sitesActions = actionsFor({
   toggleStar(site: Site) {
@@ -38,8 +41,8 @@ export const sitesActions = actionsFor({
   },
 
   isDuplicateUrl(url: string, excludeId?: string): boolean {
-    const norm = normalizeUrl(url)
-    return this.data.sites.some(s => s.id !== excludeId && normalizeUrl(s.url) === norm)
+    const key = urlKeys(url).exact
+    return this.data.sites.some(s => s.id !== excludeId && urlKeys(s.url).exact === key)
   },
 
   addSite(input: { name: string; url: string; categoryId: string | null; tags: string[]; note: string; faviconPath?: string | null }) {
@@ -62,6 +65,9 @@ export const sitesActions = actionsFor({
       site.lastCheck = null
       site.status = 'unknown'
       site.failures = 0
+      site.consecutiveFailures = 0
+      site.checkHistory = []
+      site.checkIgnored = false
       site.checkReason = null
       site.responseMs = null
     }
@@ -89,26 +95,141 @@ export const sitesActions = actionsFor({
     const group = this.duplicateGroups.find(g => g.key === key)
     // keeper 必须是该组成员，否则直接返回，避免误删整组。
     if (!group || !group.sites.some(s => s.id === keepId)) return
-    const rest = group.sites.filter(s => s.id !== keepId).map(s => s.id)
-    if (rest.length) this.deleteSites(rest)
+    void this.resolveDuplicateGroupAsync(key, keepId)
   },
 
-  mergeDuplicateGroup(key: string, keepId: string) {
+  async resolveDuplicateGroupAsync(key: string, keepId: string) {
     const group = this.duplicateGroups.find(g => g.key === key)
     const keeper = group?.sites.find(s => s.id === keepId)
     if (!group || !keeper) return
-    const tagSet = new Set(keeper.tags)
-    const notes: string[] = keeper.note.trim() ? [keeper.note.trim()] : []
-    for (const s of group.sites) {
-      if (s.id === keeper.id) continue
-      s.tags.forEach(t => tagSet.add(t))
-      const n = s.note.trim()
-      if (n && !notes.includes(n)) notes.push(n)
+    try { await api.createBackup() }
+    catch (e) { this.flash('备份失败，已取消处理：' + e); return }
+    const snapshotSites = group.sites.map(cloneSite)
+    const snapshotRecycle = this.data.recycleBin.map(cloneTrashed)
+    const rest = group.sites.filter(s => s.id !== keepId)
+    const restIds = new Set(rest.map(s => s.id))
+    this.data.sites = this.data.sites.filter(s => !restIds.has(s.id))
+    const now = new Date().toISOString()
+    for (const s of rest) this.data.recycleBin.push({ site: s, deletedAt: now })
+    this.undo = { kind: 'merge', sites: snapshotSites, recycleBin: snapshotRecycle }
+    await this.refreshTags()
+  },
+
+  previewDuplicateMerge(key: string, keepId: string): DuplicateMergePreview | null {
+    const group = this.duplicateGroups.find(g => g.key === key)
+    const keeper = group?.sites.find(s => s.id === keepId)
+    if (!group || !keeper) return null
+    const merged: Site = { ...keeper, tags: [...keeper.tags] }
+    merged.tags = [...new Set(group.sites.flatMap(s => s.tags))]
+    merged.note = [...new Set(group.sites.map(s => s.note.trim()).filter(Boolean))].join('\n')
+    merged.starred = group.sites.some(s => s.starred)
+    merged.visits = group.sites.reduce((n, s) => n + (s.visits ?? 0), 0)
+    const lastVisits = group.sites.map(s => s.lastVisit).filter((v): v is string => !!v).sort()
+    merged.lastVisit = lastVisits.length ? lastVisits[lastVisits.length - 1] : null
+    const created = group.sites.map(s => s.createdAt).filter((v): v is string => !!v).sort()
+    merged.createdAt = created.length ? created[0] : null
+    const keeperKeys = urlKeys(keeper.url)
+    const sameUrl = group.sites.filter(s => urlKeys(s.url).exact === keeperKeys.exact)
+    const checked = sameUrl.filter(s => s.lastCheck).sort((a, b) => (b.lastCheck ?? '').localeCompare(a.lastCheck ?? ''))[0]
+    if (checked) {
+      merged.status = checked.status
+      merged.lastCheck = checked.lastCheck
+      merged.checkReason = checked.checkReason ?? null
+      merged.responseMs = checked.responseMs ?? null
+      merged.failures = checked.failures ?? 0
+    } else {
+      merged.status = 'unknown'
+      merged.lastCheck = null
+      merged.checkReason = null
+      merged.responseMs = null
+      merged.failures = 0
     }
-    keeper.tags = [...tagSet]
-    keeper.note = notes.join('\n')
-    const rest = group.sites.filter(s => s.id !== keepId).map(s => s.id)
-    if (rest.length) this.deleteSites(rest)
+    merged.faviconPath = keeper.faviconPath ?? group.sites.find(s => s.faviconPath)?.faviconPath ?? null
+    return { keeper, merged, recycleCount: group.sites.length - 1, skipped: [] }
+  },
+
+  async mergeDuplicateGroup(key: string, keepId: string, patch: { name?: string; categoryId?: string | null } = {}) {
+    const preview = this.previewDuplicateMerge(key, keepId)
+    if (!preview) return
+    try { await api.createBackup() }
+    catch (e) { this.flash('备份失败，已取消合并：' + e); return }
+    const group = this.duplicateGroups.find(g => g.key === key)!
+    const snapshotSites = group.sites.map(cloneSite)
+    const snapshotRecycle = this.data.recycleBin.map(cloneTrashed)
+    const keeper = this.data.sites.find(s => s.id === keepId)
+    if (!keeper) return
+    Object.assign(keeper, preview.merged, patch, { updatedAt: new Date().toISOString() })
+    const rest = group.sites.filter(s => s.id !== keepId)
+    const restIds = new Set(rest.map(s => s.id))
+    this.data.sites = this.data.sites.filter(s => !restIds.has(s.id))
+    const now = new Date().toISOString()
+    for (const s of rest) this.data.recycleBin.push({ site: s, deletedAt: now })
+    this.undo = { kind: 'merge', sites: snapshotSites, recycleBin: snapshotRecycle }
+    await this.refreshTags()
+  },
+
+  async mergeDuplicateGroups(entries: { key: string; keepId: string; patch?: { name?: string; categoryId?: string | null } }[]) {
+    if (!entries.length) return
+    const plans = entries.flatMap((entry) => {
+      const group = this.duplicateGroups.find(g => g.key === entry.key)
+      const preview = this.previewDuplicateMerge(entry.key, entry.keepId)
+      return group && preview ? [{ group, preview, patch: entry.patch ?? {} }] : []
+    })
+    if (!plans.length) return
+    try { await api.createBackup() }
+    catch (e) { this.flash('备份失败，已取消合并：' + e); return }
+    const snapshotMap = new Map<string, Site>()
+    for (const plan of plans) for (const s of plan.group.sites) snapshotMap.set(s.id, cloneSite(s))
+    const snapshotRecycle = this.data.recycleBin.map(cloneTrashed)
+    const now = new Date().toISOString()
+    for (const plan of plans) {
+      const keeper = this.data.sites.find(s => s.id === plan.preview.keeper.id)
+      if (!keeper) continue
+      Object.assign(keeper, plan.preview.merged, plan.patch, { updatedAt: now })
+      const rest = plan.group.sites.filter(s => s.id !== keeper.id)
+      const restIds = new Set(rest.map(s => s.id))
+      this.data.sites = this.data.sites.filter(s => !restIds.has(s.id))
+      for (const s of rest) this.data.recycleBin.push({ site: s, deletedAt: now })
+    }
+    this.undo = { kind: 'merge', sites: [...snapshotMap.values()], recycleBin: snapshotRecycle }
+    await this.refreshTags()
+  },
+
+  recommendedKeepId(group: DuplicateGroup): string {
+    const score = (s: Site) =>
+      (s.starred ? 1000 : 0) + (s.status === 'ok' ? 500 : 0) + (s.note.trim() ? 200 : 0) +
+      (s.categoryId ? 100 : 0) + Math.min(s.tags.length, 5) * 20 + Math.min(s.visits ?? 0, 100) + (s.lastVisit ? 50 : 0)
+    return [...group.sites].sort((a, b) =>
+      score(b) - score(a) ||
+      (b.lastVisit ?? '').localeCompare(a.lastVisit ?? '') ||
+      (a.createdAt ?? '').localeCompare(b.createdAt ?? '') ||
+      a.id.localeCompare(b.id),
+    )[0]?.id ?? ''
+  },
+
+  ignoreDuplicateGroup(signature: string) {
+    const set = new Set(this.data.ignoredDuplicateKeys ?? [])
+    set.add(signature)
+    this.data.ignoredDuplicateKeys = [...set]
+    void this.persist()
+  },
+
+  unignoreDuplicateGroup(signature: string) {
+    this.data.ignoredDuplicateKeys = (this.data.ignoredDuplicateKeys ?? []).filter(x => x !== signature)
+    void this.persist()
+  },
+
+  ignoreDuplicateGroups(signatures: string[]) {
+    const set = new Set(this.data.ignoredDuplicateKeys ?? [])
+    signatures.forEach(s => set.add(s))
+    this.data.ignoredDuplicateKeys = [...set]
+    void this.persist()
+  },
+
+  unignoreDuplicateGroups(signatures: string[]) {
+    const drop = new Set(signatures)
+    this.data.ignoredDuplicateKeys = (this.data.ignoredDuplicateKeys ?? []).filter(x => !drop.has(x))
+    void this.persist()
   },
 
   markDuplicateGroup(key: string) {

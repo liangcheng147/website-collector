@@ -12,7 +12,7 @@ import { useAppStore } from '../store/app'
 const MANAGE_TAB_KEY = 'site-collector-manage-tab'
 type Tab = 'categories' | 'tags' | 'duplicates' | 'health' | 'settings'
 
-const emit = defineEmits(['back', 'dead-cleanup', 'settings'])
+const emit = defineEmits(['back', 'dead-cleanup', 'settings', 'open', 'edit'])
 const store = useAppStore()
 
 function readTab(): Tab {
@@ -95,8 +95,8 @@ onBeforeUnmount(() => {
     <div class="manage-content">
       <ManageCategories v-if="active === 'categories'" v-model:search="searches.categories" @back="emit('back')" />
       <ManageTags v-else-if="active === 'tags'" v-model:search="searches.tags" @back="emit('back')" />
-      <div v-else-if="active === 'duplicates'" class="manage-duplicates"><ManageDuplicates /></div>
-      <ManageHealth v-else-if="active === 'health'" v-model:search="searches.health" @dead-cleanup="emit('dead-cleanup')" />
+      <ManageDuplicates v-else-if="active === 'duplicates'" />
+      <ManageHealth v-else-if="active === 'health'" v-model:search="searches.health" @dead-cleanup="emit('dead-cleanup')" @open="emit('open', $event)" @edit="emit('edit', $event)" />
       <ManageSettings v-else @settings="emit('settings')" />
     </div>
   </div>

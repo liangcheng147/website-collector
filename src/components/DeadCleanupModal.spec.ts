@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-import { mount } from '@vue/test-utils'
+import { mount, flushPromises } from '@vue/test-utils'
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { h, nextTick, type Component } from 'vue'
@@ -11,6 +11,7 @@ import type { AppData, Site } from '../types'
 vi.mock('../api', () => ({
   saveData: vi.fn().mockResolvedValue(undefined),
   loadData: vi.fn().mockResolvedValue(undefined),
+  createBackup: vi.fn().mockResolvedValue({ path: 'backup.json', fileName: 'backup.json', size: 1, createdAt: 1 }),
 }))
 
 // useDialog 与 n-modal 都需要 provider；modal 内容 teleport 到 document.body
@@ -96,7 +97,7 @@ describe('DeadCleanupModal', () => {
     ;(boxes[1] as HTMLElement).click()
     await nextTick()
     ;(bodyButton('移入回收站')!).click()
-    await nextTick()
+    await flushPromises()
     // 确认前不删除
     expect(store.data.sites.map(s => s.id)).toEqual(['a', 'b', 'c', 'd'])
     const dialogBtn = Array.from(document.body.querySelectorAll('.n-dialog button'))
@@ -117,7 +118,7 @@ describe('DeadCleanupModal', () => {
     ;(boxes[1] as HTMLElement).click()
     await nextTick()
     ;(bodyButton('移入回收站')!).click()
-    await nextTick()
+    await flushPromises()
     const negativeBtn = Array.from(document.body.querySelectorAll('.n-dialog button'))
       .find(el => el.textContent?.includes('取消')) as HTMLElement
     expect(negativeBtn).toBeDefined()
@@ -150,7 +151,7 @@ describe('DeadCleanupModal', () => {
     headerBox.click()
     await nextTick()
     ;(bodyButton('移入回收站')!).click()
-    await nextTick()
+    await flushPromises()
     const dialogBtn = Array.from(document.body.querySelectorAll('.n-dialog button'))
       .find(el => el.textContent?.includes('移入回收站')) as HTMLElement
     dialogBtn.click()

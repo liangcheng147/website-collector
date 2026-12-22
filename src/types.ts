@@ -26,6 +26,14 @@ export interface TagStat {
   color: TagColorId
 }
 export interface TagScopePreview { affected: number; modified: number }
+export type SiteStatus = 'ok' | 'dead' | 'unknown' | 'restricted' | 'error' | 'suspect'
+export interface CheckHistoryEntry {
+  at: string
+  status: SiteStatus
+  reason?: string | null
+  httpStatus?: number | null
+  responseMs?: number | null
+}
 export interface Site {
   id: string; name: string; url: string
   categoryId: string | null; tags: string[]
@@ -37,10 +45,16 @@ export interface Site {
   failures?: number
   checkReason?: string | null
   responseMs?: number | null
-  status: 'ok' | 'dead' | 'unknown' | 'restricted' | 'error'; lastCheck: string | null
+  status: SiteStatus; lastCheck: string | null
   note: string
   /** 本地缓存的 favicon 绝对路径；未抓取时为 null/undefined */
   faviconPath?: string | null
+  /** 连续连接失败轮数；成功或有效 HTTP 响应清零。 */
+  consecutiveFailures?: number
+  /** 最近 5 轮检测详情，新的在前。 */
+  checkHistory?: CheckHistoryEntry[]
+  /** 忽略自动/全部检测；主动单条复检不受影响。 */
+  checkIgnored?: boolean
 }
 /** 检查范围：全部 / 当前分类 / 当前标签 / 所选 / 长期未检测 */
 export type CheckScope = 'all' | 'category' | 'tag' | 'selected' | 'stale'
@@ -67,7 +81,7 @@ export interface Settings {
   concurrency: number
 }
 /** 组合筛选状态：分类（null=全部）/标签（多选，OR）/状态/时间 */
-export type FilterStatus = 'all' | Site['status']
+export type FilterStatus = 'all' | SiteStatus
 export type FilterTimeRange = 'all' | '7d' | '30d' | 'never'
 export interface CombinedFilters {
   categoryId: string | null
@@ -83,12 +97,27 @@ export interface AppData {
   sites: Site[]; recycleBin: TrashedSite[]; tags: string[]
   /** 标签颜色映射；旧库缺失时为空，未设置的标签使用主题默认色。 */
   tagColors?: Record<string, TagColorId>
+  /** 已忽略的重复组签名；成员或原 URL 变化后签名变化，组会重新出现。 */
+  ignoredDuplicateKeys?: string[]
 }
 export type View = { kind: 'all' | 'category' | 'dead' | 'tag' | 'recycle' | 'stars' | 'recent' | 'frequent' | 'new' | 'idle'; id?: string }
-export interface CheckResult { status: Exclude<Site['status'], 'unknown'>; usedUrl: string; reason?: string; responseMs?: number }
+export interface CheckResult { status: SiteStatus; usedUrl: string; reason?: string; responseMs?: number }
 /** 批量检测单项结果：请求 URL + 最终状态 + 实际生效 URL */
 export interface SiteCheckResult { url: string; status: 'ok' | 'dead'; usedUrl: string }
 /** 本地备份条目；createdAt 为 Unix 毫秒（UTC），前端按本地时区展示 */
 export interface BackupInfo { path: string; fileName: string; size: number; createdAt: number }
-export interface DuplicateGroup { key: string; sites: Site[] }
+export interface DuplicateGroup {
+  key: string
+  sites: Site[]
+  class: 'exact' | 'suspect'
+  signature: string
+  ignored: boolean
+  reason?: string
+}
+export interface DuplicateMergePreview {
+  keeper: Site
+  merged: Site
+  recycleCount: number
+  skipped: string[]
+}
 export interface ImportSummary { added: number; merged: number; duplicates: number }

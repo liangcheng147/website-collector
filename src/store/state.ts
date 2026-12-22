@@ -14,7 +14,7 @@ function readSidebarFolded(): boolean {
 }
 
 export const initialState = () => ({
-  data: { version: 1, categories: [], sites: [], recycleBin: [], tags: [], tagColors: {} } as AppData,
+  data: { version: 1, categories: [], sites: [], recycleBin: [], tags: [], tagColors: {}, ignoredDuplicateKeys: [] } as AppData,
   view: { kind: 'all' } as View,
   search: '',
   /** 侧栏折叠为 48px 图标栏；展开时恢复先前宽度。 */
@@ -29,7 +29,7 @@ export const initialState = () => ({
   saveError: '',
   saving: false,
   revision: 0,
-  undo: null as null | { kind: 'delete'; ids: string[] } | { kind: 'move'; items: [string, string | null][] },
+  undo: null as null | { kind: 'delete'; ids: string[] } | { kind: 'move'; items: [string, string | null][] } | { kind: 'merge'; sites: Site[]; recycleBin: import('../types').TrashedSite[] },
   summary: '',
   checkingConnection: false,
   // 旧版单标签快捷筛选，保留用于 checkByScope 的 tag 回退与兼容；filters.tags 非空时以多选为准
@@ -40,6 +40,7 @@ export const initialState = () => ({
   activeId: null as string | null,
   lastSelectedId: null as string | null,
   checking: false,
+  paused: false,
   cancelled: false,
   cancelRequested: false,
   /** 检测代次：恢复备份等整体替换数据的操作自增，使在途检测队列失效。 */

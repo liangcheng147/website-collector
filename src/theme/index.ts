@@ -405,6 +405,7 @@ export function applyShellVars(p: Palette, dark: boolean): void {
   set('--status-restricted', t.status.restricted)
   set('--status-error', t.status.error)
   set('--status-dead', t.status.dead)
+  set('--status-suspect', dark ? '#e0a84a' : '#b7791f')
   set('--status-star', t.status.star)
 
   // 既有组件使用的语义别名

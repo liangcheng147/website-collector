@@ -6,7 +6,7 @@ import type {
 } from '../types'
 import * as api from '../api'
 import { writeLatest } from '../services/persistence'
-import { normalizeUrl } from '../utils/url'
+import { normalizeUrl, urlKeys } from '../utils/url'
 import { initialState, DEFAULT_FILTERS, cloneFilters, SIDEBAR_FOLDED_STORAGE_KEY } from './state'
 import { collectAllIds, collectCategoryIds, UNCATEGORIZED_ID } from './tree'
 import { matchesSearch, activityView } from './filters'
@@ -31,7 +31,7 @@ export const SAVED_FILTERS_STORAGE_KEY = 'site-collector-saved-filters'
 let initPromise: Promise<void> | null = null
 
 function isFilterStatus(v: unknown): v is FilterStatus {
-  return v === 'restricted' || v === 'error' || v === 'all' || v === 'ok' || v === 'dead' || v === 'unknown'
+  return v === 'restricted' || v === 'error' || v === 'all' || v === 'ok' || v === 'dead' || v === 'unknown' || v === 'suspect'
 }
 function isFilterTimeRange(v: unknown): v is FilterTimeRange {
   return v === 'all' || v === '7d' || v === '30d' || v === 'never'
@@ -237,16 +237,39 @@ export const useAppStore = defineStore('app', {
         .map(([id]) => id)
     },
     duplicateGroups(state): DuplicateGroup[] {
-      const groups = new Map<string, Site[]>()
+      const ignored = new Set(state.data.ignoredDuplicateKeys ?? [])
+      const signatureOf = (list: Site[]) => list.map(s => `${s.id}|${s.url}`).sort().join('||')
+      const exact = new Map<string, Site[]>()
       for (const s of state.data.sites) {
-        const key = normalizeUrl(s.url)
-        const list = groups.get(key)
+        const keys = urlKeys(s.url)
+        if (!keys.exact) continue
+        const list = exact.get(keys.exact)
         if (list) list.push(s)
-        else groups.set(key, [s])
+        else exact.set(keys.exact, [s])
       }
-      return [...groups.entries()]
+      const exactGroups: DuplicateGroup[] = [...exact.entries()]
         .filter(([, list]) => list.length > 1)
-        .map(([key, sites]) => ({ key, sites }))
+        .map(([key, list]) => {
+          const signature = signatureOf(list)
+          return { key, sites: list, class: 'exact' as const, signature, ignored: ignored.has(signature) }
+        })
+      const exactIds = new Set(exactGroups.flatMap(g => g.sites.map(s => s.id)))
+      const suspect = new Map<string, Site[]>()
+      for (const s of state.data.sites) {
+        if (exactIds.has(s.id)) continue
+        const keys = urlKeys(s.url)
+        if (!keys.suspect) continue
+        const list = suspect.get(keys.suspect)
+        if (list) list.push(s)
+        else suspect.set(keys.suspect, [s])
+      }
+      const suspectGroups: DuplicateGroup[] = [...suspect.entries()]
+        .filter(([, list]) => list.length > 1)
+        .map(([key, list]) => {
+          const signature = signatureOf(list)
+          return { key, sites: list, class: 'suspect' as const, signature, ignored: ignored.has(signature), reason: '协议、www、尾斜杠或跟踪参数不同' }
+        })
+      return [...exactGroups, ...suspectGroups]
         .sort((a, b) => b.sites.length - a.sites.length || a.key.localeCompare(b.key))
     },
     /** 当前生效外观（含未应用的预览），供 App 与 Naive 主题保持同步。 */
@@ -280,7 +303,12 @@ export const useAppStore = defineStore('app', {
         api.getSettings(),
       ])
       if (dataResult.status === 'fulfilled') {
-        this.data = dataResult.value
+        if (dataResult.value) {
+          this.data = dataResult.value
+          this.data.ignoredDuplicateKeys = Array.isArray(this.data.ignoredDuplicateKeys)
+            ? this.data.ignoredDuplicateKeys.filter((x): x is string => typeof x === 'string')
+            : []
+        }
         this.loadError = ''
         this.dataReady = true
       } else {
@@ -324,6 +352,9 @@ export const useAppStore = defineStore('app', {
      */
     replaceDataFromBackup(restored: AppData) {
       this.data = restored
+      this.data.ignoredDuplicateKeys = Array.isArray(restored.ignoredDuplicateKeys)
+        ? restored.ignoredDuplicateKeys.filter((x): x is string => typeof x === 'string')
+        : []
       this.revision++
       this.undo = null
       this.loadError = ''

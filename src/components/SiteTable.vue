@@ -16,7 +16,7 @@ import { tagColorClass } from '../utils/tagColors'
 const store = useAppStore()
 const menuStore = useContextMenuStore()
 const emit = defineEmits(['edit', 'check-site', 'move', 'tag', 'cleanup', 'import'])
-const statusLabels = { ok:'正常', error:'页面异常', restricted:'访问受限', dead:'失效', unknown:'待检测' }
+const statusLabels = { ok:'正常', error:'页面异常', restricted:'访问受限', dead:'失效', unknown:'待检测', suspect:'疑似失效' }
 const columns = TABLE_COLUMNS
 const { layout, table, rowHeight, start, end, resize, reset } = useTableLayout()
 const comfortable = computed(() => rowHeight.value >= 56)
@@ -283,7 +283,7 @@ function onRowDragOver(e: DragEvent) {
             </span>
           </td>
           <td v-if="!layout.hidden.includes('status')" class="status-cell" :title="[statusLabels[s.status], statusReason(s)].filter(Boolean).join(' · ')">
-            <span class="status" :class="['ok','restricted','error','dead'].includes(s.status) ? s.status : 'pending'"><span class="dot" />{{ statusLabels[s.status] }}</span>
+            <span class="status" :class="['ok','restricted','error','dead','suspect'].includes(s.status) ? s.status : 'pending'"><span class="dot" />{{ statusLabels[s.status] }}</span>
             <span v-if="statusReason(s)" class="status-detail">{{ statusReason(s) }}</span>
           </td>
           <td v-if="!layout.hidden.includes('lastCheck')" class="muted check-time" :title="formatCheckTitle(s.lastCheck)">{{ formatCheckTime(s.lastCheck) }}</td>

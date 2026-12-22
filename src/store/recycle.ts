@@ -1,19 +1,23 @@
 import { actionsFor } from './state'
-import { normalizeUrl } from '../utils/url'
+import { urlKeys } from '../utils/url'
 import { collectAllIds } from './tree'
+import type { Site, TrashedSite } from '../types'
+
+function cloneSite(s: Site): Site { return { ...s, tags: [...s.tags] } }
+function cloneTrashed(t: TrashedSite): TrashedSite { return { site: cloneSite(t.site), deletedAt: t.deletedAt } }
 
 export const recycleActions = actionsFor({
   restoreSite(siteId: string) { return this.restoreSites([siteId]) },
 
   restoreSites(siteIds: string[], conflict: 'skip' | 'merge' | 'keep' = 'skip') {
     const ids = new Set(siteIds)
-    const existing = new Map(this.data.sites.map(s => [normalizeUrl(s.url), s]))
+    const existing = new Map(this.data.sites.map(s => [urlKeys(s.url).exact, s]))
     const categories = new Set(collectAllIds(this.data.categories))
     const skipped: string[] = []
     let changed = false
     this.data.recycleBin = this.data.recycleBin.filter(({ site }) => {
       if (!ids.has(site.id)) return true
-      const key = normalizeUrl(site.url)
+      const key = urlKeys(site.url).exact
       const duplicate = existing.get(key)
       if (duplicate && conflict === 'skip') { skipped.push(site.id); return true }
       if (duplicate && conflict === 'merge') {
@@ -39,6 +43,12 @@ export const recycleActions = actionsFor({
     if (!action) return
     if (action.kind === 'delete') {
       if (this.restoreSites(action.ids).length) this.flash('重复项保留在回收站')
+    } else if (action.kind === 'merge') {
+      const ids = new Set(action.sites.map(s => s.id))
+      this.data.sites = this.data.sites.filter(s => !ids.has(s.id))
+      this.data.sites.push(...action.sites.map(cloneSite))
+      this.data.recycleBin = action.recycleBin.map(cloneTrashed)
+      void this.refreshTags()
     } else {
       const categories = new Set(collectAllIds(this.data.categories))
       const old = new Map(action.items)

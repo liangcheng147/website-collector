@@ -19,6 +19,22 @@ pub struct Site {
     /// 本地缓存的 favicon 绝对路径，旧数据缺失时为 None。
     #[serde(default)] pub favicon_path: Option<String>,
     #[serde(flatten)] pub activity: Activity,
+    /// 连续连接失败轮数；成功或有效 HTTP 响应清零。
+    #[serde(default)] pub consecutive_failures: u32,
+    /// 最近 5 轮检测详情，新的在前。
+    #[serde(default)] pub check_history: Vec<CheckHistory>,
+    /// 忽略自动/全部检测；主动单条复检不受影响。
+    #[serde(default)] pub check_ignored: bool,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct CheckHistory {
+    pub at: String,
+    pub status: String,
+    #[serde(default)] pub reason: Option<String>,
+    #[serde(default)] pub http_status: Option<u16>,
+    #[serde(default)] pub response_ms: Option<u64>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -544,6 +560,9 @@ pub fn merge_into(current: &mut AppData, incoming: &AppData) {
                 status: "unknown".into(), last_check: None,
                 note: s.note.clone(),
                 favicon_path: s.favicon_path.clone(), activity: s.activity.clone(),
+                consecutive_failures: s.consecutive_failures,
+                check_history: s.check_history.clone(),
+                check_ignored: s.check_ignored,
             });
         }
     }
@@ -607,7 +626,7 @@ mod tests {
             id: "s1".into(), name: "React".into(), url: "https://react.dev".into(),
             category_id: None, tags: vec!["框架".into()], status: "ok".into(), last_check: None,
             note: "".into(),
-            favicon_path: None, activity: Default::default(),
+            favicon_path: None, activity: Default::default(), consecutive_failures: 0, check_history: Vec::new(), check_ignored: false
         });
         save_data(&d, &data).unwrap();
         let loaded = read_library(&d).unwrap();
@@ -652,10 +671,10 @@ assert_eq!(loaded.sites[0].name, "React");
     fn import_json_backs_up_and_replaces() {
         let d = tmp_dir("json_bak");
         let mut data = AppData { version: 1, categories: vec![], sites: vec![], recycle_bin: vec![], tags: vec![], tag_colors: Default::default() };
-        data.sites.push(Site { id: "s1".into(), name: "A".into(), url: "https://a.dev".into(), category_id: None, tags: vec![], status: "ok".into(), last_check: None, note: "".into(), favicon_path: None, activity: Default::default() });
+        data.sites.push(Site { id: "s1".into(), name: "A".into(), url: "https://a.dev".into(), category_id: None, tags: vec![], status: "ok".into(), last_check: None, note: "".into(), favicon_path: None, activity: Default::default(), consecutive_failures: 0, check_history: Vec::new(), check_ignored: false });
         save_data(&d, &data).unwrap();
         let mut fresh = AppData { version: 1, categories: vec![], sites: vec![], recycle_bin: vec![], tags: vec![], tag_colors: Default::default() };
-        fresh.sites.push(Site { id: "s2".into(), name: "B".into(), url: "https://b.dev".into(), category_id: None, tags: vec![], status: "unknown".into(), last_check: None, note: "".into(), favicon_path: None, activity: Default::default() });
+        fresh.sites.push(Site { id: "s2".into(), name: "B".into(), url: "https://b.dev".into(), category_id: None, tags: vec![], status: "unknown".into(), last_check: None, note: "".into(), favicon_path: None, activity: Default::default(), consecutive_failures: 0, check_history: Vec::new(), check_ignored: false });
         let in_path = d.join("in.json");
         export_json_to_path(&fresh, &in_path).unwrap();
         let back = import_json_from_path(&d, &in_path).unwrap();
@@ -673,7 +692,7 @@ assert_eq!(loaded.sites[0].name, "React");
             id: "s1".into(), name: "React".into(), url: "https://react.dev".into(),
             category_id: None, tags: vec![], status: "ok".into(), last_check: None,
             note: "官方文档".into(),
-            favicon_path: None, activity: Default::default(),
+            favicon_path: None, activity: Default::default(), consecutive_failures: 0, check_history: Vec::new(), check_ignored: false
         });
         save_data(&d, &data).unwrap();
         let loaded = read_library(&d).unwrap();
@@ -699,7 +718,7 @@ assert_eq!(loaded.sites[0].name, "React");
         data.sites.push(Site {
             id: "s1".into(), name: "React".into(), url: "https://react.dev".into(),
             category_id: None, tags: vec![], status: "ok".into(), last_check: None,
-            note: "".into(), favicon_path: Some("C:/data/favicons/abc.png".into()), activity: Default::default(),
+            note: "".into(), favicon_path: Some("C:/data/favicons/abc.png".into()), activity: Default::default(), consecutive_failures: 0, check_history: Vec::new(), check_ignored: false
         });
         save_data(&d, &data).unwrap();
         let loaded = read_library(&d).unwrap();
@@ -731,13 +750,41 @@ assert_eq!(loaded.sites[0].name, "React");
     #[test]
     fn merge_treats_case_and_trailing_slash_variants_as_same_url() {
         let mut current = AppData { version: 1, categories: vec![], sites: vec![], recycle_bin: vec![], tags: vec![], tag_colors: Default::default() };
-        current.sites.push(Site { id: "s1".into(), name: "A".into(), url: "https://a.dev".into(), category_id: None, tags: vec![], status: "ok".into(), last_check: None, note: "已有备注".into(), favicon_path: None, activity: Default::default() });
+        current.sites.push(Site { id: "s1".into(), name: "A".into(), url: "https://a.dev".into(), category_id: None, tags: vec![], status: "ok".into(), last_check: None, note: "已有备注".into(), favicon_path: None, activity: Default::default(), consecutive_failures: 0, check_history: Vec::new(), check_ignored: false });
         let mut incoming = AppData { version: 1, categories: vec![], sites: vec![], recycle_bin: vec![], tags: vec![], tag_colors: Default::default() };
-        incoming.sites.push(Site { id: "x".into(), name: "A2".into(), url: "HTTPS://A.dev/".into(), category_id: None, tags: vec![], status: "unknown".into(), last_check: None, note: "incoming".into(), favicon_path: None, activity: Default::default() });
+        incoming.sites.push(Site { id: "x".into(), name: "A2".into(), url: "HTTPS://A.dev/".into(), category_id: None, tags: vec![], status: "unknown".into(), last_check: None, note: "incoming".into(), favicon_path: None, activity: Default::default(), consecutive_failures: 0, check_history: Vec::new(), check_ignored: false });
         merge_into(&mut current, &incoming);
         assert_eq!(current.sites.len(), 1, "大小写/尾斜杠不同的等价 URL 应合并而非新增");
         assert_eq!(current.sites[0].name, "A2", "名称更新为导入值");
         assert_eq!(current.sites[0].note, "已有备注", "保留现有备注");
+    }
+
+    #[test]
+    fn check_meta_roundtrip_and_legacy_defaults() {
+        let d = tmp_dir("check_meta");
+        let mut data = AppData { version: 1, ..Default::default() };
+        data.sites.push(Site {
+            id: "s1".into(), name: "A".into(), url: "https://a.dev".into(),
+            category_id: None, tags: vec![], status: "dead".into(),
+            last_check: Some("2026-01-01T00:00:00.000Z".into()), note: "".into(),
+            favicon_path: None, activity: Default::default(),
+            consecutive_failures: 2,
+            check_history: vec![CheckHistory {
+                at: "2026-01-01T00:00:00.000Z".into(), status: "dead".into(),
+                reason: Some("timeout".into()), http_status: None, response_ms: Some(100),
+            }],
+            check_ignored: true,
+        });
+        save_data(&d, &data).unwrap();
+        let loaded = read_library(&d).unwrap();
+        assert_eq!(loaded.sites[0].consecutive_failures, 2);
+        assert_eq!(loaded.sites[0].check_history.len(), 1);
+        assert!(loaded.sites[0].check_ignored);
+        let legacy: Site = serde_json::from_str(r#"{"id":"s1","name":"A","url":"https://a.dev","categoryId":null,"tags":[],"status":"ok","lastCheck":null,"note":""}"#).unwrap();
+        assert_eq!(legacy.consecutive_failures, 0);
+        assert!(legacy.check_history.is_empty());
+        assert!(!legacy.check_ignored);
+        let _ = fs::remove_dir_all(&d);
     }
 
     #[test]
@@ -771,9 +818,9 @@ assert_eq!(loaded.sites[0].name, "React");
     #[test]
     fn merge_unions_incoming_tags_and_keeps_existing_note() {
         let mut current = AppData { version: 1, categories: vec![], sites: vec![], recycle_bin: vec![], tags: vec![], tag_colors: Default::default() };
-        current.sites.push(Site { id: "s1".into(), name: "A".into(), url: "https://a.dev".into(), category_id: None, tags: vec!["框架".into()], status: "ok".into(), last_check: None, note: "已有备注".into(), favicon_path: None, activity: Default::default() });
+        current.sites.push(Site { id: "s1".into(), name: "A".into(), url: "https://a.dev".into(), category_id: None, tags: vec!["框架".into()], status: "ok".into(), last_check: None, note: "已有备注".into(), favicon_path: None, activity: Default::default(), consecutive_failures: 0, check_history: Vec::new(), check_ignored: false });
         let mut incoming = AppData { version: 1, categories: vec![], sites: vec![], recycle_bin: vec![], tags: vec![], tag_colors: Default::default() };
-        incoming.sites.push(Site { id: "x".into(), name: "A2".into(), url: "https://a.dev/".into(), category_id: None, tags: vec!["工具".into(), "框架".into()], status: "unknown".into(), last_check: None, note: "incoming".into(), favicon_path: None, activity: Default::default() });
+        incoming.sites.push(Site { id: "x".into(), name: "A2".into(), url: "https://a.dev/".into(), category_id: None, tags: vec!["工具".into(), "框架".into()], status: "unknown".into(), last_check: None, note: "incoming".into(), favicon_path: None, activity: Default::default(), consecutive_failures: 0, check_history: Vec::new(), check_ignored: false });
         merge_into(&mut current, &incoming);
         assert_eq!(current.sites.len(), 1);
         assert_eq!(current.sites[0].tags, vec!["框架".to_string(), "工具".to_string()], "标签取并集");
@@ -785,7 +832,7 @@ assert_eq!(loaded.sites[0].name, "React");
         data.sites.push(Site {
             id: "s1".into(), name: site_name.into(), url: "https://a.dev".into(),
             category_id: None, tags: vec![], status: "ok".into(), last_check: None,
-            note: "".into(), favicon_path: None, activity: Default::default(),
+            note: "".into(), favicon_path: None, activity: Default::default(), consecutive_failures: 0, check_history: Vec::new(), check_ignored: false
         });
         data
     }
@@ -953,10 +1000,10 @@ assert_eq!(loaded.sites[0].name, "React");
     #[test]
     fn merge_keeps_existing_note_and_copies_new() {
         let mut current = AppData { version: 1, categories: vec![], sites: vec![], recycle_bin: vec![], tags: vec![], tag_colors: Default::default() };
-        current.sites.push(Site { id: "s1".into(), name: "A".into(), url: "https://a.dev".into(), category_id: None, tags: vec![], status: "ok".into(), last_check: None, note: "已有备注".into(), favicon_path: None, activity: Default::default() });
+        current.sites.push(Site { id: "s1".into(), name: "A".into(), url: "https://a.dev".into(), category_id: None, tags: vec![], status: "ok".into(), last_check: None, note: "已有备注".into(), favicon_path: None, activity: Default::default(), consecutive_failures: 0, check_history: Vec::new(), check_ignored: false });
         let mut incoming = AppData { version: 1, categories: vec![], sites: vec![], recycle_bin: vec![], tags: vec![], tag_colors: Default::default() };
-        incoming.sites.push(Site { id: "x".into(), name: "A".into(), url: "https://a.dev".into(), category_id: None, tags: vec![], status: "unknown".into(), last_check: None, note: "incoming 备注".into(), favicon_path: None, activity: Default::default() });
-        incoming.sites.push(Site { id: "y".into(), name: "B".into(), url: "https://b.dev".into(), category_id: None, tags: vec![], status: "unknown".into(), last_check: None, note: "新站点备注".into(), favicon_path: None, activity: Default::default() });
+        incoming.sites.push(Site { id: "x".into(), name: "A".into(), url: "https://a.dev".into(), category_id: None, tags: vec![], status: "unknown".into(), last_check: None, note: "incoming 备注".into(), favicon_path: None, activity: Default::default(), consecutive_failures: 0, check_history: Vec::new(), check_ignored: false });
+        incoming.sites.push(Site { id: "y".into(), name: "B".into(), url: "https://b.dev".into(), category_id: None, tags: vec![], status: "unknown".into(), last_check: None, note: "新站点备注".into(), favicon_path: None, activity: Default::default(), consecutive_failures: 0, check_history: Vec::new(), check_ignored: false });
         merge_into(&mut current, &incoming);
         assert_eq!(current.sites[0].note, "已有备注", "已存在站点保留原备注");
         assert_eq!(current.sites[1].note, "新站点备注", "新站点拷贝备注");

@@ -22,6 +22,7 @@
   --status-restricted: #45629e;
   --status-error: #935c06;
   --status-dead: #b8313b;
+  --status-suspect: #b7791f;
   --status-star: #da9417;
 
   --panel: var(--bg);
@@ -331,6 +332,8 @@ html.win-maximized .app { border-radius:0; }
 .status.error .dot { background:var(--status-error); --s-bg:color-mix(in srgb, var(--status-error) 14%, transparent); }
 .status.dead { color:var(--status-dead); }
 .status.dead .dot { background:var(--status-dead); --s-bg:color-mix(in srgb, var(--status-dead) 14%, transparent); }
+.status.suspect { color:var(--status-suspect); }
+.status.suspect .dot { background:var(--status-suspect); --s-bg:color-mix(in srgb, var(--status-suspect) 14%, transparent); }
 .status.pending { color:var(--mut); }
 .status.pending .dot { background:var(--mut); --s-bg:color-mix(in srgb, var(--mut) 16%, transparent); animation:sPulse 1.3s var(--ease) infinite; }
 @keyframes sPulse { 0%,100%{ opacity:1 } 50%{ opacity:.35 } }
@@ -643,3 +646,8 @@ html[data-theme="dark"] .tag-color-gray { --tag-fg: #c3ccd2; --tag-bg: #2a3034; 
   box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--tag-border) 60%, transparent);
 }
 .tag-option-label { display: inline-flex; align-items: center; gap: 6px; }
+.ignored-badge { display:inline-block; margin-left:6px; padding:0 5px; border-radius:var(--radius-full); background:var(--hover); color:var(--text-2); font-size:11px; line-height:18px; }
+.history-list { display:flex; flex-direction:column; gap:4px; max-width:420px; font-size:12px; }
+.history-row { display:flex; flex-wrap:wrap; gap:8px; color:var(--text-2); }
+.manage-table td.actions { overflow: visible; }
+.manage-table td.actions .icon { position: relative; z-index: 1; }

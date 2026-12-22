@@ -130,6 +130,7 @@ const statusOptions: { label: string; value: FilterStatus }[] = [
   { label: '正常', value: 'ok' },
   { label: '访问受限', value: 'restricted' },
   { label: '页面异常', value: 'error' },
+  { label: '疑似失效', value: 'suspect' },
   { label: '失效', value: 'dead' },
   { label: '待检测', value: 'unknown' },
 ]

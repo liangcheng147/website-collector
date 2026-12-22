@@ -31,18 +31,11 @@ pub fn normalize_url(raw: &str) -> String {
     if t.starts_with("http://") || t.starts_with("https://") { t.to_string() } else { format!("https://{}", t) }
 }
 
-pub fn root_url(raw: &str) -> String {
-    let u = normalize_url(raw);
-    let parsed = url::Url::parse(&u).unwrap_or_else(|_| url::Url::parse("https://invalid").unwrap());
-    let mut b = parsed.clone();
-    b.set_path("");
-    b.set_query(None);
-    b.set_fragment(None);
-    b.to_string().trim_end_matches('/').to_string()
-}
-
 fn classify(status: u16) -> &'static str {
-    if (200..400).contains(&status) || status == 403 { "ok" } else { "dead" }
+    if (200..400).contains(&status) { "ok" }
+    else if matches!(status, 401 | 403 | 407 | 429) { "restricted" }
+    else if (400..600).contains(&status) { "error" }
+    else { "dead" }
 }
 
 async fn probe(c: &reqwest::Client, url: &str) -> Option<CheckResult> {
@@ -74,22 +67,15 @@ const RETRY_DELAY: Duration = Duration::from_secs(1);
 async fn check_site_attempt(url: &str) -> CheckResult {
     let c = client();
     let full = normalize_url(url);
-    // 1. 原 URL 双协议
+    // 只请求完整原页，不回退到根域名；双协议仅用于协议降级。
+    let mut first_non_ok: Option<CheckResult> = None;
     for cand in variants(url) {
         if let Some(r) = probe(&c, &cand).await {
             if r.status == "ok" { return r; }
+            if first_non_ok.is_none() { first_non_ok = Some(r); }
         }
     }
-    // 2. 降级测根域名（避免子页面 404 误标），同样双协议
-    let root = root_url(url);
-    if root != full {
-        for cand in variants(&root) {
-            if let Some(r) = probe(&c, &cand).await {
-                if r.status == "ok" { return r; }
-            }
-        }
-    }
-    CheckResult { status: "dead".into(), used_url: full }
+    first_non_ok.unwrap_or(CheckResult { status: "dead".into(), used_url: full })
 }
 
 pub async fn fetch_site_title(url: &str) -> Result<String, String> {
@@ -136,7 +122,7 @@ pub struct SiteCheckResult { pub url: String, pub status: String, pub used_url: 
 async fn check_site_with_retries(url: &str, retry_count: u32) -> CheckResult {
     let mut r = check_site_attempt(url).await;
     for _ in 0..retry_count {
-        if r.status != "dead" { break; }
+        if r.status != "dead" && r.status != "error" { break; }
         tokio::time::sleep(RETRY_DELAY).await;
         r = check_site_attempt(url).await;
     }
@@ -232,24 +218,12 @@ mod tests {
     }
 
     #[test]
-    fn root_strips_path() {
-        assert_eq!(root_url("https://react.dev/learn"), "https://react.dev");
-        assert_eq!(root_url("https://vuejs.org"), "https://vuejs.org");
-    }
-
-    #[test]
-    fn root_on_bare_domain() {
-        assert_eq!(root_url("react.dev"), "https://react.dev");
-    }
-
-    #[test]
-    fn falls_back_to_root_on_404() {
+    fn does_not_fall_back_to_root_on_404() {
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
         std::thread::spawn(move || {
             use std::io::{Read, Write};
-            // 双协议探测：可能先收到 https(TLS) 连接（用 read 而非 read_line 避免阻塞），
-            // 依次可能为 http/sub、https/sub、http 根、https 根，最多 4 次连接
+            // 只请求完整原页：http/https 两个协议变体，重试后再各一次，最多 4 次连接。
             for _ in 0..4 {
                 if let Ok((mut stream, _)) = listener.accept() {
                     let mut buf = [0u8; 4096];
@@ -269,8 +243,8 @@ mod tests {
         let res = tokio::runtime::Runtime::new().unwrap().block_on(async {
             check_site(&url).await
         });
-        assert_eq!(res.status, "ok");
-        assert_eq!(res.used_url, format!("http://{}", addr));
+        assert_eq!(res.status, "error");
+        assert_eq!(res.used_url, url);
     }
 
     #[test]
@@ -311,13 +285,13 @@ mod tests {
     }
 
     #[test]
-    fn forbidden_challenge_implies_ok() {
-        // 服务器对所有请求返回 403（反爬质询页），浏览器可过 → 应判 ok（推断）
+    fn forbidden_challenge_is_restricted() {
+        // 服务器对所有请求返回 403（反爬质询页），按受限处理，不能当作正常。
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
         std::thread::spawn(move || {
             use std::io::{Read, Write};
-            for _ in 0..4 {
+            for _ in 0..2 {
                 if let Ok((mut stream, _)) = listener.accept() {
                     let mut buf = [0u8; 4096];
                     let _ = stream.read(&mut buf);
@@ -330,13 +304,13 @@ mod tests {
         let res = tokio::runtime::Runtime::new().unwrap().block_on(async {
             check_site(&url).await
         });
-        assert_eq!(res.status, "ok");
+        assert_eq!(res.status, "restricted");
         assert_eq!(res.used_url, format!("http://{}/", addr));
     }
 
     #[test]
-    fn root_also_404_is_dead() {
-        // 子页面和根域名都返回 404 → 应判 dead
+    fn sub_404_is_error() {
+        // 子页面返回 404 → 应判 error，不回退根域名。
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
         std::thread::spawn(move || {
@@ -354,12 +328,12 @@ mod tests {
         let res = tokio::runtime::Runtime::new().unwrap().block_on(async {
             check_site(&url).await
         });
-        assert_eq!(res.status, "dead");
+        assert_eq!(res.status, "error");
     }
 
     #[test]
-    fn root_also_500_is_dead() {
-        // 子页面和根域名都返回 500 → 应判 dead
+    fn sub_500_is_error() {
+        // 子页面返回 500 → 应判 error，不回退根域名。
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
         std::thread::spawn(move || {
@@ -377,7 +351,7 @@ mod tests {
         let res = tokio::runtime::Runtime::new().unwrap().block_on(async {
             check_site(&url).await
         });
-        assert_eq!(res.status, "dead");
+        assert_eq!(res.status, "error");
     }
 
     #[test]
@@ -534,7 +508,7 @@ mod tests {
     }
 
     #[test]
-    fn check_sites_without_retry_stays_dead() {
+    fn check_sites_without_retry_stays_error() {
         let (addr, _idx, _active, _max) =
             spawn_test_server(vec!["404 Not Found"], Duration::from_millis(1), 8);
         let url = format!("http://{}/", addr);
@@ -542,14 +516,14 @@ mod tests {
         let results = rt.block_on(async { check_sites(&[url.clone()], 0, 1).await });
         assert_eq!(results.len(), 1);
         assert_eq!(results[0].url, url);
-        assert_eq!(results[0].status, "dead");
+        assert_eq!(results[0].status, "error");
     }
 
     #[test]
     fn check_sites_retries_until_success() {
-        // 首次完整尝试会产生 4 个连接（http/https × 原路径/根），第 5 个连接成功 → retry_count=1 应恢复
+        // 首次完整尝试产生 2 个连接（http/https 原路径），第 3 个连接成功 → retry_count=1 应恢复
         let (addr, _idx, _active, _max) = spawn_test_server(
-            vec!["404 Not Found", "404 Not Found", "404 Not Found", "404 Not Found", "200 OK"],
+            vec!["404 Not Found", "404 Not Found", "200 OK"],
             Duration::from_millis(1),
             8,
         );

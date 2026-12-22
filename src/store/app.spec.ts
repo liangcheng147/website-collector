@@ -6,6 +6,7 @@ vi.mock('../api', () => ({
   openLink: vi.fn().mockResolvedValue(undefined),
   saveData: vi.fn().mockResolvedValue(undefined),
   loadData: vi.fn().mockResolvedValue(undefined),
+  createBackup: vi.fn().mockResolvedValue({ path: 'backup.json', fileName: 'backup.json', size: 1, createdAt: 1 }),
   checkConnectivity: vi.fn().mockResolvedValue(true),
   checkSite: vi.fn().mockResolvedValue({ status: 'ok', usedUrl: 'https://x.dev' }),
   checkSiteOnce: vi.fn().mockResolvedValue({ status: 'ok', usedUrl: 'https://x.dev' }),
@@ -488,7 +489,8 @@ describe('app store', () => {
     vi.mocked(api.checkSiteOnce).mockResolvedValue({ status: 'dead', usedUrl: 'https://x.dev' })
     vi.mocked(api.verifySiteWebview).mockResolvedValue({ status: 'dead', usedUrl: 'https://x.dev' })
     await s.checkAll()
-    expect(s.data.sites.every(x => x.status === 'error')).toBe(true)
+    expect(s.data.sites.every(x => x.status === 'suspect')).toBe(true)
+    s.data.sites.forEach(x => { x.lastCheck = new Date(Date.now() - 31 * 60 * 1000).toISOString() })
     await s.checkAll()
     expect(s.data.sites.every(x => x.status === 'dead')).toBe(true)
     expect(s.progress.done).toBe(s.progress.total)
@@ -1105,43 +1107,46 @@ describe('app store', () => {
     ]
     const groups = s.duplicateGroups
     expect(groups).toHaveLength(1)
-    expect(groups[0].key).toBe('https://a.dev')
+    expect(groups[0].key).toBe('https://a.dev/')
     expect(groups[0].sites.map(x => x.id)).toEqual(['1', '2'])
   })
 
-  it('resolveDuplicateGroup keeps chosen site and trashes the rest', () => {
+  it('resolveDuplicateGroup keeps chosen site and trashes the rest', async () => {
     const s = useAppStore()
     s.data.sites = [
       { id: '1', name: 'A', url: 'https://a.dev', categoryId: null, tags: [], status: 'unknown', lastCheck: null, note: '' },
       { id: '2', name: 'A2', url: 'https://a.dev/', categoryId: null, tags: [], status: 'unknown', lastCheck: null, note: '' },
     ]
     s.persist = async () => {}
-    s.resolveDuplicateGroup('https://a.dev', '2')
+    const key = s.duplicateGroups[0].key
+    await s.resolveDuplicateGroupAsync(key, '2')
     expect(s.data.sites.map(x => x.id)).toEqual(['2'])
     expect(s.trashedSites.map(x => x.site.id)).toEqual(['1'])
   })
 
-  it('duplicate group actions ignore a keeper outside the group', () => {
+  it('duplicate group actions ignore a keeper outside the group', async () => {
     const s = useAppStore()
     s.data.sites = [
       { id: '1', name: 'A', url: 'https://a.dev', categoryId: null, tags: [], status: 'unknown', lastCheck: null, note: '' },
       { id: '2', name: 'A2', url: 'https://a.dev/', categoryId: null, tags: [], status: 'unknown', lastCheck: null, note: '' },
     ]
     s.persist = async () => {}
-    s.resolveDuplicateGroup('https://a.dev', 'zzz')
-    s.mergeDuplicateGroup('https://a.dev', 'zzz')
+    const key = s.duplicateGroups[0].key
+    await s.resolveDuplicateGroupAsync(key, 'zzz')
+    await s.mergeDuplicateGroup(key, 'zzz')
     expect(s.data.sites.map(x => x.id)).toEqual(['1', '2'])
     expect(s.trashedSites).toHaveLength(0)
   })
 
-  it('mergeDuplicateGroup unions tags, merges notes into keeper and trashes others', () => {
+  it('mergeDuplicateGroup unions tags, merges notes into keeper and trashes others', async () => {
     const s = useAppStore()
     s.data.sites = [
       { id: '1', name: 'A', url: 'https://a.dev', categoryId: null, tags: ['框架'], status: 'ok', lastCheck: null, note: '第一条' },
       { id: '2', name: 'A2', url: 'https://a.dev/', categoryId: null, tags: ['工具', '框架'], status: 'dead', lastCheck: null, note: '第二条' },
     ]
     s.persist = async () => {}
-    s.mergeDuplicateGroup('https://a.dev', '2')
+    const key = s.duplicateGroups[0].key
+    await s.mergeDuplicateGroup(key, '2')
     expect(s.data.sites).toHaveLength(1)
     const keeper = s.data.sites[0]
     expect(keeper.id).toBe('2')
@@ -1157,7 +1162,7 @@ describe('app store', () => {
       { id: '1', name: 'A', url: 'https://a.dev', categoryId: null, tags: [], status: 'unknown', lastCheck: null, note: '' },
       { id: '2', name: 'A2', url: 'https://a.dev/', categoryId: null, tags: [], status: 'unknown', lastCheck: null, note: '' },
     ]
-    s.markDuplicateGroup('https://a.dev')
+    s.markDuplicateGroup(s.duplicateGroups[0].key)
     expect(s.data.sites.every(x => x.tags.includes('重复'))).toBe(true)
     expect(s.data.tags).toContain('重复')
   })
