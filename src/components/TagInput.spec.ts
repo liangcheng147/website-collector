@@ -74,3 +74,18 @@ it('splits typed tags on separators', async () => {
   await input.trigger('keydown', { key: 'Enter' })
   expect(lastEmit(w)).toEqual(['甲', '乙'])
 })
+
+it('ignores Enter while composing Chinese text', async () => {
+  const w = make()
+  const input = w.find('input')
+  await input.setValue('测试')
+  await input.trigger('keydown', { key: 'Enter', isComposing: true })
+  expect(w.emitted('update:modelValue')).toBeUndefined()
+})
+
+it('keeps an existing tag that contains spaces', async () => {
+  const w = mount(TagInput, { props: { modelValue: [], available: ['machine learning'] } })
+  await openMenu(w)
+  await optionByText('machine learning').click()
+  expect(lastEmit(w)).toEqual(['machine learning'])
+})

@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { NButton, NCheckbox, NForm, NFormItem, NInput, NModal, NSelect, NText } from 'naive-ui'
+import type { SelectGroupOption, SelectOption } from 'naive-ui'
 import { useAppStore } from '../store/app'
-import type { Site } from '../types'
+import type { Category, Site } from '../types'
 import { urlKeys } from '../utils/url'
 import TagInput from './TagInput.vue'
 import AddCategoryModal from './AddCategoryModal.vue'
@@ -256,11 +257,63 @@ async function enrichBatch(created: Site[]) {
 
 const NEW_CAT = '__new_cat__'
 let lastCat: string | null = categoryId.value
-const categoryOptions = computed(() => [
-  { label: '未分类', value: '' },
-  ...store.flatCategories.map((c) => ({ label: '　'.repeat(c.depth) + c.name, value: c.id })),
-  { label: '+ 新建分类…', value: NEW_CAT },
-])
+
+const categoryPaths = computed(() => {
+  const map = new Map<string, string>()
+  const walk = (list: Category[], prefix: string) => {
+    for (const c of list) {
+      const path = prefix ? `${prefix} / ${c.name}` : c.name
+      map.set(c.id, path)
+      walk(c.children, path)
+    }
+  }
+  walk(store.data.categories, '')
+  return map
+})
+
+const recentCategoryIds = computed(() => {
+  const seen = new Set<string>()
+  const out: string[] = []
+  const sorted = [...store.data.sites].sort((a, b) => (b.updatedAt ?? '').localeCompare(a.updatedAt ?? ''))
+  for (const s of sorted) {
+    if (!s.categoryId || seen.has(s.categoryId)) continue
+    seen.add(s.categoryId)
+    out.push(s.categoryId)
+    if (out.length >= 5) break
+  }
+  return out
+})
+
+type CategoryOption = SelectOption | SelectGroupOption
+
+const categoryOptions = computed<CategoryOption[]>(() => {
+  const all: SelectOption[] = store.flatCategories.map(c => ({
+    label: categoryPaths.value.get(c.id) ?? c.name,
+    value: c.id,
+  }))
+  const recent = recentCategoryIds.value
+    .map(id => all.find(o => o.value === id))
+    .filter((o): o is SelectOption => !!o)
+  const options: CategoryOption[] = [{ label: '未分类', value: '' }]
+  if (recent.length) {
+    options.push({ type: 'group', label: '最近使用', key: 'recent', children: recent })
+    options.push({ type: 'group', label: '全部分类', key: 'all', children: all })
+  } else {
+    options.push(...all)
+  }
+  options.push({ label: '+ 新建分类…', value: NEW_CAT })
+  return options
+})
+
+const recentTags = computed(() => {
+  const counts = new Map<string, number>()
+  const sorted = [...store.data.sites].sort((a, b) => (b.updatedAt ?? '').localeCompare(a.updatedAt ?? ''))
+  for (const s of sorted.slice(0, 30)) {
+    for (const t of s.tags) counts.set(t, (counts.get(t) ?? 0) + 1)
+  }
+  return [...counts.entries()].sort((a, b) => b[1] - a[1]).slice(0, 8).map(([t]) => t)
+})
+
 const selectValue = computed(() => categoryId.value ?? '')
 function onCatChange(value: string | number | null) {
   if (value === NEW_CAT) {
@@ -275,6 +328,7 @@ function onCatChange(value: string | number | null) {
 }
 function onCatCreated(id: string) {
   categoryId.value = id
+  lastCat = id
   showAddCat.value = false
 }
 
@@ -469,8 +523,8 @@ function editDuplicate() { if (duplicate.value) emit('edit-existing', duplicate.
         <n-text data-testid="batch-preview">
           可添加 {{ batchRows.valid }} 条 · 重复 {{ batchRows.duplicate }} 条 · 无效 {{ batchRows.invalid }} 条
         </n-text>
-        <n-select :value="selectValue" :options="categoryOptions" @update:value="onCatChange" />
-        <TagInput :model-value="tags" :available="store.data.tags" :tag-colors="store.tagColors" @update:model-value="tags = $event" />
+        <n-select :value="selectValue" :options="categoryOptions" filterable @update:value="onCatChange" />
+        <TagInput :model-value="tags" :available="store.data.tags" :recent="recentTags" :tag-colors="store.tagColors" @update:model-value="tags = $event" />
       </template>
 
       <template v-else>
@@ -492,17 +546,17 @@ function editDuplicate() { if (duplicate.value) emit('edit-existing', duplicate.
 
         <div v-if="duplicate" class="duplicate-panel" data-testid="duplicate-panel">
           <b>链接已存在</b>
-          <span>已有：{{ duplicate.name }} · {{ store.flatCategories.find(c => c.id === duplicate?.categoryId)?.name ?? '未分类' }} · {{ duplicate.createdAt ? duplicate.createdAt.slice(0, 10) : '未知添加时间' }}</span>
+          <span>已有：{{ duplicate.name }} · {{ categoryPaths.get(duplicate.categoryId ?? '') ?? '未分类' }} · {{ duplicate.createdAt ? duplicate.createdAt.slice(0, 10) : '未知添加时间' }}</span>
           <n-button size="tiny" @click="openDuplicate">查看</n-button>
           <n-button size="tiny" @click="editDuplicate">编辑</n-button>
           <n-checkbox v-model:checked="allowDuplicate" data-testid="duplicate-still-add">仍然添加</n-checkbox>
         </div>
 
         <n-form-item label="分类">
-          <n-select :value="selectValue" :options="categoryOptions" @update:value="onCatChange" />
+          <n-select :value="selectValue" :options="categoryOptions" filterable @update:value="onCatChange" />
         </n-form-item>
         <n-form-item label="标签">
-          <TagInput :model-value="tags" :available="store.data.tags" :tag-colors="store.tagColors" @update:model-value="tags = $event" />
+          <TagInput :model-value="tags" :available="store.data.tags" :recent="recentTags" :tag-colors="store.tagColors" @update:model-value="tags = $event" />
         </n-form-item>
         <n-form-item label="备注（200 字以内）">
           <n-input v-model:value="note" type="textarea" data-testid="textarea-note" maxlength="200" placeholder="网站简介" @keydown.enter.prevent />

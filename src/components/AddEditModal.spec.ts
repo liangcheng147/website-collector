@@ -717,4 +717,57 @@ describe('AddEditModal', () => {
     expect(focused).toContain(input('input-url'))
     focusSpy.mockRestore()
   })
+
+  it('shows category paths and recent categories', async () => {
+    const store = useAppStore()
+    store.data = {
+      version: 1,
+      categories: [{ id: 'c1', name: '开发', children: [{ id: 'c2', name: '前端', children: [] }] }],
+      sites: [{ id: 's1', name: 'A', url: 'https://a.dev', categoryId: 'c2', tags: [], status: 'ok', lastCheck: null, note: '', updatedAt: '2026-01-02T00:00:00.000Z' }],
+      recycleBin: [],
+      tags: [],
+    }
+    const w = mount(AddEditModal)
+    await nextTick()
+    const options = w.findAllComponents({ name: 'Select' })[0].props('options') as Array<Record<string, unknown>>
+    const recent = options.find(o => o.type === 'group' && o.label === '最近使用')
+    expect(recent).toBeTruthy()
+    const all = options.find(o => o.key === 'all')?.children as Array<Record<string, unknown>>
+    expect(all.some(o => o.label === '开发 / 前端')).toBe(true)
+  })
+
+  it('passes recent tags to the tag input', async () => {
+    const store = useAppStore()
+    store.data = {
+      version: 1,
+      categories: [],
+      sites: [
+        { id: 's1', name: 'A', url: 'https://a.dev', categoryId: null, tags: ['框架', '工具'], status: 'ok', lastCheck: null, note: '', updatedAt: '2026-01-02T00:00:00.000Z' },
+        { id: 's2', name: 'B', url: 'https://b.dev', categoryId: null, tags: ['框架'], status: 'ok', lastCheck: null, note: '', updatedAt: '2026-01-01T00:00:00.000Z' },
+      ],
+      recycleBin: [],
+      tags: ['框架', '工具'],
+    }
+    const w = mount(AddEditModal)
+    await nextTick()
+    expect(w.findComponent({ name: 'TagInput' }).props('recent')).toEqual(['框架', '工具'])
+  })
+
+  it('opens create-category with the current context as parent', async () => {
+    const store = useAppStore()
+    store.data = {
+      version: 1,
+      categories: [{ id: 'c1', name: '开发', children: [] }],
+      sites: [],
+      recycleBin: [],
+      tags: [],
+    }
+    const w = mount(AddEditModal, { props: { defaultCategoryId: 'c1' } })
+    await nextTick()
+    w.findAllComponents({ name: 'Select' })[0].vm.$emit('update:value', '__new_cat__')
+    await nextTick()
+    const modal = w.findComponent({ name: 'AddCategoryModal' })
+    expect(modal.exists()).toBe(true)
+    expect(modal.props('parentId')).toBe('c1')
+  })
 })

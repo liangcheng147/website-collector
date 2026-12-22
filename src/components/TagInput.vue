@@ -8,6 +8,7 @@ const props = defineProps<{
   modelValue: string[]
   available: string[]
   tagColors?: Record<string, TagColorId>
+  recent?: string[]
 }>()
 const emit = defineEmits<{ (e: 'update:modelValue', v: string[]): void }>()
 
@@ -21,8 +22,14 @@ const pattern = ref('')
 const enterToggled = ref(false)
 
 function onKeydown(e: KeyboardEvent) {
-  if (e.key === 'Enter') enterToggled.value = true
-  // Enter 若未触发 update:value，也要复位，避免残留标志影响后续 × 删除
+  if (e.key === 'Enter') {
+    // 中文选词时 Enter 用于确认候选，不能当成“创建/确认标签”提交。
+    if (e.isComposing || e.keyCode === 229) {
+      e.stopPropagation()
+      return
+    }
+    enterToggled.value = true
+  }
   nextTick(() => {
     enterToggled.value = false
   })
@@ -30,11 +37,18 @@ function onKeydown(e: KeyboardEvent) {
 
 // 已选标签不重复出现在候选里（大小写不敏感）
 const selectedKeys = computed(() => new Set(props.modelValue.map(t => t.toLowerCase())))
-const options = computed(() =>
-  props.available
-    .filter(t => !selectedKeys.value.has(t.toLowerCase()))
-    .map(t => ({ label: t, value: t })),
-)
+const options = computed(() => {
+  const seen = new Set<string>()
+  const list = [...(props.recent ?? []), ...props.available]
+  return list
+    .filter((t) => {
+      const key = t.toLowerCase()
+      if (seen.has(key) || selectedKeys.value.has(key)) return false
+      seen.add(key)
+      return true
+    })
+    .map(t => ({ label: t, value: t }))
+})
 const availableKeys = computed(() => new Set(props.available.map(t => t.toLowerCase())))
 
 function splitCreated(raw: string): string[] {
