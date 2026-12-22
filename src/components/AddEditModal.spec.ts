@@ -137,6 +137,89 @@ describe('AddEditModal', () => {
     expect(store.data.sites).toHaveLength(2)
   })
 
+  it('resets the still-add exception when the URL changes', async () => {
+    const store = useAppStore()
+    store.data = {
+      version: 1,
+      categories: [],
+      sites: [
+        { id: '1', name: 'One', url: 'https://one.dev', categoryId: null, tags: [], status: 'ok', lastCheck: null, note: '', createdAt: '2026-01-01T00:00:00.000Z' },
+        { id: '2', name: 'Two', url: 'https://two.dev', categoryId: null, tags: [], status: 'ok', lastCheck: null, note: '', createdAt: '2026-01-02T00:00:00.000Z' },
+      ],
+      recycleBin: [],
+      tags: [],
+    }
+    mount(AddEditModal)
+    await nextTick()
+    setValue('input-name', 'New')
+    setValue('input-url', 'https://one.dev')
+    await nextTick()
+    clickCheckbox('duplicate-still-add')
+    await nextTick()
+    expect(document.body.querySelector('[data-testid="duplicate-still-add"]')?.classList.contains('n-checkbox--checked')).toBe(true)
+    setValue('input-url', 'https://two.dev')
+    await nextTick()
+    expect(document.body.querySelector('[data-testid="duplicate-still-add"]')?.classList.contains('n-checkbox--checked') ?? false).toBe(false)
+    saveBtn().click()
+    await flushPromises()
+    expect(store.data.sites).toHaveLength(2)
+  })
+
+  it('keeps the still-add exception when saving a bare domain', async () => {
+    const store = useAppStore()
+    store.data = {
+      version: 1,
+      categories: [],
+      sites: [{ id: '1', name: 'Bare', url: 'https://bare.dev', categoryId: null, tags: [], status: 'ok', lastCheck: null, note: '' }],
+      recycleBin: [],
+      tags: [],
+    }
+    mount(AddEditModal)
+    await nextTick()
+    setValue('input-name', 'New')
+    setValue('input-url', 'bare.dev')
+    await nextTick()
+    clickCheckbox('duplicate-still-add')
+    await nextTick()
+    saveBtn().click()
+    await flushPromises()
+    expect(store.data.sites).toHaveLength(2)
+  })
+
+  it('detects duplicates in real time for a bare domain', async () => {
+    const store = useAppStore()
+    store.data = {
+      version: 1,
+      categories: [],
+      sites: [{ id: '1', name: 'Bare', url: 'https://bare.dev', categoryId: null, tags: [], status: 'ok', lastCheck: null, note: '' }],
+      recycleBin: [],
+      tags: [],
+    }
+    mount(AddEditModal)
+    await nextTick()
+    setValue('input-url', 'bare.dev')
+    await nextTick()
+    expect(document.body.querySelector('[data-testid="duplicate-panel"]')).not.toBeNull()
+  })
+
+  it('emits edit-existing for the duplicate site', async () => {
+    const store = useAppStore()
+    store.data = {
+      version: 1,
+      categories: [],
+      sites: [{ id: '1', name: 'Existing', url: 'https://exists.dev', categoryId: null, tags: [], status: 'ok', lastCheck: null, note: '' }],
+      recycleBin: [],
+      tags: [],
+    }
+    const w = mount(AddEditModal)
+    await nextTick()
+    setValue('input-url', 'https://exists.dev')
+    await nextTick()
+    const panel = document.body.querySelector('[data-testid="duplicate-panel"]') as HTMLElement
+    ;(Array.from(panel.querySelectorAll('button')).find(b => b.textContent?.includes('编辑')) as HTMLElement).click()
+    expect(w.emitted('edit-existing')?.[0]?.[0]).toMatchObject({ id: '1' })
+  })
+
   it('shows error for duplicate URL on edit', async () => {
     const store = useAppStore()
     store.data = {

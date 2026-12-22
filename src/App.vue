@@ -95,10 +95,17 @@ function openAdd(options: { categoryId?: string | null; batch?: boolean; clipboa
 }
 function openEdit(site?: Site) {
   if (!site) return
+  const reopen = modal.value === 'add'
   editing.value = site
   addBatch.value = false
   addClipboard.value = undefined
-  modal.value = 'add'
+  if (reopen) {
+    // 添加弹窗已打开时先卸载，避免沿用旧表单状态。
+    modal.value = ''
+    void nextTick(() => { modal.value = 'add' })
+  } else {
+    modal.value = 'add'
+  }
 }
 async function switchDataDir() {
   try {
@@ -575,6 +582,7 @@ onUnmounted(() => {
             :initial-batch="addBatch"
             :initial-clipboard="addClipboard"
             @close="modal = ''; addBatch = false; addClipboard = undefined"
+            @edit-existing="openEdit"
           />
           <ImportExportModal v-if="modal === 'import'" @close="modal = ''" />
           <SettingsModal v-if="modal === 'settings'" @close="modal = ''" />

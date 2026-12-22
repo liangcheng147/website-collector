@@ -28,6 +28,10 @@ const validationMsg = ref('')
 const categoryId = ref<string | null>(props.editing?.categoryId ?? props.defaultCategoryId ?? null)
 const dup = ref(false)
 const allowDuplicate = ref(false)
+// 改网址后人工例外失效；仅归一化差异（如补 https://）不重置。
+watch(url, (next, prev) => {
+  if (normalizeInput(next) !== normalizeInput(prev)) allowDuplicate.value = false
+})
 const showAddCat = ref(false)
 const pendingCat = ref<string | null>(null)
 const titleError = ref('')
@@ -65,7 +69,7 @@ const dirty = computed(() => JSON.stringify({
 
 const duplicate = computed<Site | null>(() => {
   if (props.editing || !url.value.trim()) return null
-  const key = urlKeys(url.value).exact
+  const key = urlKeys(normalizeInput(url.value)).exact
   if (!key) return null
   return store.data.sites.find(s => urlKeys(s.url).exact === key) ?? null
 })
