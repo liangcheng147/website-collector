@@ -163,6 +163,45 @@ describe('ImportExportModal', () => {
     expect(document.body.textContent).toContain('网址 ← 网址')
   })
 
+  it('refuses to import when the preview target version changed', async () => {
+    const store = useAppStore()
+    await mountModal()
+    actionButton('导入 CSV')!.click()
+    await flushPromises()
+    store.data.version = 2
+    actionButton('确认导入')!.click()
+    await flushPromises()
+    expect(createBackupMock).not.toHaveBeenCalled()
+    expect(saveDataMock).not.toHaveBeenCalled()
+    expect(document.body.querySelector('[data-testid="import-message"]')?.textContent).toContain('收藏版本已变化')
+  })
+
+  it('keeps the original library and preview when backup fails', async () => {
+    const store = useAppStore()
+    await mountModal()
+    actionButton('导入 CSV')!.click()
+    await flushPromises()
+    createBackupMock.mockRejectedValueOnce(new Error('backup'))
+    actionButton('确认导入')!.click()
+    await flushPromises()
+    expect(saveDataMock).not.toHaveBeenCalled()
+    expect(store.data.sites).toHaveLength(0)
+    expect(document.body.querySelector('[data-testid="csv-table"]')).not.toBeNull()
+    expect(document.body.textContent).toContain('导入失败')
+  })
+
+  it('reports planned counts on successful CSV import', async () => {
+    const store = useAppStore()
+    await mountModal()
+    actionButton('导入 CSV')!.click()
+    await flushPromises()
+    actionButton('确认导入')!.click()
+    await flushPromises()
+    expect(store.flashMsg).toContain('新增 2')
+    expect(store.flashMsg).toContain('跳过 0')
+    expect(store.flashMsg).toContain('无效 0')
+  })
+
   it('keeps preview selection by stable id while searching', async () => {
     previewImportMock.mockResolvedValue({
       data: { version: 1, categories: [], sites: [], recycleBin: [], tags: [] },

@@ -23,6 +23,8 @@ const dragOver = ref(false)
 const csvRows = ref<api.CsvRow[]>([])
 const csvHeaders = ref<string[]>([])
 const csvSelected = ref<Set<string>>(new Set())
+const csvTargetVersion = ref<number | null>(null)
+const importStatus = ref<{ kind: 'idle' | 'busy' | 'success' | 'error'; text: string }>({ kind: 'idle', text: '' })
 const csvSearch = ref('')
 const csvStrategy = ref<'skip' | 'smart' | 'incoming' | 'keep-both'>('skip')
 const csvTargetCategory = ref<string | null>(null)
@@ -132,11 +134,13 @@ function formatFromPath(path: string): 'json' | 'md' | 'html' | 'csv' | null {
 }
 
 async function loadFile(path: string, format: 'json' | 'md' | 'html' | 'csv') {
+  importStatus.value = { kind: 'idle', text: '' }
   revision.value = store.revision
   if (format === 'csv') {
     const result = await api.previewCsvImport(path)
     csvRows.value = result.rows
     csvHeaders.value = result.headers
+    csvTargetVersion.value = result.targetVersion
     csvSelected.value = new Set(result.rows.filter(r => r.valid).map(r => r.id))
     preview.value = null
     return
@@ -207,20 +211,36 @@ function buildCsvData(): AppData {
 async function applyCsvImport() {
   if (busy.value || !csvRows.value.length || !canUseDisk()) return
   if (revision.value !== store.revision) { msg.value = '收藏已变化，请重新选择文件'; return }
-  const data = buildCsvData()
-  if (!data.sites.length) { msg.value = '没有可导入的站点'; return }
+  if (csvTargetVersion.value !== null && csvTargetVersion.value !== store.data.version) {
+    msg.value = '收藏版本已变化，请重新选择文件'
+    return
+  }
+  const plan = planCsvImport(
+    store.data,
+    csvRows.value,
+    csvSelected.value,
+    csvStrategy.value,
+    csvTargetCategory.value,
+    () => store.id_gen(),
+  )
+  if (!plan.added && !plan.updated && !plan.keptBoth) { msg.value = '没有可导入的站点'; return }
+  importStatus.value = { kind: 'busy', text: '正在备份并写入…' }
   busy.value = true
   store.saving = true
   try {
     await api.createBackup()
-    await api.saveData(data, true)
-    store.replaceDataFromBackup(data)
+    await api.saveData(plan.data, true)
+    store.replaceDataFromBackup(plan.data)
     store.clearSelection()
     store.setView({ kind: 'all' })
-    store.flash('CSV 导入完成，当前共 ' + data.sites.length + ' 条')
+    const text = `CSV 导入完成：新增 ${plan.added} · 合并 ${plan.updated} · 两者保留 ${plan.keptBoth} · 跳过 ${plan.skipped} · 无效 ${plan.invalid}`
+    importStatus.value = { kind: 'success', text }
+    store.flash(text + '，当前共 ' + plan.data.sites.length + ' 条')
     emit('close')
-  } catch (e) { msg.value = '保存失败，原库未替换：' + e }
-  finally { busy.value = false; store.saving = false }
+  } catch (e) {
+    importStatus.value = { kind: 'error', text: '导入失败，原库未替换：' + e }
+    msg.value = importStatus.value.text
+  } finally { busy.value = false; store.saving = false }
 }
 
 async function applyImport() {
@@ -228,6 +248,12 @@ async function applyImport() {
   if (busy.value || !result || !canUseDisk()) return
   if (replace.value && !overwriteConfirmed.value) { msg.value = '请先确认覆盖影响'; return }
   if (revision.value !== store.revision) { msg.value = '收藏已变化，请重新选择文件'; preview.value = null; return }
+  if (result.targetVersion != null && result.targetVersion !== store.data.version) {
+    msg.value = '收藏版本已变化，请重新选择文件'
+    preview.value = null
+    return
+  }
+  importStatus.value = { kind: 'busy', text: '正在备份并写入…' }
   busy.value = true
   store.saving = true
   try {
@@ -239,10 +265,14 @@ async function applyImport() {
     store.replaceDataFromBackup(result.data)
     store.clearSelection()
     store.setView({ kind: 'all' })
-    store.flash('导入完成，当前共 ' + result.data.sites.length + ' 条')
+    const text = `导入完成：新增 ${result.added} · 合并 ${result.conflicts} · 跳过 ${result.duplicates} · 无效 ${result.invalid}`
+    importStatus.value = { kind: 'success', text }
+    store.flash(text + '，当前共 ' + result.data.sites.length + ' 条')
     emit('close')
-  } catch (e) { msg.value = '保存失败，原库未替换：' + e }
-  finally { busy.value = false; store.saving = false }
+  } catch (e) {
+    importStatus.value = { kind: 'error', text: '导入失败，原库未替换：' + e }
+    msg.value = importStatus.value.text
+  } finally { busy.value = false; store.saving = false }
 }
 
 const exportSites = computed<Site[]>(() => {
@@ -457,7 +487,8 @@ function openDataDir() { void api.openDataDir() }
         <n-button size="small" quaternary @click="openDataDir">打开数据目录</n-button>
       </template>
 
-      <n-text v-if="msg" type="error">{{ msg }}</n-text>
+      <n-text v-if="importStatus.text" :type="importStatus.kind === 'error' ? 'error' : importStatus.kind === 'success' ? 'success' : 'info'" data-testid="import-status">{{ importStatus.text }}</n-text>
+      <n-text v-if="msg" type="error" data-testid="import-message">{{ msg }}</n-text>
     </div>
     <template #footer>
       <div class="modal-footer"><n-button :disabled="busy" @click="emit('close')">关闭</n-button></div>
