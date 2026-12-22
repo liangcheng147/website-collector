@@ -260,7 +260,7 @@ describe('AddEditModal', () => {
     expect(fetchFaviconMock).toHaveBeenCalledWith('https://test.dev')
   })
 
-  it('save awaits a favicon fetch started by blur before persisting', async () => {
+  it('does not wait for a slow favicon and backfills the saved site', async () => {
     const store = useAppStore()
     store.data = { version: 1, categories: [], sites: [], recycleBin: [], tags: [] }
     store.settings.autoFetchFavicon = true
@@ -273,12 +273,116 @@ describe('AddEditModal', () => {
     input('input-url').dispatchEvent(new Event('blur'))
     await nextTick()
     saveBtn().click()
-    await nextTick()
-    expect(store.data.sites).toHaveLength(0)
-    resolveFetch({ faviconPath: 'C:/data/favicons/late.png' })
     await flushPromises()
     expect(store.data.sites).toHaveLength(1)
+    expect(store.data.sites[0].faviconPath ?? null).toBeNull()
+    resolveFetch({ faviconPath: 'C:/data/favicons/late.png' })
+    await flushPromises()
     expect(store.data.sites[0].faviconPath).toBe('C:/data/favicons/late.png')
+  })
+
+  it('falls back to the domain when the title fetch fails', async () => {
+    const store = useAppStore()
+    store.data = { version: 1, categories: [], sites: [], recycleBin: [], tags: [] }
+    fetchSiteTitleMock.mockRejectedValue(new Error('offline'))
+    mount(AddEditModal)
+    await nextTick()
+    setValue('input-url', 'https://fallback.dev')
+    input('input-url').dispatchEvent(new Event('blur'))
+    await flushPromises()
+    expect(input('input-name').value).toBe('fallback.dev')
+  })
+
+  it('does not overwrite a manually typed name with a fetched title', async () => {
+    const store = useAppStore()
+    store.data = { version: 1, categories: [], sites: [], recycleBin: [], tags: [] }
+    mount(AddEditModal)
+    await nextTick()
+    setValue('input-name', 'My Name')
+    setValue('input-url', 'https://named.dev')
+    input('input-url').dispatchEvent(new Event('blur'))
+    await flushPromises()
+    expect(input('input-name').value).toBe('My Name')
+  })
+
+  it('ignores an out-of-order title result', async () => {
+    const store = useAppStore()
+    store.data = { version: 1, categories: [], sites: [], recycleBin: [], tags: [] }
+    let resolveA!: (value: string) => void
+    let resolveB!: (value: string) => void
+    fetchSiteTitleMock
+      .mockReturnValueOnce(new Promise((resolve) => { resolveA = resolve }))
+      .mockReturnValueOnce(new Promise((resolve) => { resolveB = resolve }))
+    mount(AddEditModal)
+    await nextTick()
+    setValue('input-url', 'https://a.dev')
+    input('input-url').dispatchEvent(new Event('blur'))
+    await nextTick()
+    setValue('input-url', 'https://b.dev')
+    input('input-url').dispatchEvent(new Event('blur'))
+    await nextTick()
+    resolveB('B Title')
+    await flushPromises()
+    resolveA('A Title')
+    await flushPromises()
+    expect(input('input-name').value).toBe('B Title')
+  })
+
+  it('normalizes a missing scheme before fetching title and icon', async () => {
+    const store = useAppStore()
+    store.data = { version: 1, categories: [], sites: [], recycleBin: [], tags: [] }
+    mount(AddEditModal)
+    await nextTick()
+    setValue('input-url', 'bare.dev')
+    await nextTick()
+    ;(document.body.querySelector('[data-testid="btn-fetch-title"]') as HTMLElement).click()
+    await flushPromises()
+    expect(fetchSiteTitleMock).toHaveBeenCalledWith('https://bare.dev')
+    ;(document.body.querySelector('[data-testid="btn-fetch-favicon"]') as HTMLElement).click()
+    await flushPromises()
+    expect(fetchFaviconMock).toHaveBeenCalledWith('https://bare.dev')
+  })
+
+  it('does not apply a late favicon after the library is replaced', async () => {
+    const store = useAppStore()
+    store.data = { version: 1, categories: [], sites: [], recycleBin: [], tags: [] }
+    store.settings.autoFetchFavicon = true
+    let resolveFetch!: (value: { faviconPath: string } | null) => void
+    fetchFaviconMock.mockReturnValue(new Promise((resolve) => { resolveFetch = resolve }))
+    const w = mount(AddEditModal)
+    await nextTick()
+    setValue('input-name', 'Test Site')
+    setValue('input-url', 'https://test.dev')
+    input('input-url').dispatchEvent(new Event('blur'))
+    await nextTick()
+    saveBtn().click()
+    await flushPromises()
+    const replaced = { ...store.data, sites: store.data.sites.map(s => ({ ...s })) }
+    store.data = replaced
+    resolveFetch({ faviconPath: 'C:/data/favicons/late.png' })
+    await flushPromises()
+    expect(store.data.sites[0].faviconPath ?? null).toBeNull()
+    w.unmount()
+  })
+
+  it('does not backfill another site after switching the edit target', async () => {
+    const store = useAppStore()
+    const siteA = { id: 'a', name: 'A', url: 'https://a.dev', categoryId: null, tags: [], status: 'ok' as const, lastCheck: null, note: '', faviconPath: null as string | null }
+    const siteB = { id: 'b', name: 'B', url: 'https://b.dev', categoryId: null, tags: [], status: 'ok' as const, lastCheck: null, note: '', faviconPath: null as string | null }
+    store.data = { version: 1, categories: [], sites: [siteA, siteB], recycleBin: [], tags: [] }
+    store.settings.autoFetchFavicon = true
+    let resolveFetch!: (value: { faviconPath: string } | null) => void
+    fetchFaviconMock.mockReturnValue(new Promise((resolve) => { resolveFetch = resolve }))
+    const w = mount(AddEditModal, { props: { editing: siteA } })
+    await nextTick()
+    ;(document.body.querySelector('[data-testid="btn-fetch-favicon"]') as HTMLElement).click()
+    await nextTick()
+    saveBtn().click()
+    await flushPromises()
+    await w.setProps({ editing: siteB })
+    resolveFetch({ faviconPath: 'C:/data/favicons/a.png' })
+    await flushPromises()
+    expect(siteA.faviconPath ?? null).toBeNull()
   })
 
   it('drops the old faviconPath when the URL changes and fetching fails', async () => {

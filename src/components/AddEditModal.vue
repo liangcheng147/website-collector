@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { NButton, NCheckbox, NForm, NFormItem, NInput, NModal, NSelect, NText } from 'naive-ui'
 import { useAppStore } from '../store/app'
 import type { Site } from '../types'
@@ -46,9 +46,13 @@ const confirmClose = ref(false)
 const clipboardPrompt = ref('')
 const urlInput = ref<InstanceType<typeof NInput> | null>(null)
 let faviconRequestSeq = 0
-let pendingFavicon: { url: string; promise: Promise<void> } | null = null
+let titleRequestSeq = 0
+let session = 0
+let pendingFavicon: { url: string; seq: number; promise: Promise<string | null> } | null = null
 let closed = false
 onBeforeUnmount(() => { closed = true })
+// 切换编辑条目时作废旧请求，避免迟到结果写到另一条记录。
+watch(() => props.editing?.id, (next, prev) => { if (next !== prev) session++ })
 
 const initialSnapshot = JSON.stringify({
   name: name.value, url: url.value, tags: tags.value, note: note.value, starred: starred.value,
@@ -270,46 +274,61 @@ function onCatCreated(id: string) {
   showAddCat.value = false
 }
 
+function domainOf(raw: string): string {
+  try { return new URL(raw).hostname } catch { return '' }
+}
+
 async function fetchTitle() {
-  if (!url.value.trim()) return
-  const targetUrl = url.value.trim()
+  const targetUrl = normalizeInput(url.value)
+  if (!targetUrl) return
+  const seq = ++titleRequestSeq
+  const dataRef = store.data
+  const sessionAtStart = session
   fetchingTitle.value = true
   titleError.value = ''
   try {
     const title = await api.fetchSiteTitle(targetUrl)
-    if (url.value.trim() === targetUrl && title && !name.value.trim()) name.value = title
+    if (seq !== titleRequestSeq) return
+    if (closed || session !== sessionAtStart || store.data !== dataRef) return
+    if (normalizeInput(url.value) !== targetUrl) return
+    if (!name.value.trim()) name.value = title || domainOf(targetUrl)
   } catch {
+    if (seq !== titleRequestSeq) return
+    if (closed || session !== sessionAtStart || store.data !== dataRef) return
     titleError.value = '无法获取标题，已使用域名'
-    if (!name.value.trim()) {
-      try { name.value = new URL(targetUrl).hostname } catch { /* ignore */ }
-    }
+    if (!name.value.trim()) name.value = domainOf(targetUrl)
   } finally {
-    fetchingTitle.value = false
+    if (seq === titleRequestSeq) fetchingTitle.value = false
   }
 }
 
-function fetchFavicon(target?: string): Promise<void> {
-  const targetUrl = (target ?? url.value).trim()
-  if (!targetUrl) return Promise.resolve()
+function fetchFavicon(target?: string): Promise<string | null> {
+  const targetUrl = normalizeInput(target ?? url.value)
+  if (!targetUrl) return Promise.resolve(null)
   if (pendingFavicon && pendingFavicon.url === targetUrl) return pendingFavicon.promise
   const seq = ++faviconRequestSeq
+  const dataRef = store.data
+  const sessionAtStart = session
   fetchingFavicon.value = true
-  const promise = (async () => {
+  const promise = (async (): Promise<string | null> => {
+    let path: string | null
     try {
       const result = await api.fetchFavicon(targetUrl)
-      if (url.value.trim() === targetUrl && result?.faviconPath) {
-        faviconPath.value = result.faviconPath
-        faviconUrl.value = targetUrl
-      }
-    } catch { /* optional */ }
+      path = result?.faviconPath ?? null
+    } catch { path = null }
     finally {
       if (seq === faviconRequestSeq) {
         pendingFavicon = null
         fetchingFavicon.value = false
       }
     }
+    if (path && seq === faviconRequestSeq && !closed && session === sessionAtStart && store.data === dataRef && normalizeInput(url.value) === targetUrl) {
+      faviconPath.value = path
+      faviconUrl.value = targetUrl
+    }
+    return path
   })()
-  pendingFavicon = { url: targetUrl, promise }
+  pendingFavicon = { url: targetUrl, seq, promise }
   return promise
 }
 
@@ -328,19 +347,6 @@ function onUrlBlur() {
   discardStaleFavicon()
   if (autoName.value) void fetchTitle()
   if (autoIcon.value && store.settings.autoFetchFavicon) void fetchFavicon()
-}
-
-async function alignFaviconBeforeSave() {
-  const target = url.value.trim()
-  discardStaleFavicon()
-  if (!target) return
-  if (pendingFavicon && pendingFavicon.url === target) {
-    await pendingFavicon.promise
-    return
-  }
-  if (!faviconPath.value && autoIcon.value && store.settings.autoFetchFavicon) {
-    await fetchFavicon(target)
-  }
 }
 
 function onKeydown(e: KeyboardEvent) {
@@ -369,9 +375,15 @@ async function save() {
     return
   }
   busy.value = true
+  const dataRef = store.data
+  const sessionAtStart = session
   const target = url.value
+  const iconPromise = (!faviconPath.value && (pendingFavicon?.url === target || (autoIcon.value && store.settings.autoFetchFavicon)))
+    ? fetchFavicon(target)
+    : (pendingFavicon?.url === target ? pendingFavicon.promise : null)
+  const iconSeq = iconPromise ? (pendingFavicon?.seq ?? null) : null
+  let savedId: string | null = props.editing?.id ?? null
   try {
-    await alignFaviconBeforeSave()
     if (closed || batch.value || url.value !== target) return
     const updatedError = store.validateSite(name.value, url.value, note.value)
     if (updatedError) { validationMsg.value = updatedError; return }
@@ -381,10 +393,23 @@ async function save() {
         tags: tags.value, note: note.value, starred: starred.value, faviconPath: faviconPath.value,
       })
     } else {
-      await store.addSite({
+      const created = await store.addSite({
         name: name.value.trim(), url: url.value.trim(), categoryId: categoryId.value,
         tags: tags.value, note: note.value, starred: starred.value, faviconPath: faviconPath.value,
       }, { allowDuplicate: allowDuplicate.value })
+      savedId = created?.id ?? null
+    }
+    if (iconPromise && savedId && iconSeq !== null) {
+      const siteId = savedId
+      void iconPromise.then(path => {
+        if (!path || session !== sessionAtStart || store.data !== dataRef) return
+        if (iconSeq !== faviconRequestSeq) return
+        const site = store.data.sites.find(s => s.id === siteId && s.url === target)
+        if (!site || site.faviconPath === path) return
+        site.faviconPath = path
+        site.updatedAt = new Date().toISOString()
+        void store.persist()
+      })
     }
   } finally {
     busy.value = false

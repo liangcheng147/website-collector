@@ -45,17 +45,19 @@ export const sitesActions = actionsFor({
     return this.data.sites.some(s => s.id !== excludeId && urlKeys(s.url).exact === key)
   },
 
-  async addSite(input: { name: string; url: string; categoryId: string | null; tags: string[]; note: string; faviconPath?: string | null; starred?: boolean }, options?: { allowDuplicate?: boolean }) {
-    if (!options?.allowDuplicate && this.isDuplicateUrl(input.url)) return
+  async addSite(input: { name: string; url: string; categoryId: string | null; tags: string[]; note: string; faviconPath?: string | null; starred?: boolean }, options?: { allowDuplicate?: boolean }): Promise<Site | null> {
+    if (!options?.allowDuplicate && this.isDuplicateUrl(input.url)) return null
     const now = new Date().toISOString()
-    this.data.sites.push({
+    const site: Site = {
       createdAt: now, updatedAt: now, id: this.id_gen(), name: input.name, url: input.url,
       categoryId: input.categoryId, tags: [...input.tags],
       starred: !!input.starred,
       status: 'unknown', lastCheck: null, note: input.note,
       faviconPath: input.faviconPath ?? null,
-    })
+    }
+    this.data.sites.push(site)
     await this.refreshTags()
+    return site
   },
 
   async updateSite(id: string, patch: Partial<Site>) {
