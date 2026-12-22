@@ -1,4 +1,4 @@
-use crate::{bookmarks_html, check, config, data, favicon, md, settings};
+use crate::{bookmarks_html, check, config, csv, data, favicon, md, settings};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::Manager;
@@ -253,6 +253,75 @@ pub fn set_settings(app: tauri::AppHandle, settings: settings::Settings) -> Resu
 }
 
 
+#[derive(serde::Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct ImportRow {
+    id: String,
+    source: String,
+    source_line: Option<usize>,
+    name: String,
+    url: String,
+    category: String,
+    tags: Vec<String>,
+    note: String,
+    starred: bool,
+    valid: bool,
+    duplicate: bool,
+    conflict: bool,
+    error: Option<String>,
+}
+
+fn category_path_map(categories: &[data::Category]) -> std::collections::HashMap<String, String> {
+    fn walk(cats: &[data::Category], prefix: &str, out: &mut std::collections::HashMap<String, String>) {
+        for c in cats {
+            let path = if prefix.is_empty() { c.name.clone() } else { format!("{}/{}", prefix, c.name) };
+            out.insert(c.id.clone(), path.clone());
+            walk(&c.children, &path, out);
+        }
+    }
+    let mut out = std::collections::HashMap::new();
+    walk(categories, "", &mut out);
+    out
+}
+
+fn build_import_rows(source: &str, incoming: &data::AppData, existing: &data::AppData) -> Vec<ImportRow> {
+    let paths = category_path_map(&incoming.categories);
+    let existing_keys: std::collections::HashSet<String> = existing.sites.iter().map(|s| data::normalize_url(&s.url)).collect();
+    let mut seen = std::collections::HashSet::new();
+    incoming.sites.iter().map(|s| {
+        let valid = url::Url::parse(&s.url)
+            .map(|u| matches!(u.scheme(), "http" | "https") && u.has_host())
+            .unwrap_or(false);
+        let key = data::normalize_url(&s.url);
+        let duplicate = valid && !seen.insert(key.clone());
+        let conflict = valid && existing_keys.contains(&key);
+        let error = if !valid {
+            Some("无效网址".to_string())
+        } else if duplicate {
+            Some("文件内重复".to_string())
+        } else if conflict {
+            Some("库内已存在".to_string())
+        } else {
+            None
+        };
+        ImportRow {
+            id: s.id.clone(),
+            source: source.to_string(),
+            source_line: None,
+            name: s.name.clone(),
+            url: s.url.clone(),
+            category: s.category_id.as_ref().and_then(|id| paths.get(id)).cloned().unwrap_or_default(),
+            tags: s.tags.clone(),
+            note: s.note.clone(),
+            starred: s.activity.starred,
+            valid,
+            duplicate,
+            conflict,
+            error,
+        }
+    }).collect()
+}
+
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ImportPreview {
@@ -261,6 +330,9 @@ pub struct ImportPreview {
     conflicts: usize,
     duplicates: usize,
     invalid: usize,
+    source: String,
+    target_version: u32,
+    rows: Vec<ImportRow>,
 }
 
 #[tauri::command]
@@ -284,6 +356,8 @@ pub fn preview_import(app: tauri::AppHandle, path: String, format: String, overw
         _ => return Err("不支持的格式".into()),
     };
     data::repair_ids(&mut incoming);
+    let rows = build_import_rows(&format, &incoming, &current);
+    let target_version = current.version;
     let mut seen = std::collections::HashSet::new();
     let existing: std::collections::HashSet<_> = current.sites.iter().map(|s| data::normalize_url(&s.url)).collect();
     let mut conflicts = 0;
@@ -302,7 +376,7 @@ pub fn preview_import(app: tauri::AppHandle, path: String, format: String, overw
         data::merge_into(&mut current, &incoming);
         current
     };
-    Ok(ImportPreview { data, added: seen.len() - conflicts, conflicts, duplicates, invalid })
+    Ok(ImportPreview { data, added: seen.len() - conflicts, conflicts, duplicates, invalid, source: format, target_version, rows })
 }
 
 #[tauri::command]
@@ -310,6 +384,40 @@ pub fn export_selected(path: String, sites: Vec<data::Site>) -> Result<(), Strin
     let mut data = data::AppData { sites, ..Default::default() };
     for s in &mut data.sites { s.category_id = None; }
     md::export_md_to_path(&data, std::path::Path::new(&path))
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CsvPreview {
+    rows: Vec<csv::CsvRow>,
+    source: String,
+    target_version: u32,
+}
+
+#[tauri::command]
+pub fn preview_csv_import(app: tauri::AppHandle, path: String) -> Result<CsvPreview, String> {
+    let current = data::read_library(&active_data_dir(&app))?;
+    let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
+    let target_version = current.version;
+    Ok(CsvPreview { rows: csv::parse_csv(&text, &current), source: "csv".into(), target_version })
+}
+
+#[tauri::command]
+pub fn export_csv_to_file(app: tauri::AppHandle, path: String, sites: Vec<data::Site>, include_visits: bool, include_check: bool) -> Result<(), String> {
+    let current = data::read_library(&active_data_dir(&app))?;
+    let text = csv::export_csv(&sites, &current.categories, include_visits, include_check);
+    std::fs::write(path, text).map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn export_json_data_to_file(path: String, data: data::AppData) -> Result<(), String> {
+    data::export_json_to_path(&data, std::path::Path::new(&path))
+}
+
+#[tauri::command]
+pub fn export_html_data_to_file(path: String, data: data::AppData) -> Result<(), String> {
+    let html = bookmarks_html::export_bookmarks_html(&data);
+    std::fs::write(path, html).map_err(|e| e.to_string())
 }
 #[cfg(test)]
 mod tests {
@@ -329,5 +437,37 @@ mod tests {
         let state = BootState::default();
         assert!(!state.started.load(Ordering::SeqCst));
         assert!(!state.shown.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn import_rows_distinguish_duplicates_and_keep_ids() {
+        use crate::data::{AppData, Site};
+        fn site(id: &str, name: &str, url: &str) -> Site {
+            Site {
+                id: id.into(), name: name.into(), url: url.into(), category_id: None,
+                tags: vec![], status: "unknown".into(), last_check: None, note: "".into(),
+                favicon_path: None, activity: Default::default(), consecutive_failures: 0,
+                check_history: vec![], check_ignored: false,
+            }
+        }
+        let existing = AppData { version: 7, sites: vec![site("e1", "Lib", "https://lib.dev")], ..Default::default() };
+        let incoming = AppData {
+            version: 1,
+            sites: vec![
+                site("row_a", "A", "https://a.dev"),
+                site("row_b", "B", "https://b.dev"),
+                site("row_c", "C", "https://b.dev"),
+                site("row_d", "D", "https://lib.dev"),
+            ],
+            ..Default::default()
+        };
+        let rows = super::build_import_rows("md", &incoming, &existing);
+        assert_eq!(rows[0].id, "row_a");
+        assert!(!rows[1].duplicate);
+        assert!(rows[2].duplicate);
+        assert_eq!(rows[2].error.as_deref(), Some("文件内重复"));
+        assert!(rows[3].conflict);
+        assert_eq!(rows[3].error.as_deref(), Some("库内已存在"));
+        assert_eq!(rows[0].source, "md");
     }
 }

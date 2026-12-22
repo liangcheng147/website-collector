@@ -5,6 +5,7 @@ use crate::data::{AppData, Site};
 #[serde(rename_all = "camelCase")]
 pub struct CsvRow {
     pub id: String,
+    pub source_line: usize,
     pub name: String,
     pub url: String,
     pub category: String,
@@ -13,6 +14,7 @@ pub struct CsvRow {
     pub starred: bool,
     pub valid: bool,
     pub duplicate: bool,
+    pub duplicate_kind: Option<String>,
     pub error: Option<String>,
 }
 
@@ -155,10 +157,14 @@ pub fn parse_csv(text: &str, existing: &AppData) -> Vec<CsvRow> {
             name = url::Url::parse(&url).ok().and_then(|u| u.host_str().map(|h| h.to_string())).unwrap_or_default();
         }
         let key = exact_url_key(&url);
-        let duplicate = valid && (existing_keys.contains(&key) || !seen.insert(key.clone()));
-        let error = if !valid { Some("无效网址".to_string()) } else if duplicate { Some("重复".to_string()) } else { None };
+        let in_library = valid && existing_keys.contains(&key);
+        let in_file = valid && !in_library && !seen.insert(key.clone());
+        let duplicate = in_library || in_file;
+        let duplicate_kind = if in_library { Some("library".to_string()) } else if in_file { Some("file".to_string()) } else { None };
+        let error = if !valid { Some("无效网址".to_string()) } else if in_library { Some("库内已存在".to_string()) } else if in_file { Some("文件内重复".to_string()) } else { None };
         rows.push(CsvRow {
             id: format!("csv_{}", i),
+            source_line: i + 1,
             name,
             url,
             category: get(cat_idx),
@@ -167,6 +173,7 @@ pub fn parse_csv(text: &str, existing: &AppData) -> Vec<CsvRow> {
             starred: parse_bool(&get(star_idx)),
             valid,
             duplicate,
+            duplicate_kind,
             error,
         });
     }
@@ -246,6 +253,27 @@ mod tests {
         let rows = parse_csv("名称,网址\nA,https://a.dev\nB,not a url\n", &existing);
         assert!(rows[0].duplicate);
         assert!(!rows[1].valid);
+    }
+
+    #[test]
+    fn distinguishes_file_and_library_duplicates() {
+        let existing = AppData {
+            version: 1,
+            sites: vec![Site {
+                id: "s1".into(), name: "Lib".into(), url: "https://lib.dev".into(),
+                category_id: None, tags: vec![], status: "ok".into(), last_check: None,
+                note: "".into(), favicon_path: None, activity: Default::default(),
+                consecutive_failures: 0, check_history: vec![], check_ignored: false,
+            }],
+            ..Default::default()
+        };
+        let rows = parse_csv("名称,网址\nA,https://lib.dev\nB,https://b.dev\nC,https://b.dev\nD,not a url\n", &existing);
+        assert_eq!(rows[0].duplicate_kind.as_deref(), Some("library"));
+        assert_eq!(rows[0].source_line, 2);
+        assert_eq!(rows[1].duplicate_kind, None);
+        assert_eq!(rows[1].id, "csv_2");
+        assert_eq!(rows[2].duplicate_kind.as_deref(), Some("file"));
+        assert!(!rows[3].valid);
     }
 
     #[test]
