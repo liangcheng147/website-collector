@@ -7,7 +7,7 @@ const emit = defineEmits<{ close: [] }>()
 const densityOptions = [
   { label: '紧凑（32px）', value: 32 },
   { label: '标准（40px）', value: 40 },
-  { label: '舒适（56px）', value: 48 },
+  { label: '舒适（56px）', value: 56 },
 ]
 function toggleColumn(key: string, checked: boolean) {
   if (key === 'name') return

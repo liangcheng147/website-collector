@@ -160,7 +160,7 @@ describe('App 侧栏宽度拖动', () => {
     expect(handle.getAttribute('role')).toBe('separator')
     expect(handle.getAttribute('aria-orientation')).toBe('vertical')
     expect(handle.getAttribute('aria-valuemin')).toBe('160')
-    expect(handle.getAttribute('aria-valuemax')).toBe('360')
+    expect(handle.getAttribute('aria-valuemax')).toBe('320')
     expect(handle.getAttribute('aria-valuenow')).toBe('190')
     expect(handle.getAttribute('tabindex')).toBe('0')
   })
@@ -176,7 +176,7 @@ describe('App 侧栏宽度拖动', () => {
     expect(localStorage.getItem(SIDEBAR_WIDTH_STORAGE_KEY)).toBe('260')
   })
 
-  it('拖动越界被限制在 160–360', async () => {
+  it('拖动越界被限制在 160–320', async () => {
     await mountAttached()
     resizer().dispatchEvent(pointer('pointerdown', 190))
     document.dispatchEvent(pointer('pointermove', 5000))
@@ -226,5 +226,40 @@ describe('App 侧栏宽度拖动', () => {
     await nextTick()
     expect(bodyEl().style.gridTemplateColumns).toBe('250px 1fr') // 190 + 90 / 1.5
     document.dispatchEvent(pointer('pointerup', 280))
+  })
+})
+
+describe('阶段 03 App 侧栏折叠', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    document.body.innerHTML = ''
+    localStorage.clear()
+  })
+
+  it('Ctrl+B 折叠为 48px 并隐藏分割线，再按恢复先前宽度', async () => {
+    const store = useAppStore()
+    localStorage.setItem(SIDEBAR_WIDTH_STORAGE_KEY, '240')
+    await mountAttached()
+    expect(bodyEl().style.gridTemplateColumns).toBe('240px 1fr')
+    expect(resizer()).not.toBeNull()
+
+    pressKey('b', { ctrlKey: true })
+    await nextTick()
+    expect(store.sidebarFolded).toBe(true)
+    expect(bodyEl().style.gridTemplateColumns).toBe('48px 1fr')
+    expect(resizer()).toBeNull()
+
+    pressKey('b', { ctrlKey: true })
+    await nextTick()
+    expect(store.sidebarFolded).toBe(false)
+    expect(bodyEl().style.gridTemplateColumns).toBe('240px 1fr')
+    expect(resizer()).not.toBeNull()
+  })
+
+  it('恢复持久化的折叠状态', async () => {
+    localStorage.setItem('site-collector-sidebar-folded', '1')
+    await mountAttached()
+    expect(bodyEl().style.gridTemplateColumns).toBe('48px 1fr')
+    expect(resizer()).toBeNull()
   })
 })

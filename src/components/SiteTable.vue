@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
-import { FolderOpen, Square, Star, X, ChevronUp, ChevronDown, SlidersHorizontal } from 'lucide-vue-next'
+import { FolderOpen, Square, Star, X, ChevronUp, ChevronDown, SlidersHorizontal, Ellipsis, StickyNote } from 'lucide-vue-next'
 import { NButton, NCheckbox, NDropdown, NPopover, NSelect, NModal } from 'naive-ui'
 import { useAppStore, UNCATEGORIZED_ID } from '../store/app'
 import type { Site } from '../types'
@@ -9,19 +9,24 @@ import SiteFavicon from './SiteFavicon.vue'
 import SearchText from './SearchText.vue'
 import { useTableLayout } from '../composables/useTableLayout'
 import { TABLE_COLUMNS } from '../composables/tableColumns'
+import { useContextMenuStore } from '../store/contextMenu'
+import { simplifyUrl, formatCheckTime, formatCheckTitle, statusReason } from '../utils/siteFormat'
 
 const store = useAppStore()
+const menuStore = useContextMenuStore()
 const emit = defineEmits(['edit', 'check-site', 'move', 'tag', 'cleanup', 'import'])
 const statusLabels = { ok:'正常', error:'页面异常', restricted:'访问受限', dead:'失效', unknown:'待检测' }
 const columns = TABLE_COLUMNS
 const { layout, table, rowHeight, start, end, resize, reset } = useTableLayout()
-const visible = computed(() => columns.filter(c => !layout.hidden.includes(c.key)))
+const comfortable = computed(() => rowHeight.value >= 56)
+const visible = computed(() => columns.filter(c => !layout.hidden.includes(c.key) && !(comfortable.value && c.key === 'url')))
 const rows = computed(() => store.filteredSites.slice(start.value, end.value))
 const selected = computed(() => new Set(store.selectedIds))
 const selectedSites = computed(() => store.filteredSites.filter(s => selected.value.has(s.id)))
 const categoryNames = computed(() => new Map(store.flatCategories.map(c => [c.id, c.name])))
 const category = (s: Site) => categoryNames.value.get(s.categoryId ?? '') || '未分类'
 const detail = ref<Site>()
+const columnMenuOpen = ref(false)
 const removing = ref<string[]>([])
 const removableTags = computed(() => [...new Set(selectedSites.value.flatMap(s => s.tags))])
 const removeOpen = ref(false)
@@ -47,6 +52,7 @@ async function copy(kind: string) {
 }
 const opening = ref<Site[]>([])
 function open(sites: Site[]) {
+  if (!sites.length) return
   if (sites.length > 1) opening.value = [...sites]
   else void store.openSites(sites)
 }
@@ -73,15 +79,26 @@ function onKey(e: KeyboardEvent) {
   if (e.key === 'Enter') open(selectedSites.value)
   if (e.key === 'F2' && selectedSites.value.length) emit('edit', selectedSites.value[0])
 }
-onMounted(() => document.addEventListener('keydown', onKey))
+function onEscape(e: KeyboardEvent) {
+  if (e.key !== 'Escape' || !columnMenuOpen.value) return
+  e.preventDefault()
+  e.stopPropagation()
+  columnMenuOpen.value = false
+}
+onMounted(() => {
+  document.addEventListener('keydown', onKey)
+  window.addEventListener('keydown', onEscape, true)
+})
 onUnmounted(() => {
   document.removeEventListener('keydown', onKey)
+  window.removeEventListener('keydown', onEscape, true)
   store.clearSelection()
 })
 watch(() => store.filteredSites, list => {
   if (!store.selectedIds.length) return
   const ids = new Set(list.map(s => s.id))
-  store.selectedIds = store.selectedIds.filter(id => ids.has(id))
+  const next = store.selectedIds.filter(id => ids.has(id))
+  if (next.length !== store.selectedIds.length) store.selectedIds = next
 })
 async function onAction(kind: string) {
   const sites = selectedSites.value
@@ -110,10 +127,45 @@ async function onAction(kind: string) {
 const allSelected = computed(() => store.filteredSites.length > 0 && selected.value.size === store.filteredSites.length)
 const someSelected = computed(() => selected.value.size > 0 && !allSelected.value)
 const hasSelection = computed(() => selected.value.size > 0)
+const showBatchRow = computed(() => hasSelection.value || store.view.kind === 'dead')
 function onRowClick(e: MouseEvent, site: Site) {
   if (e.ctrlKey || e.metaKey) store.toggleSelect(site.id)
   else if (e.shiftKey) store.selectRange(site.id)
   else store.selectOne(site.id)
+}
+function onRowMore(e: MouseEvent, site: Site) {
+  e.preventDefault()
+  e.stopPropagation()
+  let ids: string[]
+  if (store.selectedIds.includes(site.id)) {
+    const visibleIds = new Set(store.filteredSites.map(s => s.id))
+    ids = store.selectedIds.filter(id => visibleIds.has(id))
+    if (!ids.length) ids = [site.id]
+  } else {
+    store.selectOne(site.id)
+    ids = [site.id]
+  }
+  const rect = (e.currentTarget as HTMLElement).getBoundingClientRect()
+  menuStore.openMenu({ kind: 'site', ids, anchorId: site.id }, rect.left, rect.bottom)
+}
+function openLink(e: MouseEvent, sites: Site[]) {
+  e.stopPropagation()
+  // 双击时浏览器会先触发两次 click：只让第一次打开，避免重复打开。
+  if (e.detail > 1) return
+  open(sites)
+}
+function quickCategory(e: MouseEvent, site: Site) {
+  e.preventDefault()
+  e.stopPropagation()
+  store.setView({ kind: 'all' })
+  store.filters.categoryId = site.categoryId ?? UNCATEGORIZED_ID
+}
+function quickTag(e: MouseEvent, tag: string) {
+  e.preventDefault()
+  e.stopPropagation()
+  store.setView({ kind: 'all' })
+  const cur = store.filters.tags
+  store.setTagFilter(cur.includes(tag) ? cur.filter(t => t !== tag) : [...cur, tag])
 }
 function onSiteDragStart(e: DragEvent, id: string) {
   if (!e.dataTransfer) return
@@ -136,39 +188,39 @@ function onRowDragOver(e: DragEvent) {
 </script>
 
 <template>
-  <div v-if="hasSelection || store.view.kind === 'dead'" class="batchbar sticky-bar">
-    <template v-if="hasSelection">
-      <b>已选 {{ store.selectedIds.length }} 项</b>
-      <template v-if="store.checking">
-        <n-button size="small" type="error" @click="store.cancelCheck()"><Square :size="14" /> 取消检测</n-button>
-      </template>
-      <template v-else>
-        <n-button size="small" @click="emit('check-site', [...store.selectedIds])"><Square :size="14" /> 检测所选</n-button>
-        <n-button size="small" @click="emit('move', [...store.selectedIds])">移动分类…</n-button>
-        <n-button size="small" @click="emit('tag', [...store.selectedIds])">添加标签…</n-button>
-        <n-dropdown trigger="click" :options="extra" @select="onAction"><n-button size="small">更多操作</n-button></n-dropdown>
-        <n-button size="small" type="error" @click="store.deleteSites([...store.selectedIds])">删除所选</n-button>
-      </template>
-    </template>
-    <n-button
-      v-if="store.view.kind === 'dead'"
-      size="small"
-      :disabled="store.checking || !store.deadCount"
-      @click="emit('cleanup')"
-    >清理失效…</n-button>
-    <n-button v-if="hasSelection" size="small" class="batch-cancel" @click="store.clearSelection()"><X :size="14" /> 取消选择</n-button>
-  </div>
   <div class="table-wrap" data-ctx="site-blank">
-    <table ref="table" class="site-table library" :style="{ '--rh': rowHeight + 'px', minWidth: (68 + visible.reduce((n,c) => n + (layout.widths[c.key] ?? c.width), 0)) + 'px' }">
+    <div v-if="showBatchRow" class="batchbar header-batchbar" role="toolbar" aria-label="批量操作">
+      <template v-if="hasSelection">
+        <b>已选 {{ store.selectedIds.length }} 项</b>
+        <template v-if="store.checking">
+          <n-button size="small" type="error" @click="store.cancelCheck()"><Square :size="14" /> 取消检测</n-button>
+        </template>
+        <template v-else>
+          <n-button size="small" @click="emit('check-site', [...store.selectedIds])"><Square :size="14" /> 检测所选</n-button>
+          <n-button size="small" @click="emit('move', [...store.selectedIds])">移动分类…</n-button>
+          <n-button size="small" @click="emit('tag', [...store.selectedIds])">添加标签…</n-button>
+          <n-dropdown trigger="click" :options="extra" @select="onAction"><n-button size="small">更多操作</n-button></n-dropdown>
+          <n-button size="small" type="error" @click="store.deleteSites([...store.selectedIds])">删除所选</n-button>
+        </template>
+      </template>
+      <n-button
+        v-if="store.view.kind === 'dead'"
+        size="small"
+        :disabled="store.checking || !store.deadCount"
+        @click="emit('cleanup')"
+      >清理失效…</n-button>
+      <n-button v-if="hasSelection" size="small" class="batch-cancel" @click="store.clearSelection()"><X :size="14" /> 取消选择</n-button>
+    </div>
+    <table ref="table" class="site-table library" :data-density="rowHeight === 32 ? 'compact' : rowHeight >= 56 ? 'comfortable' : 'standard'" :style="{ '--rh': rowHeight + 'px', minWidth: (68 + 34 + visible.reduce((n,c) => n + (layout.widths[c.key] ?? c.width), 0)) + 'px' }">
       <thead>
-        <tr>
+        <tr :class="{ 'is-batch-hidden': showBatchRow }">
           <th class="controls">
             <n-checkbox :checked="allSelected" :indeterminate="someSelected" @update:checked="store.selectAllVisible()" />
-            <n-popover trigger="click" placement="bottom-start">
+            <n-popover v-model:show="columnMenuOpen" trigger="click" placement="bottom-start">
               <template #trigger><button class="icon" aria-label="列表设置" title="列表设置"><SlidersHorizontal :size="14" /></button></template>
               <div class="column-menu">
                 <b>列表密度</b>
-                <n-select v-model:value="layout.height" :options="[{label:'紧凑',value:32},{label:'标准',value:40},{label:'舒适',value:48}]" />
+                <n-select v-model:value="layout.height" :options="[{label:'紧凑',value:32},{label:'标准',value:40},{label:'舒适',value:56}]" />
                 <b>显示列</b>
                 <n-checkbox v-for="col in columns.slice(1)" :key="col.key" :checked="!layout.hidden.includes(col.key)"
                   @update:checked="v => layout.hidden = v ? layout.hidden.filter(x => x !== col.key) : [...layout.hidden, col.key]">{{ col.label }}</n-checkbox>
@@ -184,11 +236,12 @@ function onRowDragOver(e: DragEvent) {
             <component :is="store.sortDir === 'asc' ? ChevronUp : ChevronDown" v-if="store.sortKey === col.key" :size="12" />
             <span class="grip" title="拖动调整列宽" @pointerdown.stop.prevent="resize($event,col.key)" @click.stop />
           </th>
+          <th class="row-actions-head" aria-hidden="true"></th>
         </tr>
       </thead>
       <tbody>
-        <tr v-if="start" aria-hidden="true"><td class="spacer" :colspan="visible.length+1" :style="{height:start*rowHeight+'px'}" /></tr>
-        <tr v-for="s in rows" :key="s.id" :class="{ 'row-selected': selected.has(s.id) }"
+        <tr v-if="start" aria-hidden="true"><td class="spacer" :colspan="visible.length+2" :style="{height:start*rowHeight+'px'}" /></tr>
+        <tr v-for="s in rows" :key="s.id" :class="{ 'row-selected': selected.has(s.id), 'is-active': store.activeId === s.id }"
           data-ctx="site" :data-site-id="s.id"
           @click="onRowClick($event, s)" @dblclick="open([s])"
           @dragover="onRowDragOver" @drop="onRowDrop($event, s)">
@@ -198,24 +251,53 @@ function onRowDragOver(e: DragEvent) {
               <Star :size="15" :fill="s.starred ? 'currentColor' : 'none'" />
             </button>
           </td>
-          <td class="site-name" :class="{ 'name-dead': s.status === 'dead' }" draggable="true" @dragstart="onSiteDragStart($event, s.id)">
+          <td class="site-name" :class="{ 'name-dead': s.status === 'dead', 'comfortable-name': comfortable }" draggable="true" @dragstart="onSiteDragStart($event, s.id)">
             <div class="name-cell">
               <SiteFavicon :path="s.faviconPath" :name="s.name" />
-              <span class="name-text" :title="s.name"><SearchText :text="s.name" /></span>
+              <div class="name-stack">
+                <span class="name-text" :title="s.name"><SearchText :text="s.name" /></span>
+                <button v-if="comfortable" class="name-url link-text" :title="s.url" @click="openLink($event, [s])" @dblclick.stop>
+                  <SearchText :text="simplifyUrl(s.url)" />
+                </button>
+              </div>
             </div>
           </td>
-          <td v-if="!layout.hidden.includes('url')" class="muted link-cell">
-            <button class="link-text" :title="s.url" @click.stop="$event.detail < 2 && open([s])" @dblclick.stop><SearchText :text="s.url" /></button>
+          <td v-if="!comfortable && !layout.hidden.includes('url')" class="muted link-cell">
+            <button class="link-text" :title="s.url" @click="openLink($event, [s])" @dblclick.stop><SearchText :text="simplifyUrl(s.url)" /></button>
           </td>
-          <td v-if="!layout.hidden.includes('category')" class="muted" :title="category(s)"><SearchText :text="category(s)" /></td>
-          <td v-if="!layout.hidden.includes('tags')" :title="s.tags.join('、')"><span v-for="t in s.tags" :key="t" class="chip"><SearchText :text="t" /></span></td>
-          <td v-if="!layout.hidden.includes('status')" :title="[s.checkReason, s.responseMs != null ? s.responseMs+' ms' : ''].filter(Boolean).join(' · ')">
+          <td v-if="!layout.hidden.includes('category')" class="muted">
+            <button class="quick-link category-quick" :title="category(s)" @click="quickCategory($event, s)" @dblclick.stop><SearchText :text="category(s)" /></button>
+          </td>
+          <td v-if="!layout.hidden.includes('tags')" class="tags-cell" :title="s.tags.join('、')">
+            <button v-for="t in s.tags.slice(0, 2)" :key="t" class="chip tag-quick" :title="'筛选标签：' + t" @click="quickTag($event, t)" @dblclick.stop><SearchText :text="t" /></button>
+            <span v-if="s.tags.length > 2" class="chip-more-wrap" @click.stop @dblclick.stop>
+              <n-popover trigger="click" placement="bottom-start">
+                <template #trigger>
+                  <button class="chip chip-more" :title="s.tags.join('、')" :aria-label="'查看全部 ' + s.tags.length + ' 个标签'" @click.stop @dblclick.stop>+{{ s.tags.length - 2 }}</button>
+                </template>
+                <div class="tag-pop">
+                  <button v-for="t in s.tags" :key="t" class="chip tag-quick" @click="quickTag($event, t)" @dblclick.stop><SearchText :text="t" /></button>
+                </div>
+              </n-popover>
+            </span>
+          </td>
+          <td v-if="!layout.hidden.includes('status')" class="status-cell" :title="[statusLabels[s.status], statusReason(s)].filter(Boolean).join(' · ')">
             <span class="status" :class="['ok','restricted','error','dead'].includes(s.status) ? s.status : 'pending'"><span class="dot" />{{ statusLabels[s.status] }}</span>
+            <span v-if="statusReason(s)" class="status-detail">{{ statusReason(s) }}</span>
           </td>
-          <td v-if="!layout.hidden.includes('lastCheck')" class="muted">{{ s.lastCheck ? new Date(s.lastCheck).toLocaleDateString() : '—' }}</td>
-          <td v-if="!layout.hidden.includes('note')" class="muted" :title="s.note"><SearchText :text="s.note || '—'" /></td>
+          <td v-if="!layout.hidden.includes('lastCheck')" class="muted check-time" :title="formatCheckTitle(s.lastCheck)">{{ formatCheckTime(s.lastCheck) }}</td>
+          <td v-if="!layout.hidden.includes('note')" class="muted note-cell" :title="s.note">
+            <template v-if="s.note">
+              <StickyNote :size="13" class="note-icon" />
+              <span class="note-summary"><SearchText :text="s.note" /></span>
+            </template>
+            <SearchText v-else text="—" />
+          </td>
+          <td class="row-actions" @dblclick.stop>
+            <button class="row-more icon" title="更多操作" aria-label="更多操作" @click="onRowMore($event, s)" @dblclick.stop><Ellipsis :size="16" /></button>
+          </td>
         </tr>
-        <tr v-if="end < store.filteredSites.length" aria-hidden="true"><td class="spacer" :colspan="visible.length+1" :style="{height:(store.filteredSites.length-end)*rowHeight+'px'}" /></tr>
+        <tr v-if="end < store.filteredSites.length" aria-hidden="true"><td class="spacer" :colspan="visible.length+2" :style="{height:(store.filteredSites.length-end)*rowHeight+'px'}" /></tr>
       </tbody>
     </table>
     <n-modal :show="!!opening.length" preset="dialog" title="批量打开" positive-text="打开" negative-text="取消"
@@ -250,7 +332,8 @@ function onRowDragOver(e: DragEvent) {
 </template>
 
 <style scoped>
-.library { table-layout:fixed; }
+.table-wrap { position: relative; }
+.library { table-layout:fixed; width:100%; }
 .library th { position:relative; height:46px; }
 .library td { height:var(--rh); padding-block:0; }
 .library td.spacer { border:none; padding:0; }
@@ -264,12 +347,37 @@ function onRowDragOver(e: DragEvent) {
 .grip:hover { border-color:var(--primary); }
 .column-menu { display:grid; gap:6px; min-width:140px; }
 .details { overflow-wrap:anywhere; line-height:2; }
-.batchbar { flex-wrap:wrap; margin-bottom:-46px; min-height:46px; padding:6px; gap:6px; }
-.library { margin-top:0; }
-.batchbar + .table-wrap .library thead { visibility:hidden; }
-.batchbar + .table-wrap .library th { height:46px; }
-
-.batchbar .batch-cancel { margin-left: auto; }
+.header-batchbar {
+  position:absolute; inset:0 0 auto 0; z-index:6; height:46px; margin:0;
+  flex-wrap:nowrap; overflow-x:auto; padding:0 10px; gap:8px;
+  background:var(--bg); border-bottom:1px solid var(--line);
+}
+.header-batchbar .batch-cancel { margin-left:auto; }
+.library thead tr.is-batch-hidden { visibility:hidden; pointer-events:none; }
 .name-cell { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.name-stack { display:flex; flex-direction:column; min-width:0; flex:1; line-height:1.25; }
 .name-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.comfortable-name .name-cell { gap:10px; }
+.name-url { font-size:12px; color:var(--text-2); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+.quick-link { padding:0; border:0; background:transparent; color:inherit; font:inherit; cursor:pointer; max-width:100%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; text-align:left; }
+.quick-link:hover { color:var(--primary); text-decoration:underline; }
+.tags-cell { overflow:hidden; }
+.tags-cell .chip { border:0; cursor:pointer; font-family:inherit; line-height:1.6; max-width:92px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; vertical-align:middle; }
+.tags-cell .chip-more { color:var(--text-2); }
+.chip-more-wrap { display:inline-block; vertical-align:middle; }
+.tag-pop { display:flex; flex-wrap:wrap; gap:4px; max-width:260px; padding:2px; }
+.status-cell { white-space:nowrap; }
+.status-detail { display:block; font-size:11px; color:var(--text-2); line-height:1.2; margin-top:1px; max-width:160px; overflow:hidden; text-overflow:ellipsis; }
+.check-time { font-variant-numeric:tabular-nums; }
+.note-cell { max-width:220px; }
+.note-icon { vertical-align:-2px; margin-right:4px; color:var(--text-2); }
+.note-summary { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.row-actions-head,.row-actions { width:34px; padding:0 !important; text-align:center; }
+.row-actions { overflow:visible !important; }
+.row-more { margin:0; opacity:0; transition:opacity .12s var(--ease); }
+.library tbody tr:hover .row-more,
+.library tbody tr:focus-within .row-more,
+.row-more:focus-visible { opacity:1; }
+[data-density="compact"] .status-detail { display:none; }
+[data-density="compact"] .note-icon { display:none; }
 </style>

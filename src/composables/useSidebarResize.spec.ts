@@ -29,7 +29,7 @@ function pointer(type: string, clientX: number, button = 0, buttons = 1): Pointe
 describe('useSidebarResize 纯函数', () => {
   beforeEach(() => localStorage.clear())
 
-  it('clampSidebarWidth 限制在 160–360 并取整', () => {
+  it('clampSidebarWidth 限制在 160–320 并取整', () => {
     expect(clampSidebarWidth(100)).toBe(SIDEBAR_MIN_WIDTH)
     expect(clampSidebarWidth(1000)).toBe(SIDEBAR_MAX_WIDTH)
     expect(clampSidebarWidth(240.6)).toBe(241)
@@ -46,7 +46,7 @@ describe('useSidebarResize 纯函数', () => {
 
   it('writeSidebarWidth 写入 clamp 后的整数字符串', () => {
     writeSidebarWidth(999.4)
-    expect(localStorage.getItem(SIDEBAR_WIDTH_STORAGE_KEY)).toBe('360')
+    expect(localStorage.getItem(SIDEBAR_WIDTH_STORAGE_KEY)).toBe('320')
   })
 })
 

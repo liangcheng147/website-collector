@@ -6,10 +6,19 @@ export function cloneFilters(f: CombinedFilters): CombinedFilters {
   return { categoryId: f.categoryId, tags: [...f.tags], status: f.status, timeRange: f.timeRange }
 }
 
+export const SIDEBAR_FOLDED_STORAGE_KEY = 'site-collector-sidebar-folded'
+function readSidebarFolded(): boolean {
+  try {
+    return typeof localStorage !== 'undefined' && localStorage.getItem(SIDEBAR_FOLDED_STORAGE_KEY) === '1'
+  } catch { return false }
+}
+
 export const initialState = () => ({
   data: { version: 1, categories: [], sites: [], recycleBin: [], tags: [] } as AppData,
   view: { kind: 'all' } as View,
   search: '',
+  /** 侧栏折叠为 48px 图标栏；展开时恢复先前宽度。 */
+  sidebarFolded: readSidebarFolded(),
   loadError: '',
   /** 数据是否成功读取；失败时保持 false，persist 继续停写。 */
   dataReady: false,

@@ -122,6 +122,7 @@ test('settings modal opens and closes', async ({ page }) => {
 })
 
 test('import/export modal shows all formats', async ({ page }) => {
+  await page.click('[data-testid="btn-more"]')
   await page.click('[data-testid="btn-import-export"]')
   await expect(page.locator('[data-testid="modal-import-export"]')).toBeVisible()
 

@@ -74,6 +74,14 @@ pub fn normalize_palette(id: &str) -> String {
     }
 }
 
+/// 检测范围合法值；旧库缺省/未知值回退到 all，新增 stale（长期未检测）原样保留。
+pub fn normalize_check_scope(scope: &str) -> String {
+    match scope.trim() {
+        "all" | "category" | "tag" | "selected" | "stale" => scope.trim().to_string(),
+        _ => "all".into(),
+    }
+}
+
 pub fn load_settings(data_dir: &Path) -> Settings {
     let path = settings_file_path(data_dir);
     if !path.exists() { return Settings::defaults(); }
@@ -81,6 +89,7 @@ pub fn load_settings(data_dir: &Path) -> Settings {
         Ok(s) => match serde_json::from_str::<Settings>(&s) {
             Ok(mut parsed) => {
                 parsed.palette = normalize_palette(&parsed.palette);
+                parsed.check_scope = normalize_check_scope(&parsed.check_scope);
                 parsed
             }
             Err(_) => {
@@ -97,6 +106,7 @@ pub fn save_settings(data_dir: &Path, s: &Settings) -> Result<(), String> {
     if let Some(parent) = path.parent() { fs::create_dir_all(parent).map_err(|e| e.to_string())?; }
     let mut normalized = s.clone();
     normalized.palette = normalize_palette(&normalized.palette);
+    normalized.check_scope = normalize_check_scope(&normalized.check_scope);
     let json = serde_json::to_string_pretty(&normalized).map_err(|e| e.to_string())?;
     fs::write(&path, json).map_err(|e| e.to_string())
 }
@@ -326,6 +336,19 @@ mod tests {
         for key in ["autoCheck", "checkInterval", "checkScope", "retryCount", "concurrency"] {
             assert!(raw.contains(&format!("\"{}\"", key)), "settings.json should persist {}, got: {}", key, raw);
         }
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn stale_check_scope_roundtrip_and_unknown_fallback() {
+        let d = tmp_dir("stale_check_scope");
+        let mut s = Settings::defaults();
+        s.check_scope = "stale".into();
+        save_settings(&d, &s).unwrap();
+        assert_eq!(load_settings(&d).check_scope, "stale");
+        s.check_scope = "future-scope".into();
+        save_settings(&d, &s).unwrap();
+        assert_eq!(load_settings(&d).check_scope, "all");
         let _ = fs::remove_dir_all(&d);
     }
 }

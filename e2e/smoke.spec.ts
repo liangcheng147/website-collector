@@ -98,9 +98,10 @@ test('add site via modal', async ({ page }) => {
   await page.locator('[data-testid="modal-add-edit"]').getByRole('button', { name: '保存', exact: true }).click()
   await expect(page.locator('[data-testid="modal-add-edit"]')).toBeHidden()
 
-  // Site should appear in table
+  // Site should appear in table（列表显示简化网址，完整地址在 title）
   await expect(page.getByRole('table')).toContainText('React')
-  await expect(page.getByRole('table')).toContainText('https://react.dev')
+  await expect(page.getByRole('table')).toContainText('react.dev')
+  await expect(page.locator('tbody .link-text')).toHaveAttribute('title', 'https://react.dev')
   await expect(page.getByRole('contentinfo')).toContainText('共 1 个')
 })
 

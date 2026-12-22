@@ -36,7 +36,10 @@ test('compact window, folded tags and virtual scrolling',async ({page}) => {
   const side = page.locator('aside')
   await expect(side.locator('.tag-chip')).toHaveCount(6)
   await side.locator('.tag-more').click()
-  await expect(side.locator('.tag-chip')).toHaveCount(12)
+  const tagPanel = side.locator('[data-testid="tag-panel"]')
+  await expect(tagPanel).toBeVisible()
+  await expect(tagPanel.locator('.tag-option')).toHaveCount(12)
+  await expect(side.locator('.tag-chip')).toHaveCount(6)
   await expect(side.locator('.sidebar-scroll')).toBeInViewport()
   await expect(side.getByText('回收站')).toBeInViewport()
   expect(await page.locator('tbody tr').count()).toBeLessThan(100)
@@ -84,6 +87,7 @@ test('context check uses the selected IDs captured before the menu closes',async
 })
 
 test('import preview stays read-only until explicitly confirmed', async ({ page }) => {
+  await page.getByTestId('btn-more').click()
   await page.getByTestId('btn-import-export').click()
   const dialog = page.getByTestId('modal-import-export')
   await dialog.getByText('导入 MD').click()

@@ -98,6 +98,13 @@ async function switchDataDir() {
     store.flash('切换数据目录失败：' + e, 8000)
   }
 }
+async function openDataDir() {
+  try {
+    await api.openDataDir()
+  } catch (e) {
+    store.flash('打开数据目录失败：' + e)
+  }
+}
 function nextPaint(): Promise<void> {
   return new Promise(resolve => {
     if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => resolve())
@@ -415,6 +422,11 @@ function onKey(e: KeyboardEvent) {
 }
 function onGlobalKey(e: KeyboardEvent) {
   if (loading.value || store.loadError || modal.value === 'import') return
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'b' && !e.isComposing) {
+    e.preventDefault()
+    store.toggleSidebarFold()
+    return
+  }
   if ((e.ctrlKey || e.metaKey) && !modal.value && !paletteOpen.value && !document.querySelector('.n-modal')) {
     if (e.key.toLowerCase() === 'n') { e.preventDefault(); openAdd(); return }
     if (e.key.toLowerCase() === 'f') {
@@ -487,8 +499,22 @@ onUnmounted(() => {
         <div class="app">
           <TitleBar />
           <ContextMenuHost @action="onContextAction" />
-          <TopBar v-if="!loading && !store.loadError" @add="openAdd" @import-export="modal = 'import'" @settings="modal = 'settings'" @cancel-check="store.cancelCheck" @check-scope="(scope) => store.checkByScope(scope)" @manage="manage = true" />
-          <div class="body" :style="{ gridTemplateColumns: sidebarWidth + 'px 1fr' }">
+          <TopBar
+            v-if="!loading && !store.loadError"
+            @add="openAdd"
+            @add-batch="openAdd({ batch: true })"
+            @add-clipboard="addFromClipboard"
+            @add-category="addCategoryParent = null"
+            @import-export="modal = 'import'"
+            @settings="modal = 'settings'"
+            @cancel-check="store.cancelCheck"
+            @check-scope="(scope) => store.checkByScope(scope)"
+            @manage="manage = true"
+            @list-settings="listSettingsOpen = true"
+            @palette="paletteOpen = true"
+            @open-data-dir="openDataDir"
+          />
+          <div class="body" :class="{ folded: store.sidebarFolded }" :style="{ gridTemplateColumns: store.sidebarFolded ? '48px 1fr' : sidebarWidth + 'px 1fr' }">
             <div v-if="loading" class="boot-screen" role="status" data-testid="boot-screen">
               <BootSkeleton v-if="skeleton" />
               <div v-if="slowBoot" class="boot-slow" data-testid="boot-slow">正在读取收藏…</div>
@@ -504,12 +530,13 @@ onUnmounted(() => {
             </div>
             <ManageView v-else-if="manage" @back="manage = false" @dead-cleanup="deadCleanup = true" />
             <template v-else>
-              <Sidebar @manage="manage = true" />
+              <Sidebar @manage="manage = true" @cleanup="deadCleanup = true" />
               <main class="content">
                 <RecycleView v-if="store.view.kind === 'recycle'" />
                 <SiteTable v-else @import="modal = 'import'" @edit="openEdit" @check-site="(ids: string[]) => ids.length === 1 ? store.checkOne(ids[0]) : store.checkSelected(ids)" @move="pickIds = $event" @tag="tagIds = $event" @cleanup="deadCleanup = true" />
               </main>
               <div
+                v-if="!store.sidebarFolded"
                 class="sidebar-resizer"
                 :class="{ dragging: sidebarDragging }"
                 data-testid="sidebar-resizer"
@@ -593,7 +620,7 @@ onUnmounted(() => {
   cursor: col-resize;
   touch-action: none;
   background: transparent;
-  z-index: 5;
+  z-index: 20;
 }
 .sidebar-resizer:hover,
 .sidebar-resizer.dragging { background: var(--primary); }

@@ -6,7 +6,7 @@ import type {
 import * as api from '../api'
 import { writeLatest } from '../services/persistence'
 import { normalizeUrl } from '../utils/url'
-import { initialState, DEFAULT_FILTERS, cloneFilters } from './state'
+import { initialState, DEFAULT_FILTERS, cloneFilters, SIDEBAR_FOLDED_STORAGE_KEY } from './state'
 import { collectAllIds, collectCategoryIds, UNCATEGORIZED_ID } from './tree'
 import { matchesSearch, activityView } from './filters'
 import { checkerActions } from './checker'
@@ -331,6 +331,16 @@ export const useAppStore = defineStore('app', {
     },
     /** 切换主视图（命令面板用）：只改 view，不动关键词/筛选/排序。 */
     setView(view: View) { this.view = view },
+    /** 侧栏折叠/展开；折叠不改动宽度偏好，展开后恢复先前宽度。 */
+    toggleSidebarFold(force?: boolean) {
+      const next = force ?? !this.sidebarFolded
+      this.sidebarFolded = next
+      try {
+        if (typeof localStorage !== 'undefined') {
+          localStorage.setItem(SIDEBAR_FOLDED_STORAGE_KEY, next ? '1' : '0')
+        }
+      } catch { /* 仅当前会话 */ }
+    },
 
     loadSavedFilters() {
       try {

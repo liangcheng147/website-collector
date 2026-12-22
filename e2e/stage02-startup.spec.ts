@@ -88,6 +88,15 @@ test('first frame uses cached dark/harbor/150% and removes the startup lock afte
   await screenshot(page, 'startup-ready')
 })
 
+test('first frame defaults to 100% when the zoom cache is missing', async ({ page }) => {
+  await mockInvoke(page, { slowMs: 800, zoom: 100 })
+  await page.goto('/')
+  expect(await page.locator('html').evaluate(el => el.classList.contains('startup'))).toBe(true)
+  expect(await page.locator('html').evaluate(el => getComputedStyle(el).getPropertyValue('--startup-scale').trim())).toBe('1')
+  await expect(page.locator('.site-table tbody tr:not([aria-hidden="true"])').first()).toBeVisible({ timeout: 5000 })
+  await expect(page.locator('.app')).toHaveCSS('transform', 'matrix(1, 0, 0, 1, 0, 0)')
+})
+
 test('shows the slow hint after 2s while a large library is still loading', async ({ page }) => {
   await mockInvoke(page, { slowMs: 3000 })
   await page.goto('/', { waitUntil: 'domcontentloaded' })

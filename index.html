@@ -60,8 +60,9 @@
           if (rawTheme !== theme) localStorage.setItem('site-collector-theme', theme);
           if (rawPalette !== palette) localStorage.setItem('site-collector-palette', palette);
 
-          var rawZoom = Number(localStorage.getItem('site-collector-zoom'));
-          var zoom = isFinite(rawZoom) ? Math.min(200, Math.max(80, Math.round(rawZoom / 10) * 10)) : 100;
+          var rawZoom = localStorage.getItem('site-collector-zoom');
+          var parsedZoom = rawZoom === null || rawZoom.trim() === '' ? 100 : Number(rawZoom);
+          var zoom = isFinite(parsedZoom) ? Math.min(200, Math.max(80, Math.round(parsedZoom / 10) * 10)) : 100;
           var scale = zoom / 100;
           root.classList.add('startup');
           root.style.setProperty('--startup-scale', String(scale));

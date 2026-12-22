@@ -15,8 +15,8 @@ export interface Site {
   /** 本地缓存的 favicon 绝对路径；未抓取时为 null/undefined */
   faviconPath?: string | null
 }
-/** 检查范围：全部 / 当前分类 / 当前标签 / 选中 */
-export type CheckScope = 'all' | 'category' | 'tag' | 'selected'
+/** 检查范围：全部 / 当前分类 / 当前标签 / 所选 / 长期未检测 */
+export type CheckScope = 'all' | 'category' | 'tag' | 'selected' | 'stale'
 export interface Settings {
   theme: 'system' | 'light' | 'dark'
   palette: string

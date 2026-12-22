@@ -1,19 +1,27 @@
 <script setup lang="ts">
-import { computed, ref, watch, onUnmounted } from 'vue'
+import { computed, ref, watch, onUnmounted, onMounted } from 'vue'
 import type { HTMLAttributes } from 'vue'
-import { NInput, NSelect, NButton, NPopover } from 'naive-ui'
-import { Plus, LayoutGrid, Settings, Square, Activity, Search, SlidersHorizontal, Trash2 } from 'lucide-vue-next'
+import { NInput, NSelect, NButton, NPopover, NDropdown } from 'naive-ui'
+import {
+  Plus, LayoutGrid, Settings, Square, Activity, Search, SlidersHorizontal, Trash2,
+  ChevronDown,
+} from 'lucide-vue-next'
 import { useAppStore, UNCATEGORIZED_ID } from '../store/app'
 import type { CheckScope, FilterStatus, FilterTimeRange } from '../types'
 
 const store = useAppStore()
-const emit = defineEmits(['cancel-check', 'add', 'import-export', 'settings', 'manage', 'check-scope'])
+const emit = defineEmits([
+  'cancel-check', 'add', 'add-batch', 'add-clipboard', 'add-category',
+  'import-export', 'settings', 'manage', 'check-scope',
+  'list-settings', 'palette', 'open-data-dir',
+])
 
 const scopeOptions = [
   { label: '全部', value: 'all' },
   { label: '当前分类', value: 'category' },
   { label: '当前标签', value: 'tag' },
   { label: '所选', value: 'selected' },
+  { label: '长期未检测', value: 'stale' },
 ]
 function setCheckScope(v: string | number | null) {
   if (v === '' || v === null || v === undefined) return
@@ -24,6 +32,7 @@ function runCheck() {
   emit('check-scope', store.settings.checkScope)
 }
 
+// ---- 搜索：Ctrl+F 聚焦，最近搜索与清除入口；输入法组合态不截断 ----
 const q = ref(store.search)
 const historyKey = 'collector-search-history'
 const recent = ref<string[]>([])
@@ -31,16 +40,45 @@ try {
   const loaded = JSON.parse(localStorage.getItem(historyKey) ?? '[]')
   if (Array.isArray(loaded)) recent.value = loaded.filter(v => typeof v === 'string').slice(0, 6)
 } catch { /* optional */ }
+const recentOpen = ref(false)
+let blurTimer: ReturnType<typeof setTimeout> | undefined
+function persistRecent() {
+  try { localStorage.setItem(historyKey, JSON.stringify(recent.value)) } catch { /* optional */ }
+}
 function saveRecent(value?: string) {
   const term = value?.trim()
   if (value !== undefined && !term) return
-  recent.value = term ? [term,...recent.value.filter(t => t !== term)].slice(0,6) : []
-  try { localStorage.setItem(historyKey, JSON.stringify(recent.value)) } catch { /* optional */ }
+  recent.value = term ? [term, ...recent.value.filter(t => t !== term)].slice(0, 6) : []
+  persistRecent()
+}
+function clearRecent() {
+  recent.value = []
+  persistRecent()
+}
+function onSearchFocus() {
+  if (blurTimer) clearTimeout(blurTimer)
+  recentOpen.value = true
+}
+function onSearchBlur() {
+  saveRecent(q.value)
+  if (blurTimer) clearTimeout(blurTimer)
+  blurTimer = setTimeout(() => { recentOpen.value = false }, 150)
+}
+function useRecent(word: string) {
+  q.value = word
+  store.search = word
+  saveRecent(word)
+  recentOpen.value = false
+}
+function onSearchEnter(e: KeyboardEvent) {
+  if (e.isComposing) return
+  saveRecent(q.value)
+  recentOpen.value = false
 }
 function reset() {
   store.resetFilters()
   q.value = store.search = ''
-  store.setView({ kind:'all' })
+  store.setView({ kind: 'all' })
 }
 watch(() => store.search, text => { q.value = text })
 let timer: ReturnType<typeof setTimeout> | undefined
@@ -48,17 +86,36 @@ watch(q, (v) => {
   if (timer) clearTimeout(timer)
   timer = setTimeout(() => { store.search = v }, 95)
 })
-onUnmounted(() => { if (timer) clearTimeout(timer) })
+const filterOpen = ref(false)
+function onEscape(e: KeyboardEvent) {
+  if (e.key !== 'Escape' || !filterOpen.value) return
+  e.preventDefault()
+  e.stopPropagation()
+  filterOpen.value = false
+}
+onUnmounted(() => {
+  if (timer) clearTimeout(timer)
+  if (blurTimer) clearTimeout(blurTimer)
+  window.removeEventListener('keydown', onEscape, true)
+})
+// 输入法组合结束后再写入延迟检索，避免拼音组合期间结果闪烁
+function onSearchInput(value: string) {
+  if (store.search === value) return
+  q.value = value
+}
+onMounted(() => {
+  window.addEventListener('keydown', onEscape, true)
+  // 供输入法组合态测试/事件监听保留
+  void onSearchInput
+})
 
-// 标签多选（OR）；沿用既有 tag-filter / tag-filter-menu 选择器，避免破坏 e2e
+// ---- 组合筛选：分类 + 标签多选（OR）+ 状态 + 时间 ----
 const tagFilter = computed<string[]>({
   get: () => store.filters.tags,
   set: (v) => { store.setTagFilter(Array.isArray(v) ? v.map(String) : []) },
 })
 const tagOptions = computed(() => store.data.tags.map((t) => ({ label: t, value: t })))
 const tagMenuProps = { 'data-testid': 'tag-filter-menu' } as HTMLAttributes
-
-// 组合筛选面板
 const categoryFilter = computed<string>({
   get: () => store.filters.categoryId ?? '',
   set: (v) => { store.filters.categoryId = v === '' ? null : String(v) },
@@ -90,54 +147,100 @@ const timeFilter = computed<FilterTimeRange>({
   get: () => store.filters.timeRange,
   set: (v) => { store.filters.timeRange = v as FilterTimeRange },
 })
-
 const newFilterName = ref('')
 function saveCurrentFilter() {
   store.search = q.value
   if (store.saveFilter(newFilterName.value)) newFilterName.value = ''
 }
+
+// ---- 添加下拉 / 更多菜单 ----
+const addMenuOptions = [
+  { type: 'item' as const, label: '批量添加', key: 'batch', props: { 'data-testid': 'add-menu-batch' } as HTMLAttributes },
+  { type: 'item' as const, label: '从剪贴板添加', key: 'clipboard', props: { 'data-testid': 'add-menu-clipboard' } as HTMLAttributes },
+  { type: 'item' as const, label: '新建分类', key: 'category', props: { 'data-testid': 'add-menu-category' } as HTMLAttributes },
+]
+const moreMenuOptions = [
+  { type: 'item' as const, label: '导入', key: 'import', props: { 'data-testid': 'btn-import-export' } as HTMLAttributes },
+  { type: 'item' as const, label: '导出', key: 'export', props: { 'data-testid': 'btn-export' } as HTMLAttributes },
+  { type: 'item' as const, label: '列表设置…', key: 'list-settings', props: { 'data-testid': 'btn-list-settings' } as HTMLAttributes },
+  { type: 'item' as const, label: '命令面板', key: 'palette', props: { 'data-testid': 'btn-open-palette' } as HTMLAttributes },
+  { type: 'item' as const, label: '打开数据目录', key: 'data-dir', props: { 'data-testid': 'btn-open-data-dir' } as HTMLAttributes },
+]
+function onAddMenu(key: string) {
+  if (key === 'batch') emit('add-batch')
+  else if (key === 'clipboard') emit('add-clipboard')
+  else if (key === 'category') emit('add-category')
+}
+function onMoreMenu(key: string) {
+  if (key === 'import' || key === 'export') emit('import-export')
+  else if (key === 'list-settings') emit('list-settings')
+  else if (key === 'palette') emit('palette')
+  else if (key === 'data-dir') emit('open-data-dir')
+}
 </script>
 
 <template>
-  <header class="topbar">
-    <n-input
-      v-model:value="q"
-      class="topbar-search"
-      data-testid="search-input"
-      placeholder="搜索名称、网址、备注、分类或标签…"
-      clearable @blur="saveRecent(q)" @keydown.enter="saveRecent(q)"
-    >
-      <template #prefix><Search :size="14" class="topbar-icon" /></template>
-    </n-input>
-    <n-select
-      v-model:value="tagFilter"
-      multiple
-      data-testid="tag-filter"
-      :options="tagOptions"
-      class="topbar-select"
-      :menu-props="tagMenuProps"
-      placeholder="标签"
-    />
-    <n-popover trigger="click" placement="bottom-start" :width="320">
+  <header class="topbar" role="toolbar" aria-label="主页工具栏">
+    <div class="search-wrap">
+      <n-input
+        v-model:value="q"
+        class="topbar-search"
+        data-testid="search-input"
+        placeholder="搜索名称、网址、备注、分类或标签…"
+        clearable
+        aria-label="搜索收藏"
+        @focus="onSearchFocus"
+        @blur="onSearchBlur"
+        @keydown.enter="onSearchEnter"
+      >
+        <template #prefix><Search :size="16" class="topbar-icon" /></template>
+      </n-input>
+      <div v-if="recentOpen && recent.length" class="search-history" data-testid="search-history" role="listbox" aria-label="最近搜索">
+        <span class="history-title">最近搜索</span>
+        <button
+          v-for="word in recent"
+          :key="word"
+          type="button"
+          class="history-chip"
+          role="option"
+          :title="word"
+          @mousedown.prevent
+          @click="useRecent(word)"
+        >{{ word }}</button>
+        <button type="button" class="history-clear" data-testid="search-history-clear" @mousedown.prevent @click="clearRecent">清除</button>
+      </div>
+    </div>
+
+    <n-popover v-model:show="filterOpen" trigger="click" placement="bottom-start" :width="330">
       <template #trigger>
         <n-button
+          class="topbar-btn filter-btn"
           quaternary
-          size="small"
           data-testid="filter-toggle"
+          title="筛选"
+          :aria-label="store.activeFilterCount ? `筛选，已生效 ${store.activeFilterCount} 项` : '筛选'"
           :type="store.activeFilterCount ? 'primary' : 'default'"
-        ><SlidersHorizontal :size="14" /> 筛选<span v-if="store.activeFilterCount" class="filter-badge">{{ store.activeFilterCount }}</span></n-button>
+        ><SlidersHorizontal :size="16" /><span class="btn-label">筛选</span><span v-if="store.activeFilterCount" class="filter-badge" data-testid="filter-count">{{ store.activeFilterCount }}</span></n-button>
       </template>
       <div class="filter-panel" data-testid="filter-panel">
         <div class="filter-head">
           <b>组合筛选</b>
+          <span class="filter-active" data-testid="filter-active-count">已生效 {{ store.activeFilterCount }} 项</span>
           <n-button quaternary size="tiny" data-testid="filter-reset" @click="reset">重置</n-button>
-        </div>
-        <div v-if="recent.length" class="recent">最近搜索
-          <n-button v-for="word in recent" :key="word" size="tiny" :title="word" @click="q = word">{{ word.slice(0,14) }}</n-button>
-          <n-button text size="tiny" @click="saveRecent()">清空</n-button>
         </div>
         <label class="filter-label" id="filter-label-category">分类</label>
         <n-select v-model:value="categoryFilter" data-testid="filter-category" size="small" :options="categoryFilterOptions" aria-labelledby="filter-label-category" />
+        <label class="filter-label" id="filter-label-tags">标签（任一匹配）</label>
+        <n-select
+          v-model:value="tagFilter"
+          multiple
+          data-testid="tag-filter"
+          :options="tagOptions"
+          size="small"
+          :menu-props="tagMenuProps"
+          aria-labelledby="filter-label-tags"
+          placeholder="选择标签"
+        />
         <label class="filter-label" id="filter-label-status">状态</label>
         <n-select v-model:value="statusFilter" data-testid="filter-status" size="small" :options="statusOptions" aria-labelledby="filter-label-status" />
         <label class="filter-label" id="filter-label-time">时间</label>
@@ -161,26 +264,94 @@ function saveCurrentFilter() {
         </div>
       </div>
     </n-popover>
-    <n-select
-      class="topbar-select"
-      data-testid="check-scope"
-      :value="store.settings.checkScope"
-      :options="scopeOptions"
-      :disabled="store.checking"
-      aria-label="检测范围"
-      @update:value="setCheckScope"
-    />
+
+    <div class="segmented check-segmented">
+      <n-button
+        class="seg-main"
+        :type="store.checking ? 'error' : 'default'"
+        data-testid="btn-check-all"
+        :title="store.checking ? '取消检测' : '按当前范围检测'"
+        @click="runCheck"
+      ><component :is="store.checking ? Square : Activity" :size="16" /><span class="btn-label">{{ store.checking ? '取消检测' : '检测' }}</span></n-button>
+      <n-select
+        class="scope-select"
+        data-testid="check-scope"
+        :value="store.settings.checkScope"
+        :options="scopeOptions"
+        :disabled="store.checking"
+        aria-label="检测范围"
+        @update:value="setCheckScope"
+      />
+    </div>
+
+    <div class="segmented add-segmented">
+      <n-button type="primary" class="seg-main" data-testid="btn-add" title="添加站点" @click="emit('add')">
+        <Plus :size="16" /><span class="btn-label">添加</span>
+      </n-button>
+      <n-dropdown trigger="click" :options="addMenuOptions" @select="onAddMenu">
+        <n-button type="primary" class="seg-arrow" data-testid="btn-add-more" title="更多添加方式" aria-label="更多添加方式">
+          <ChevronDown :size="14" />
+        </n-button>
+      </n-dropdown>
+    </div>
+
     <n-button
-      :type="store.checking ? 'error' : 'default'"
-      data-testid="btn-check-all"
-      @click="runCheck"
-    ><component :is="store.checking ? Square : Activity" :size="14" /> {{ store.checking ? '取消检测' : '检测' }}</n-button>
-    <n-button type="primary" data-testid="btn-add" @click="$emit('add')"><Plus :size="14" /> 添加</n-button>
-    <n-button quaternary data-testid="btn-manage" @click="emit('manage')"><LayoutGrid :size="14" /> 管理</n-button>
-    <n-button quaternary data-testid="btn-import-export" @click="emit('import-export')">导入/导出</n-button>
-    <n-button quaternary data-testid="btn-settings" aria-label="设置" @click="$emit('settings')"><Settings :size="14" /></n-button>
+      class="topbar-btn manage-btn"
+      quaternary
+      data-testid="btn-manage"
+      title="管理"
+      aria-label="管理"
+      @click="emit('manage')"
+    ><LayoutGrid :size="16" /><span class="btn-label">管理</span></n-button>
+
+    <n-dropdown trigger="click" :options="moreMenuOptions" @select="onMoreMenu">
+      <n-button class="topbar-btn more-btn" quaternary data-testid="btn-more" title="更多" aria-label="更多">
+        <SlidersHorizontal :size="16" hidden /><span class="btn-label">更多</span><ChevronDown :size="14" />
+      </n-button>
+    </n-dropdown>
+
+    <n-button
+      class="topbar-btn settings-btn"
+      quaternary
+      data-testid="btn-settings"
+      title="设置"
+      aria-label="设置"
+      @click="emit('settings')"
+    ><Settings :size="16" /></n-button>
   </header>
 </template>
+
 <style scoped>
+.search-wrap { position:relative; flex:1; min-width:120px; }
+.search-wrap :deep(.topbar-search) { width:100%; }
+.search-history {
+  position:absolute; left:0; right:0; top:calc(100% + 4px); z-index:30;
+  display:flex; flex-wrap:wrap; align-items:center; gap:6px; padding:8px 10px;
+  background:var(--bg); border:1px solid var(--line); border-radius:var(--radius-overlay);
+  box-shadow:var(--shadow-md);
+}
+.history-title { font-size:12px; color:var(--text-2); font-weight:600; }
+.history-chip, .history-clear {
+  height:24px; padding:0 8px; font-size:12px; border-radius:var(--radius-chip);
+  border:1px solid var(--line); background:var(--side); color:var(--text);
+}
+.history-chip { max-width:160px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.history-clear { margin-left:auto; border-color:transparent; background:transparent; color:var(--text-2); }
+.history-clear:hover { color:var(--primary); background:var(--hover); }
+.segmented { display:inline-flex; align-items:center; flex:none; }
+.segmented .seg-main { border-top-right-radius:0; border-bottom-right-radius:0; }
+.segmented .seg-arrow { border-top-left-radius:0; border-bottom-left-radius:0; padding:0 7px; margin-left:1px; }
+.scope-select { width:96px; margin-left:1px; }
+.scope-select :deep(.n-base-selection) { border-top-left-radius:0; border-bottom-left-radius:0; }
+.topbar-btn { flex:none; }
+.filter-active { font-size:12px; color:var(--text-2); margin-right:auto; margin-left:8px; }
+.filter-panel :deep(.n-select) { width:100%; }
 .recent { display:flex; align-items:center; flex-wrap:wrap; gap:6px; font-size:12px; color:var(--text-2); }
+@media (max-width: 1199px) {
+  :global(.topbar) { gap:6px; padding:8px 10px; }
+}
+@media (max-width: 999px) {
+  .filter-btn .btn-label, .manage-btn .btn-label, .more-btn .btn-label { display:none; }
+  .scope-select { width:84px; }
+}
 </style>

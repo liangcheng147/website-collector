@@ -147,4 +147,113 @@ describe('Sidebar', () => {
       expect(childA1.find('.cnt').text()).toBe('1')
     })
   })
+
+  describe('阶段 03 折叠、浮层与标签面板', () => {
+    beforeEach(() => {
+      const store = useAppStore()
+      store.sidebarFolded = false
+      store.settings.sidebarCollapsed = []
+      store.settings.collapsedCategories = []
+      localStorage.clear()
+    })
+
+    it('折叠按钮切换 48px 状态并持久化，展开按钮恢复', async () => {
+      const store = useAppStore()
+      const w = mountWithDialog(Sidebar)
+      await w.get('[data-testid="side-fold-toggle"]').trigger('click')
+      expect(store.sidebarFolded).toBe(true)
+      expect(localStorage.getItem('site-collector-sidebar-folded')).toBe('1')
+      expect(w.find('.sidebar.folded').exists()).toBe(true)
+      await w.get('[data-testid="side-fold-toggle"]').trigger('click')
+      expect(store.sidebarFolded).toBe(false)
+      expect(w.find('.sidebar').classes()).not.toContain('folded')
+    })
+
+    it('折叠后渲染 48px 图标栏，分类与标签按钮打开浮层', async () => {
+      const store = useAppStore()
+      store.toggleSidebarFold(true)
+      store.data.categories = [{ id: 'c1', name: '开发', children: [{ id: 'c2', name: '前端', children: [] }] }]
+      store.data.tags = ['框架', '工具']
+      const w = mountWithDialog(Sidebar)
+      expect(w.find('.sidebar.folded').exists()).toBe(true)
+      expect(w.findAll('.sidebar-top .side-row')).toHaveLength(0)
+      await w.get('[data-testid="side-rail-categories"]').trigger('click')
+      const fly = w.get('[data-testid="side-flyout"]')
+      expect(fly.text()).toContain('开发')
+      expect(fly.text()).toContain('前端')
+      await w.get('[data-testid="side-rail-tags"]').trigger('click')
+      expect(w.get('[data-testid="side-flyout"]').text()).toContain('框架')
+    })
+
+    it('分类总数超过 15 才显示搜索，过滤时保留祖先路径', async () => {
+      const store = useAppStore()
+      store.data.categories = [{
+        id: 'parent', name: '父级',
+        children: Array.from({ length: 14 }, (_, i) => ({ id: 'c' + i, name: '子' + i, children: [] })),
+      }]
+      const w = mountWithDialog(Sidebar)
+      expect(w.find('[data-testid="category-search-toggle"]').exists()).toBe(false)
+
+      store.data.categories = [{
+        id: 'parent', name: '父级',
+        children: Array.from({ length: 15 }, (_, i) => ({ id: 'c' + i, name: '子' + i, children: [] })),
+      }]
+      const w2 = mountWithDialog(Sidebar)
+      await w2.get('[data-testid="category-search-toggle"]').trigger('click')
+      const input = w2.get('[data-testid="category-search"]')
+      ;(input.element as HTMLInputElement).value = '子14'
+      await input.trigger('input')
+      await flushPromises()
+      const rows = w2.findAll('.tree-row').map(r => r.text())
+      expect(rows).toHaveLength(2)
+      expect(rows[0]).toContain('父级')
+      expect(rows[1]).toContain('子14')
+    })
+
+    it('自动展开当前分类的祖先路径', () => {
+      const store = useAppStore()
+      store.data.categories = [{
+        id: 'root', name: '根',
+        children: [{ id: 'child', name: '子', children: [{ id: 'leaf', name: '孙', children: [] }] }],
+      }]
+      store.view = { kind: 'category', id: 'leaf' }
+      store.settings.collapsedCategories = ['root', 'child', 'other']
+      mountWithDialog(Sidebar)
+      expect(store.settings.collapsedCategories).not.toContain('root')
+      expect(store.settings.collapsedCategories).not.toContain('child')
+      expect(store.settings.collapsedCategories).toContain('other')
+    })
+
+    it('标签面板不撑高侧栏，提供搜索、多选、数量、清空与管理', async () => {
+      const store = useAppStore()
+      store.data.tags = ['a', 'b', 'c', 'd', 'e', 'f', 'g']
+      const w = mountWithDialog(Sidebar)
+      await w.get('.tag-more').trigger('click')
+      const panel = w.get('[data-testid="tag-panel"]')
+      expect(panel.text()).toContain('共 7 个')
+      const search = panel.get('[data-testid="tag-panel-search"]')
+      ;(search.element as HTMLInputElement).value = 'g'
+      await search.trigger('input')
+      const options = w.findAll('.tag-option')
+      expect(options).toHaveLength(1)
+      expect(options[0].attributes('data-tag')).toBe('g')
+      const check = options[0].get('input[type="checkbox"]')
+      ;(check.element as HTMLInputElement).checked = true
+      await check.trigger('change')
+      expect(store.filters.tags).toEqual(['g'])
+      expect(w.findAll('.tag-chip').map(c => c.text())).toContain('g')
+      await w.get('[data-testid="tag-panel-clear"]').trigger('click')
+      expect(store.filters.tags).toEqual([])
+      await w.get('[data-testid="tag-panel-manage"]').trigger('click')
+      expect(w.findComponent(Sidebar).emitted('manage')).toBeTruthy()
+    })
+
+    it('底部提供管理与清理入口', async () => {
+      const w = mountWithDialog(Sidebar)
+      await w.get('[data-testid="side-manage"]').trigger('click')
+      expect(w.findComponent(Sidebar).emitted('manage')).toBeTruthy()
+      await w.get('[data-testid="side-cleanup"]').trigger('click')
+      expect(w.findComponent(Sidebar).emitted('cleanup')).toBeTruthy()
+    })
+  })
 })

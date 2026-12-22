@@ -81,7 +81,8 @@ test('navigate to sub-category', async ({ page }) => {
 })
 
 test('filter by tag', async ({ page }) => {
-  // Select "框架" tag from dropdown
+  // Select "框架" tag from the filter panel
+  await page.click('[data-testid="filter-toggle"]')
   await page.click('[data-testid="tag-filter"]')
   await page.locator('[data-testid="tag-filter-menu"]').getByText('框架', { exact: true }).first().click()
   await page.waitForTimeout(200)

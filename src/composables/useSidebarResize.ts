@@ -1,12 +1,12 @@
 import { onUnmounted, ref } from 'vue'
 
 export const SIDEBAR_MIN_WIDTH = 160
-export const SIDEBAR_MAX_WIDTH = 360
+export const SIDEBAR_MAX_WIDTH = 320
 export const SIDEBAR_DEFAULT_WIDTH = 190
 export const SIDEBAR_WIDTH_STORAGE_KEY = 'site-collector-sidebar-width'
 const KEYBOARD_STEP = 10
 
-/** 统一收敛宽度：取整后限制在 160–360；非法值回退默认。 */
+/** 统一收敛宽度：取整后限制在 160–320；旧值越界夹取，非法值回退默认。 */
 export function clampSidebarWidth(value: number): number {
   if (!Number.isFinite(value)) return SIDEBAR_DEFAULT_WIDTH
   return Math.min(SIDEBAR_MAX_WIDTH, Math.max(SIDEBAR_MIN_WIDTH, Math.round(value)))

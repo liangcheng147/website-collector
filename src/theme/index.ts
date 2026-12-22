@@ -215,7 +215,6 @@ export function buildThemeOverrides(
       optionColorActive: c.soft,
       optionColorActivePending: c.soft,
       optionCheckColor: c.p,
-      height: '32px',
       border: `1px solid ${c.line}`,
       boxShadow: '0 10px 32px rgba(17, 27, 45, 0.16), 0 1px 4px rgba(23, 25, 28, 0.07)',
     },

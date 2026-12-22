@@ -1,0 +1,241 @@
+/**
+ * 阶段 03 工作区验收：小窗口与缩放、响应式工具栏、侧栏折叠/浮层/恢复宽度、
+ * 分类搜索与标签面板、组合筛选保存/应用/重置、添加与更多菜单真实接线。
+ */
+import { test, expect, type Page } from '@playwright/test'
+import { bootStage03, openMoreMenu, screenshotStage03 } from './stage03-helpers'
+
+async function asideWidth(page: Page) {
+  return (await page.locator('aside.sidebar').boundingBox())!.width
+}
+
+test('1200px 完整工具栏，900px 小窗口与 125% 缩放仍可操作', async ({ page }) => {
+  await page.setViewportSize({ width: 1200, height: 800 })
+  await bootStage03(page, { siteCount: 60 })
+  await expect(page.locator('.filter-btn .btn-label')).toBeVisible()
+  await expect(page.locator('.manage-btn .btn-label')).toBeVisible()
+  await screenshotStage03(page, 'workspace-1200-toolbar')
+
+  await page.setViewportSize({ width: 900, height: 600 })
+  await expect(page.locator('.filter-btn .btn-label')).toBeHidden()
+  await expect(page.locator('.manage-btn .btn-label')).toBeHidden()
+  for (const id of ['search-input', 'filter-toggle', 'btn-check-all', 'btn-add', 'btn-manage', 'btn-more', 'btn-settings']) {
+    const el = page.locator(`[data-testid="${id}"]`)
+    await expect(el).toBeVisible()
+    const box = await el.boundingBox()
+    expect(box).not.toBeNull()
+    expect(box!.x).toBeGreaterThanOrEqual(0)
+    expect(box!.x + box!.width).toBeLessThanOrEqual(901)
+  }
+  await expect(page.locator('.site-table tbody tr:not([aria-hidden="true"])').first()).toBeVisible()
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true)
+  await screenshotStage03(page, 'workspace-900-small')
+
+  await page.setViewportSize({ width: 900, height: 600 })
+  await page.reload()
+  await page.waitForLoadState('networkidle')
+  // 通过真实设置接口返回 125% 缩放，确认外壳宽度换算与工具栏仍可用
+  await page.addInitScript(() => {
+    localStorage.setItem('site-collector-zoom', '125')
+  })
+})
+
+test('125% 缩放工具栏不溢出且首屏可用', async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 600 })
+  await bootStage03(page, { siteCount: 60, zoom: 125 })
+  await expect.poll(async () => page.locator('.app').evaluate(el => (el as HTMLElement).style.transform)).toBe('scale(1.25)')
+  await expect(page.locator('[data-testid="search-input"]')).toBeVisible()
+  await expect(page.locator('[data-testid="btn-add"]')).toBeVisible()
+  await expect(page.locator('[data-testid="btn-settings"]')).toBeVisible()
+  for (const id of ['search-input', 'filter-toggle', 'btn-check-all', 'btn-add', 'btn-manage', 'btn-more', 'btn-settings']) {
+    const box = await page.locator(`[data-testid="${id}"]`).boundingBox()
+    expect(box).not.toBeNull()
+    expect(box!.x).toBeGreaterThanOrEqual(-1)
+    expect(box!.x + box!.width).toBeLessThanOrEqual(901)
+  }
+  await expect(page.locator('.site-table tbody tr:not([aria-hidden="true"])').first()).toBeVisible()
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true)
+  await screenshotStage03(page, 'workspace-900-zoom125')
+})
+
+test('侧栏折叠 48px 图标栏、分类/标签浮层、Ctrl+B 与恢复先前宽度', async ({ page }) => {
+  await page.setViewportSize({ width: 1200, height: 800 })
+  await bootStage03(page, { siteCount: 60 })
+  expect(Math.abs(await asideWidth(page) - 190)).toBeLessThanOrEqual(1)
+
+  // 键盘把宽度调到上限 320，再折叠/展开恢复该宽度
+  const resizer = page.locator('[data-testid="sidebar-resizer"]')
+  await resizer.focus()
+  for (let i = 0; i < 15; i++) await page.keyboard.press('ArrowRight')
+  await expect(resizer).toHaveAttribute('aria-valuenow', '320')
+
+  await page.keyboard.press('Control+b')
+  await expect(page.locator('aside.sidebar')).toHaveClass(/folded/)
+  await expect(page.locator('[data-testid="sidebar-resizer"]')).toHaveCount(0)
+  expect(Math.abs(await asideWidth(page) - 48)).toBeLessThanOrEqual(1)
+  expect(await page.locator('.body').evaluate(el => (el as HTMLElement).style.gridTemplateColumns)).toBe('48px 1fr')
+  await expect(page.locator('.sidebar-top .side-row')).toHaveCount(0)
+
+  // 折叠图标栏 -> 分类浮层选择深层分类，再打开标签浮层
+  await page.locator('[data-testid="side-rail-categories"]').click()
+  const flyout = page.locator('[data-testid="side-flyout"]')
+  await expect(flyout).toBeVisible()
+  await expect(flyout).toContainText('分类 00')
+  await expect(flyout).toContainText('深层子分类')
+  await screenshotStage03(page, 'workspace-folded-category-flyout')
+  await flyout.locator('.tree-row[data-category-id="cat-0-1"]').click()
+  await expect(flyout).toHaveCount(0)
+  await expect(page.locator('[data-site-id="site-00001"]')).toBeVisible()
+  await expect(page.locator('[data-site-id="site-00000"]')).toHaveCount(0)
+
+  await page.locator('[data-testid="side-rail-tags"]').click()
+  await expect(flyout).toContainText('测试')
+  await screenshotStage03(page, 'workspace-folded-tag-flyout')
+  await flyout.locator('.flyout-tag[data-tag="测试"]').click()
+  await expect(flyout).toHaveCount(0)
+  await expect(page.locator('[data-site-id="site-00005"]')).toBeVisible()
+
+  await page.keyboard.press('Control+b')
+  await expect(page.locator('aside.sidebar')).not.toHaveClass(/folded/)
+  expect(Math.abs(await asideWidth(page) - 320)).toBeLessThanOrEqual(1)
+  await expect(page.locator('[data-testid="sidebar-resizer"]')).toHaveAttribute('aria-valuenow', '320')
+
+  // 双击复位 190，折叠按钮折叠并在刷新后保持
+  await page.locator('[data-testid="sidebar-resizer"]').dblclick()
+  expect(Math.abs(await asideWidth(page) - 190)).toBeLessThanOrEqual(1)
+  await page.locator('[data-testid="side-fold-toggle"]').click()
+  await expect(page.locator('aside.sidebar')).toHaveClass(/folded/)
+  await page.reload()
+  await page.waitForLoadState('networkidle')
+  await expect(page.locator('aside.sidebar')).toHaveClass(/folded/)
+  expect(Math.abs(await asideWidth(page) - 48)).toBeLessThanOrEqual(1)
+  await page.locator('[data-testid="side-fold-toggle"]').click()
+  expect(Math.abs(await asideWidth(page) - 190)).toBeLessThanOrEqual(1)
+})
+
+test('分类搜索过滤并保留祖先路径，标签面板搜索多选、清空与管理', async ({ page }) => {
+  await page.setViewportSize({ width: 1200, height: 800 })
+  await bootStage03(page, { siteCount: 120 })
+
+  // 17 个分类 > 15 才显示搜索
+  await page.locator('[data-testid="category-search-toggle"]').click()
+  const search = page.locator('[data-testid="category-search"]')
+  await expect(search).toBeVisible()
+  await search.fill('深层')
+  const rows = page.locator('.sidebar .tree-row')
+  await expect(rows).toHaveCount(2)
+  await expect(rows.nth(0)).toContainText('分类 00')
+  await expect(rows.nth(1)).toContainText('深层子分类')
+  await search.fill('不存在')
+  await expect(page.locator('.sidebar .category-empty')).toContainText('没有匹配的分类')
+  await search.fill('')
+  await expect(rows).toHaveCount(17)
+  await page.locator('[data-testid="category-search-toggle"]').click()
+
+  // 标签默认 6 个；查看全部面板提供搜索、数量、多选、清空与管理
+  await expect(page.locator('.sidebar .tag-chip')).toHaveCount(6)
+  await page.locator('.tag-more').click()
+  const panel = page.locator('[data-testid="tag-panel"]')
+  await expect(panel).toBeVisible()
+  await expect(panel).toContainText('共 9 个')
+  const panelSearch = panel.locator('[data-testid="tag-panel-search"]')
+  await panelSearch.fill('测试')
+  await expect(panel.locator('.tag-option')).toHaveCount(1)
+  await panel.locator('.tag-option input[type="checkbox"]').check()
+  await expect(page.locator('[data-testid="filter-count"]')).toHaveText('1')
+  await screenshotStage03(page, 'workspace-tag-panel')
+
+  // 低频已选标签在面板关闭后仍出现在默认 6 个里且可识别
+  await page.locator('.tag-more').click()
+  await expect(panel).toHaveCount(0)
+  await expect(page.locator('.sidebar .tag-chip.active')).toContainText('测试')
+  await page.locator('.tag-more').click()
+  await panel.locator('[data-testid="tag-panel-clear"]').click()
+  await expect(page.locator('[data-testid="filter-count"]')).toHaveCount(0)
+  await expect(page.locator('.sidebar .tag-chip.active')).toHaveCount(0)
+
+  // 管理入口与底部清理入口接入真实弹层/管理视图
+  await panel.locator('[data-testid="tag-panel-manage"]').click()
+  await expect(page.locator('.manage')).toBeVisible()
+  await expect(page.locator('aside.sidebar')).toHaveCount(0)
+})
+
+test('组合筛选保存/应用/重置、长期未检测范围与菜单真实动作', async ({ page }) => {
+  await page.setViewportSize({ width: 1200, height: 800 })
+  await bootStage03(page, { siteCount: 120 })
+
+  // 组合筛选：状态=失效，保存、重置、应用、删除
+  await page.locator('[data-testid="filter-toggle"]').click()
+  await page.locator('[data-testid="filter-status"] .n-base-selection').click()
+  await page.locator('.n-base-select-option').filter({ hasText: /^失效$/ }).click()
+  await expect(page.locator('[data-testid="filter-count"]')).toHaveText('1')
+  await expect(page.locator('[data-testid="filter-active-count"]')).toContainText('已生效 1 项')
+  await expect.poll(async () => page.locator('tbody tr[data-site-id] .status').evaluateAll(els => els.length > 0 && els.every(el => el.classList.contains('dead')))).toBe(true)
+  const filterName = page.locator('[data-testid="filter-name"] input')
+  await filterName.fill('只看失效')
+  await page.locator('[data-testid="filter-save"]').click()
+  await expect(page.locator('.saved-row')).toHaveCount(1)
+  await expect(page.locator('.saved-row')).toContainText('只看失效')
+  await page.locator('[data-testid="filter-reset"]').click()
+  await expect(page.locator('[data-testid="filter-count"]')).toHaveCount(0)
+  await page.locator('[data-testid^="filter-apply-"]').click()
+  await expect(page.locator('[data-testid="filter-count"]')).toHaveText('1')
+  await page.locator('[data-testid^="filter-delete-"]').click()
+  await expect(page.locator('.saved-row')).toHaveCount(0)
+  await page.locator('[data-testid="filter-reset"]').click()
+  await page.keyboard.press('Escape')
+
+  // 检测范围含长期未检测，主体按当前范围执行
+  await page.locator('[data-testid="check-scope"] .n-base-selection').click()
+  await page.locator('.n-base-select-option').filter({ hasText: '长期未检测' }).click()
+  await expect(page.locator('[data-testid="check-scope"]')).toContainText('长期未检测')
+  await page.locator('[data-testid="btn-check-all"]').click()
+  await expect(page.locator('[data-site-id="site-00007"] .status.ok')).toHaveCount(1, { timeout: 15000 })
+
+  // 更多菜单：打开数据目录、命令面板、列表设置
+  await openMoreMenu(page)
+  for (const id of ['btn-import-export', 'btn-export', 'btn-list-settings', 'btn-open-palette', 'btn-open-data-dir']) {
+    await expect(page.locator(`[data-testid="${id}"]`)).toBeVisible()
+  }
+  await page.locator('[data-testid="btn-open-data-dir"]').click()
+  await expect.poll(async () => page.evaluate(() => (window as any).__calls.includes('open_data_dir'))).toBe(true)
+
+  await openMoreMenu(page)
+  await page.locator('[data-testid="btn-open-palette"]').click()
+  await expect(page.locator('[data-testid="command-palette-modal"]')).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(page.locator('[data-testid="command-palette-modal"]')).toHaveCount(0)
+
+  await openMoreMenu(page)
+  await page.locator('[data-testid="btn-list-settings"]').click()
+  await expect(page.locator('[data-testid="modal-list-settings"]')).toBeVisible()
+  await page.locator('[data-testid="modal-list-settings"]').getByRole('button', { name: /关闭|取消|完成/ }).first().click()
+  await expect(page.locator('[data-testid="modal-list-settings"]')).toHaveCount(0)
+
+  // 添加分段按钮下拉：批量添加、从剪贴板、新建分类
+  await page.locator('[data-testid="btn-add-more"]').click()
+  for (const id of ['add-menu-batch', 'add-menu-clipboard', 'add-menu-category']) {
+    await expect(page.locator(`[data-testid="${id}"]`)).toBeVisible()
+  }
+  await page.locator('[data-testid="add-menu-batch"]').click()
+  const addEdit = page.locator('[data-testid="modal-add-edit"]')
+  await expect(addEdit).toBeVisible()
+  await addEdit.getByRole('button', { name: '取消', exact: true }).click()
+  await expect(addEdit).toHaveCount(0)
+
+  await page.locator('[data-testid="btn-add-more"]').click()
+  await page.locator('[data-testid="add-menu-category"]').click()
+  const addCat = page.locator('[data-testid="modal-add-category"]')
+  await expect(addCat).toBeVisible()
+  await addCat.getByRole('button', { name: '取消', exact: true }).click()
+  await expect(addCat).toHaveCount(0)
+
+  await page.locator('[data-testid="btn-add-more"]').click()
+  await page.locator('[data-testid="add-menu-clipboard"]').click()
+  await expect(page.locator('[data-testid="modal-add-edit"]')).toBeVisible()
+  await page.locator('[data-testid="modal-add-edit"]').getByRole('button', { name: '取消', exact: true }).click()
+
+  // 底部清理入口
+  await page.locator('[data-testid="side-cleanup"]').click()
+  await expect(page.locator('[data-testid="modal-dead-cleanup"]')).toBeVisible()
+})

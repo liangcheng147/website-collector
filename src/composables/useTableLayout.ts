@@ -1,12 +1,13 @@
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { useAppStore } from '../store/app'
+import { parseStoredTableLayout, DEFAULT_TABLE_HEIGHT } from '../utils/siteFormat'
 
-const key = 'collector-table-layout'
+export const TABLE_LAYOUT_STORAGE_KEY = 'collector-table-layout'
 /** 列表布局在主页表格与右键“列表显示设置”之间共享。 */
 export const tableLayout = reactive({
   hidden: [] as string[],
   widths: {} as Record<string, number>,
-  height: 40,
+  height: DEFAULT_TABLE_HEIGHT,
 })
 
 let initialized = false
@@ -14,22 +15,20 @@ let initialized = false
 export function resetTableLayout() {
   tableLayout.hidden = []
   tableLayout.widths = {}
-  tableLayout.height = 40
+  tableLayout.height = DEFAULT_TABLE_HEIGHT
 }
 
 function ensureInit() {
   if (initialized) return
   initialized = true
   try {
-    const saved = JSON.parse(localStorage.getItem(key) ?? '{}')
-    if (Array.isArray(saved.hidden)) tableLayout.hidden = saved.hidden.filter((v: string) => v !== 'name')
-    if ([32, 40, 48].includes(saved.height)) tableLayout.height = saved.height
-    for (const [k, v] of Object.entries(saved.widths ?? {})) {
-      if (typeof v === 'number' && v >= 76 && v <= 600) tableLayout.widths[k] = v
-    }
+    const saved = parseStoredTableLayout(localStorage.getItem(TABLE_LAYOUT_STORAGE_KEY))
+    tableLayout.hidden = saved.hidden
+    tableLayout.widths = saved.widths
+    tableLayout.height = saved.height
   } catch { resetTableLayout() }
   watch(tableLayout, () => {
-    try { localStorage.setItem(key, JSON.stringify(tableLayout)) } catch { /* session only */ }
+    try { localStorage.setItem(TABLE_LAYOUT_STORAGE_KEY, JSON.stringify(tableLayout)) } catch { /* session only */ }
   }, { deep: true })
 }
 

@@ -4,9 +4,9 @@ import { ChevronRight, ChevronDown, Folder, FolderOpen } from 'lucide-vue-next'
 import { useAppStore } from '../store/app'
 import type { Category, View } from '../types'
 const store = useAppStore()
-const props = defineProps<{ cat: Category; depth: number }>()
+const props = withDefaults(defineProps<{ cat: Category; depth: number; forceExpanded?: boolean }>(), { forceExpanded: false })
 const dragOver = ref(false)
-const collapsed = computed(() => store.settings.collapsedCategories.includes(props.cat.id))
+const collapsed = computed(() => !props.forceExpanded && store.settings.collapsedCategories.includes(props.cat.id))
 const count = computed(() => store.categoryCounts[props.cat.id] ?? 0)
 
 function setView(kind: View['kind'], id?: string) { store.view = { kind, id } }
@@ -64,7 +64,7 @@ function onDragLeave() { dragOver.value = false }
       </button>
     </div>
     <div class="children" v-if="!collapsed">
-      <CategoryNode v-for="cc in cat.children" :key="cc.id" :cat="cc" :depth="depth + 1" />
+      <CategoryNode v-for="cc in cat.children" :key="cc.id" :cat="cc" :depth="depth + 1" :force-expanded="forceExpanded" />
     </div>
   </div>
 </template>

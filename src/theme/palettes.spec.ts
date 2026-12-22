@@ -181,6 +181,8 @@ describe('buildThemeOverrides', () => {
         expect(o.Button?.heightMedium).toBe('32px')
         expect(o.Input?.heightMedium).toBe('34px')
         expect(o.Tag?.borderRadius).toBe(`${p.chip}px`)
+        // 下拉菜单沿用 Naive 默认最大高度，不能被压成控件高度
+        expect(o.InternalSelectMenu?.height).toBeUndefined()
       }
     }
   })

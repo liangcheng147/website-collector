@@ -17,6 +17,12 @@ export function resolveScopeIds(
 ): string[] {
   const all = sites.map(s => s.id)
   if (scope === 'all') return all
+  if (scope === 'stale') {
+    const cutoff = Date.now() - 30 * 86400_000
+    return sites
+      .filter(s => !s.lastCheck || Date.parse(s.lastCheck) < cutoff)
+      .map(s => s.id)
+  }
   if (scope === 'selected') {
     const set = new Set(selectedIds)
     return all.filter(id => set.has(id))
@@ -97,7 +103,7 @@ export const checkerActions = actionsFor({
     ))
     const cutoff = Date.now() - 30 * 86400_000
     const sites = this.data.sites.filter(s => ids.has(s.id) &&
-      (!this.settings.staleOnly || scope === 'selected' || !s.lastCheck || Date.parse(s.lastCheck) < cutoff))
+      (scope === 'stale' || !this.settings.staleOnly || scope === 'selected' || !s.lastCheck || Date.parse(s.lastCheck) < cutoff))
     if (!sites.length) { if (!scheduled) this.flash('当前范围没有可检测的站点'); return }
     const library = this.data
     this.checkingConnection = true
