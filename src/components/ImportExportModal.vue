@@ -27,6 +27,10 @@ const csvTargetVersion = ref<number | null>(null)
 const importStatus = ref<{ kind: 'idle' | 'busy' | 'success' | 'error'; text: string }>({ kind: 'idle', text: '' })
 const lastExportPath = ref('')
 const exportStatus = ref<{ kind: 'idle' | 'busy' | 'success' | 'error'; text: string }>({ kind: 'idle', text: '' })
+const jsonPreview = ref<api.ImportPreview | null>(null)
+const jsonPath = ref('')
+const jsonConfirmed = ref(false)
+const jsonStatus = ref<{ kind: 'idle' | 'busy' | 'success' | 'error'; text: string }>({ kind: 'idle', text: '' })
 const csvSearch = ref('')
 const csvStrategy = ref<'skip' | 'smart' | 'incoming' | 'keep-both'>('skip')
 const csvTargetCategory = ref<string | null>(null)
@@ -291,6 +295,54 @@ async function applyImport() {
   } finally { busy.value = false; store.saving = false }
 }
 
+async function pickFullJson() {
+  if (!canUseDisk() || busy.value) return
+  busy.value = true
+  msg.value = ''
+  jsonStatus.value = { kind: 'idle', text: '' }
+  try {
+    const { open } = await import('@tauri-apps/plugin-dialog')
+    const path = await open({ filters: [{ name: 'JSON 备份', extensions: ['json'] }] })
+    if (!path || !canUseDisk()) return
+    jsonPath.value = String(path)
+    jsonConfirmed.value = false
+    jsonPreview.value = await api.previewImport(jsonPath.value, 'json', true)
+    jsonStatus.value = {
+      kind: 'success',
+      text: `预览：${jsonPreview.value.data.sites.length} 条站点 · ${jsonPreview.value.data.categories.length} 个分类 · 回收站 ${jsonPreview.value.data.recycleBin.length} 条`,
+    }
+  } catch (e) {
+    jsonPreview.value = null
+    jsonStatus.value = { kind: 'error', text: 'JSON 预览失败：' + e }
+    msg.value = jsonStatus.value.text
+  } finally { busy.value = false }
+}
+
+async function restoreFullJson() {
+  if (busy.value || !jsonPath.value || !jsonPreview.value || !canUseDisk()) return
+  if (!jsonConfirmed.value) { msg.value = '请先确认整库恢复影响'; return }
+  if (revision.value !== store.revision) { msg.value = '收藏已变化，请重新选择文件'; return }
+  if (jsonPreview.value.targetVersion != null && jsonPreview.value.targetVersion !== store.data.version) {
+    msg.value = '收藏版本已变化，请重新选择文件'
+    return
+  }
+  busy.value = true
+  store.saving = true
+  try {
+    const restored = await api.importJsonFromFile(jsonPath.value)
+    store.replaceDataFromBackup(restored)
+    store.clearSelection()
+    store.setView({ kind: 'all' })
+    jsonStatus.value = { kind: 'success', text: `整库恢复完成：${restored.sites.length} 条站点` }
+    store.flash('整库恢复完成，当前共 ' + restored.sites.length + ' 条')
+    jsonPreview.value = null
+    jsonPath.value = ''
+  } catch (e) {
+    jsonStatus.value = { kind: 'error', text: '整库恢复失败，原库未替换：' + e }
+    msg.value = jsonStatus.value.text
+  } finally { busy.value = false; store.saving = false }
+}
+
 const exportSites = computed<Site[]>(() => {
   if (exportScope.value === 'filter') return store.filteredSites
   if (exportScope.value === 'selected') return store.data.sites.filter(s => store.selectedIds.includes(s.id))
@@ -326,7 +378,7 @@ async function exportAs(format: 'md' | 'json' | 'html' | 'csv') {
   try {
     if (format === 'csv') await api.exportCsvToFile(String(path), exportSites.value, includeVisits.value, includeCheck.value)
     else if (format === 'md') await api.exportSelected(String(path), exportSites.value)
-    else if (format === 'json') await api.exportJsonDataToFile(String(path), exportData())
+    else if (format === 'json') await api.exportJsonToFile(String(path))
     else await api.exportHtmlDataToFile(String(path), exportData())
     lastExportPath.value = String(path)
     const text = '已导出 ' + ext.toUpperCase()
@@ -459,7 +511,6 @@ function revealExportFolder() { if (lastExportPath.value) void api.revealPath(la
               <n-grid :cols="2" :x-gap="8" :y-gap="8" class="import-grid">
                 <n-gi><n-button @click="pick('md')">导入 MD</n-button></n-gi>
                 <n-gi><n-button @click="pick('html')">导入 HTML</n-button></n-gi>
-                <n-gi><n-button @click="pick('json')">JSON 整库恢复</n-button></n-gi>
                 <n-gi><n-button type="primary" @click="pick('csv')">导入 CSV</n-button></n-gi>
               </n-grid>
               <label class="section-label">MD 导入方式（HTML 仅合并）</label>
@@ -475,6 +526,19 @@ function revealExportFolder() { if (lastExportPath.value) void api.revealPath(la
               <label class="section-label">MD 格式示例</label>
               <code># 分类名<br />- [名称](https://example.org)<br />&gt; 网站简介备注</code>
             </details>
+          </div>
+          <div class="json-restore" data-testid="json-restore">
+            <strong>整库恢复 JSON（独立流程）</strong>
+            <n-text depth="3">完整恢复站点、分类、标签与颜色、星标、历史、回收站和库级元数据；恢复前自动备份。</n-text>
+            <n-space>
+              <n-button size="small" @click="pickFullJson">选择 JSON 备份</n-button>
+            </n-space>
+            <template v-if="jsonPreview">
+              <p class="muted" data-testid="json-restore-preview">预览：{{ jsonPreview.data.sites.length }} 条站点 · {{ jsonPreview.data.categories.length }} 个分类 · 回收站 {{ jsonPreview.data.recycleBin.length }} 条</p>
+              <n-checkbox v-model:checked="jsonConfirmed" data-testid="json-restore-confirm">我确认用该备份替换当前整库</n-checkbox>
+              <n-button type="error" size="small" :loading="busy" data-testid="json-restore-run" @click="restoreFullJson">恢复整库</n-button>
+            </template>
+            <n-text v-if="jsonStatus.text" :type="jsonStatus.kind === 'error' ? 'error' : jsonStatus.kind === 'success' ? 'success' : 'info'" data-testid="json-restore-status">{{ jsonStatus.text }}</n-text>
           </div>
         </template>
       </template>
@@ -552,4 +616,5 @@ function revealExportFolder() { if (lastExportPath.value) void api.revealPath(la
 .drop-zone.active { border-color: var(--primary); background: var(--primary-t); }
 .csv-mapping { margin: 0 0 8px; font-size: 12px; color: var(--text-2); word-break: break-all; }
 .help summary { cursor: pointer; color: var(--text); font-weight: 600; margin-bottom: 6px; }
+.json-restore { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border); }
 </style>

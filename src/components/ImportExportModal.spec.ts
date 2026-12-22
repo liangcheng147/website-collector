@@ -6,7 +6,7 @@ import { mount, flushPromises } from '@vue/test-utils'
 import { useAppStore } from '../store/app'
 import ImportExportModal from './ImportExportModal.vue'
 
-const { openMock, saveMock, previewImportMock, previewCsvMock, createBackupMock, saveDataMock, exportCsvMock, exportSelectedMock, exportJsonMock, exportHtmlMock, revealPathMock } = vi.hoisted(() => ({
+const { openMock, saveMock, previewImportMock, previewCsvMock, createBackupMock, saveDataMock, exportCsvMock, exportSelectedMock, exportJsonMock, exportHtmlMock, revealPathMock, importJsonMock, exportJsonFullMock } = vi.hoisted(() => ({
   openMock: vi.fn(),
   saveMock: vi.fn(),
   previewImportMock: vi.fn(),
@@ -18,6 +18,8 @@ const { openMock, saveMock, previewImportMock, previewCsvMock, createBackupMock,
   exportJsonMock: vi.fn(),
   exportHtmlMock: vi.fn(),
   revealPathMock: vi.fn(),
+  importJsonMock: vi.fn(),
+  exportJsonFullMock: vi.fn(),
 }))
 vi.mock('@tauri-apps/plugin-dialog', () => ({ open: openMock, save: saveMock }))
 vi.mock('../api', () => ({
@@ -31,6 +33,8 @@ vi.mock('../api', () => ({
   exportHtmlDataToFile: exportHtmlMock,
   openDataDir: vi.fn(),
   revealPath: revealPathMock,
+  importJsonFromFile: importJsonMock,
+  exportJsonToFile: exportJsonFullMock,
 }))
 
 function actionButton(label: string): HTMLElement | undefined {
@@ -44,6 +48,8 @@ describe('ImportExportModal', () => {
     openMock.mockReset().mockResolvedValue('C:/test.csv')
     saveMock.mockReset().mockResolvedValue('C:/out.csv')
     previewImportMock.mockReset()
+    importJsonMock.mockReset()
+    exportJsonFullMock.mockReset().mockResolvedValue(undefined)
     previewCsvMock.mockReset().mockResolvedValue({
       rows: [
         { id: 'csv_1', sourceLine: 2, name: 'A', url: 'https://a.dev', category: '开发/前端', tags: ['框架'], note: '备注', starred: true, valid: true, duplicate: false, duplicateKind: null, error: null },
@@ -74,9 +80,10 @@ describe('ImportExportModal', () => {
     await mountModal()
     expect(actionButton('导入')).toBeDefined()
     expect(actionButton('导出')).toBeDefined()
-    for (const label of ['导入 MD', '导入 HTML', 'JSON 整库恢复', '导入 CSV']) {
+    for (const label of ['导入 MD', '导入 HTML', '导入 CSV']) {
       expect(actionButton(label), `missing ${label}`).toBeDefined()
     }
+    expect(actionButton('选择 JSON 备份')).toBeDefined()
     actionButton('导出')!.click()
     await nextTick()
     for (const label of ['导出 MD', '导出 JSON（完整）', '导出 HTML', '导出 CSV']) {
@@ -257,6 +264,70 @@ describe('ImportExportModal', () => {
     actionButton('导出 CSV')!.click()
     await flushPromises()
     expect(exportCsvMock.mock.calls[exportCsvMock.mock.calls.length - 1][1].map((s: { id: string }) => s.id)).toEqual(['1'])
+  })
+
+  it('exports full JSON regardless of the selected scope', async () => {
+    const store = useAppStore()
+    const w = await mountModal()
+    store.data.sites = [
+      { id: '1', name: 'A', url: 'https://a.dev', categoryId: null, tags: [], status: 'ok', lastCheck: null, note: '' },
+      { id: '2', name: 'B', url: 'https://b.dev', categoryId: null, tags: [], status: 'ok', lastCheck: null, note: '' },
+    ]
+    store.selectedIds = ['1']
+    await nextTick()
+    actionButton('导出')!.click()
+    await nextTick()
+    w.findAllComponents({ name: 'Select' })[0].vm.$emit('update:value', 'selected')
+    await nextTick()
+    actionButton('导出 JSON（完整）')!.click()
+    await flushPromises()
+    expect(exportJsonFullMock).toHaveBeenCalledWith('C:/out.csv')
+    expect(exportJsonMock).not.toHaveBeenCalled()
+  })
+
+  it('restores a full JSON backup after confirmation', async () => {
+    const restored = {
+      version: 1,
+      categories: [{ id: 'c1', name: '开发', children: [] }],
+      sites: [{ id: 's1', name: 'A', url: 'https://a.dev', categoryId: 'c1', tags: [], status: 'ok', lastCheck: null, note: '' }],
+      recycleBin: [], tags: ['x'], tagColors: {}, ignoredDuplicateKeys: [],
+    }
+    previewImportMock.mockResolvedValue({ data: restored, added: 1, conflicts: 0, duplicates: 0, invalid: 0, source: 'json', targetVersion: 1, rows: [] })
+    importJsonMock.mockResolvedValue(restored)
+    openMock.mockResolvedValue('C:/backup.json')
+    const store = useAppStore()
+    await mountModal()
+    actionButton('选择 JSON 备份')!.click()
+    await flushPromises()
+    expect(document.body.querySelector('[data-testid="json-restore-preview"]')).not.toBeNull()
+    ;(document.body.querySelector('[data-testid="json-restore-confirm"]') as HTMLElement).click()
+    await nextTick()
+    actionButton('恢复整库')!.click()
+    await flushPromises()
+    expect(importJsonMock).toHaveBeenCalledWith('C:/backup.json')
+    expect(store.data.sites).toHaveLength(1)
+    expect(store.data.sites[0].name).toBe('A')
+  })
+
+  it('does not overwrite when JSON preview fails', async () => {
+    previewImportMock.mockRejectedValue(new Error('bad json'))
+    openMock.mockResolvedValue('C:/bad.json')
+    const store = useAppStore()
+    await mountModal()
+    const before = JSON.stringify(store.data)
+    actionButton('选择 JSON 备份')!.click()
+    await flushPromises()
+    expect(importJsonMock).not.toHaveBeenCalled()
+    expect(JSON.stringify(store.data)).toBe(before)
+    expect(document.body.textContent).toContain('JSON 预览失败')
+  })
+
+  it('does nothing when the JSON file dialog is cancelled', async () => {
+    openMock.mockResolvedValue(null)
+    await mountModal()
+    actionButton('选择 JSON 备份')!.click()
+    await flushPromises()
+    expect(previewImportMock).not.toHaveBeenCalled()
   })
 
   it('keeps preview selection by stable id while searching', async () => {
