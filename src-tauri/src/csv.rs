@@ -123,11 +123,12 @@ fn parse_bool(value: &str) -> bool {
     matches!(value.trim().to_lowercase().as_str(), "1" | "true" | "yes" | "y" | "是" | "星标")
 }
 
-pub fn parse_csv(text: &str, existing: &AppData) -> Vec<CsvRow> {
+pub fn parse_csv_with_headers(text: &str, existing: &AppData) -> (Vec<String>, Vec<CsvRow>) {
     let records = parse_records(text);
-    if records.is_empty() { return Vec::new(); }
+    if records.is_empty() { return (Vec::new(), Vec::new()); }
     let headers = records[0].clone();
     let has_header = header_index(&headers, &["名称", "name", "网址", "链接", "url", "link"]).is_some();
+    let display_headers = if has_header { headers.clone() } else { Vec::new() };
     let (name_idx, url_idx, cat_idx, tags_idx, note_idx, star_idx) = if has_header {
         (
             header_index(&headers, &["名称", "name"]).unwrap_or(0),
@@ -177,7 +178,11 @@ pub fn parse_csv(text: &str, existing: &AppData) -> Vec<CsvRow> {
             error,
         });
     }
-    rows
+    (display_headers, rows)
+}
+
+pub fn parse_csv(text: &str, existing: &AppData) -> Vec<CsvRow> {
+    parse_csv_with_headers(text, existing).1
 }
 
 fn escape_cell(value: &str) -> String {
@@ -274,6 +279,14 @@ mod tests {
         assert_eq!(rows[1].id, "csv_2");
         assert_eq!(rows[2].duplicate_kind.as_deref(), Some("file"));
         assert!(!rows[3].valid);
+    }
+
+    #[test]
+    fn headerless_rows_report_no_headers() {
+        let (headers, rows) = parse_csv_with_headers("A,https://a.dev\nB,https://b.dev\n", &AppData::default());
+        assert!(headers.is_empty());
+        assert_eq!(rows.len(), 2);
+        assert_eq!(rows[0].name, "A");
     }
 
     #[test]

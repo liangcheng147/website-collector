@@ -52,6 +52,11 @@ let skeletonTimer: number | undefined
 let slowTimer: number | undefined
 const bootStart = typeof performance !== 'undefined' ? performance.now() : Date.now()
 const modal = ref<'' | 'add' | 'import' | 'settings'>('')
+const importExportTab = ref<'import' | 'export'>('import')
+function openImportExport(tab: 'import' | 'export' = 'import') {
+  importExportTab.value = tab
+  modal.value = 'import'
+}
 const editing = ref<Site | undefined>()
 const modalDefaultCategoryId = ref<string | null>(null)
 const addBatch = ref(false)
@@ -525,7 +530,7 @@ onUnmounted(() => {
             @add-batch="openAdd({ batch: true })"
             @add-clipboard="addFromClipboard"
             @add-category="addCategoryParent = null"
-            @import-export="modal = 'import'"
+            @import-export="openImportExport"
             @settings="modal = 'settings'"
             @cancel-check="store.cancelCheck"
             @check-scope="(scope) => store.checkByScope(scope)"
@@ -584,7 +589,7 @@ onUnmounted(() => {
             @close="modal = ''; addBatch = false; addClipboard = undefined"
             @edit-existing="openEdit"
           />
-          <ImportExportModal v-if="modal === 'import'" @close="modal = ''" />
+          <ImportExportModal v-if="modal === 'import'" :initial-tab="importExportTab" @close="modal = ''" />
           <SettingsModal v-if="modal === 'settings'" @close="modal = ''" />
           <PickCategoryModal v-if="pickIds.length" :site-ids="pickIds" @close="pickIds = []" />
           <AddTagsModal v-if="tagIds.length" :site-ids="tagIds" @close="tagIds = []" />
@@ -601,7 +606,7 @@ onUnmounted(() => {
             v-if="paletteOpen"
             @close="paletteOpen = false"
             @add="openAdd"
-            @import-export="modal = 'import'"
+            @import-export="openImportExport"
             @check-all="store.checkAll"
             @settings="modal = 'settings'"
             @manage="openManage"

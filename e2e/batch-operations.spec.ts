@@ -100,10 +100,9 @@ test('move category via batch pick', async ({ page }) => {
   // Pick category modal appears
   await expect(page.locator('[data-testid="modal-pick-category"]')).toBeVisible()
 
-  // Select "目标分类" from the NSelect dropdown
+  // Select "目标分类" from the category list
   const pickModal = page.locator('[data-testid="modal-pick-category"]')
-  await pickModal.locator('.n-base-selection').click()
-  await page.locator('.n-base-select-option').filter({ hasText: '目标分类' }).click()
+  await pickModal.locator('[data-testid="pick-category-list"] .pick-row').filter({ hasText: '目标分类' }).click()
   await page.getByRole('button', { name: '移动', exact: true }).click()
 
   // Verify site moved (check category column)
@@ -126,9 +125,6 @@ test('import/export modal shows all formats', async ({ page }) => {
   await page.click('[data-testid="btn-import-export"]')
   await expect(page.locator('[data-testid="modal-import-export"]')).toBeVisible()
 
-  await expect(page.locator('[data-testid="modal-import-export"]')).toContainText('导出 MD')
-  await expect(page.locator('[data-testid="modal-import-export"]')).toContainText('导出 JSON')
-  await expect(page.locator('[data-testid="modal-import-export"]')).toContainText('导出 HTML')
   await expect(page.locator('[data-testid="modal-import-export"]')).toContainText('导入 MD')
   await expect(page.locator('[data-testid="modal-import-export"]')).toContainText('导入 HTML')
 
@@ -138,6 +134,11 @@ test('import/export modal shows all formats', async ({ page }) => {
   await expect(merge).toHaveCount(1)
   await expect(overwrite).toHaveCount(1)
   await expect(merge).toBeChecked()
+
+  await page.getByRole('tab', { name: '导出' }).click()
+  await expect(page.locator('[data-testid="modal-import-export"]')).toContainText('导出 MD')
+  await expect(page.locator('[data-testid="modal-import-export"]')).toContainText('导出 JSON')
+  await expect(page.locator('[data-testid="modal-import-export"]')).toContainText('导出 HTML')
 })
 
 test('clear selection with Escape', async ({ page }) => {

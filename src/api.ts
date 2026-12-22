@@ -4,9 +4,17 @@ import type { AppData, BackupInfo, CheckResult, Settings, Site, SiteCheckResult 
 
 export const loadData = () => invoke<AppData>('load_data')
 export const saveData = (data: AppData, importing = false) => invoke<void>('save_data', { data, importing })
-export interface ImportPreview { data: AppData; added: number; conflicts: number; duplicates: number; invalid: number }
+export interface ImportPreview { data: AppData; added: number; conflicts: number; duplicates: number; invalid: number; source: string; targetVersion: number; rows: ImportRow[] }
+export interface ImportRow { id: string; source: string; sourceLine: number | null; name: string; url: string; category: string; tags: string[]; note: string; starred: boolean; valid: boolean; duplicate: boolean; conflict: boolean; error: string | null }
+export interface CsvRow { id: string; sourceLine: number; name: string; url: string; category: string; tags: string[]; note: string; starred: boolean; valid: boolean; duplicate: boolean; duplicateKind: 'file' | 'library' | null; error: string | null }
+export interface CsvPreview { rows: CsvRow[]; headers: string[]; source: string; targetVersion: number }
 export const previewImport = (path: string, format: string, overwrite: boolean) =>
   invoke<ImportPreview>('preview_import', { path, format, overwrite })
+export const previewCsvImport = (path: string) => invoke<CsvPreview>('preview_csv_import', { path })
+export const exportCsvToFile = (path: string, sites: Site[], includeVisits: boolean, includeCheck: boolean) =>
+  invoke<void>('export_csv_to_file', { path, sites, includeVisits, includeCheck })
+export const exportJsonDataToFile = (path: string, data: AppData) => invoke<void>('export_json_data_to_file', { path, data })
+export const exportHtmlDataToFile = (path: string, data: AppData) => invoke<void>('export_html_data_to_file', { path, data })
 export const exportSelected = (path: string, sites: Site[]) => invoke<void>('export_selected', { path, sites })
 /** 保留旧入口（含内置一次重试），非交互主流程；新代码请用 checkSiteOnce。 */
 export const checkSite = (url: string) => invoke<CheckResult>('check_site_cmd', { url })

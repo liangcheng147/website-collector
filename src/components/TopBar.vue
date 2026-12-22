@@ -173,7 +173,7 @@ function onAddMenu(key: string) {
   else if (key === 'category') emit('add-category')
 }
 function onMoreMenu(key: string) {
-  if (key === 'import' || key === 'export') emit('import-export')
+  if (key === 'import' || key === 'export') emit('import-export', key)
   else if (key === 'list-settings') emit('list-settings')
   else if (key === 'palette') emit('palette')
   else if (key === 'data-dir') emit('open-data-dir')

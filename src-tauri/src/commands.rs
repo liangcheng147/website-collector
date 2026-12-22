@@ -390,6 +390,7 @@ pub fn export_selected(path: String, sites: Vec<data::Site>) -> Result<(), Strin
 #[serde(rename_all = "camelCase")]
 pub struct CsvPreview {
     rows: Vec<csv::CsvRow>,
+    headers: Vec<String>,
     source: String,
     target_version: u32,
 }
@@ -399,7 +400,8 @@ pub fn preview_csv_import(app: tauri::AppHandle, path: String) -> Result<CsvPrev
     let current = data::read_library(&active_data_dir(&app))?;
     let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
     let target_version = current.version;
-    Ok(CsvPreview { rows: csv::parse_csv(&text, &current), source: "csv".into(), target_version })
+    let (headers, rows) = csv::parse_csv_with_headers(&text, &current);
+    Ok(CsvPreview { rows, headers, source: "csv".into(), target_version })
 }
 
 #[tauri::command]

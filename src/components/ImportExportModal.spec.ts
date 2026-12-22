@@ -1,45 +1,161 @@
 // @vitest-environment happy-dom
-import { describe, it, expect, beforeEach } from 'vitest'
+import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { nextTick } from 'vue'
-import { mount } from '@vue/test-utils'
+import { mount, flushPromises } from '@vue/test-utils'
 import { useAppStore } from '../store/app'
 import ImportExportModal from './ImportExportModal.vue'
 
-// n-modal 会 teleport 到 document.body，直接查 body
+const { openMock, saveMock, previewCsvMock, createBackupMock, saveDataMock, exportCsvMock, exportSelectedMock, exportJsonMock, exportHtmlMock } = vi.hoisted(() => ({
+  openMock: vi.fn(),
+  saveMock: vi.fn(),
+  previewCsvMock: vi.fn(),
+  createBackupMock: vi.fn(),
+  saveDataMock: vi.fn(),
+  exportCsvMock: vi.fn(),
+  exportSelectedMock: vi.fn(),
+  exportJsonMock: vi.fn(),
+  exportHtmlMock: vi.fn(),
+}))
+vi.mock('@tauri-apps/plugin-dialog', () => ({ open: openMock, save: saveMock }))
+vi.mock('../api', () => ({
+  previewImport: vi.fn(),
+  previewCsvImport: previewCsvMock,
+  createBackup: createBackupMock,
+  saveData: saveDataMock,
+  exportCsvToFile: exportCsvMock,
+  exportSelected: exportSelectedMock,
+  exportJsonDataToFile: exportJsonMock,
+  exportHtmlDataToFile: exportHtmlMock,
+  openDataDir: vi.fn(),
+}))
+
+function actionButton(label: string): HTMLElement | undefined {
+  return Array.from(document.body.querySelectorAll('button')).find(el => el.textContent?.trim() === label) as HTMLElement | undefined
+}
+
 describe('ImportExportModal', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
     document.body.innerHTML = ''
+    openMock.mockReset().mockResolvedValue('C:/test.csv')
+    saveMock.mockReset().mockResolvedValue('C:/out.csv')
+    previewCsvMock.mockReset().mockResolvedValue({
+      rows: [
+        { id: 'csv_1', sourceLine: 2, name: 'A', url: 'https://a.dev', category: '开发/前端', tags: ['框架'], note: '备注', starred: true, valid: true, duplicate: false, duplicateKind: null, error: null },
+        { id: 'csv_2', sourceLine: 3, name: 'B', url: 'https://b.dev', category: '', tags: [], note: '', starred: false, valid: true, duplicate: false, duplicateKind: null, error: null },
+      ],
+      headers: ['名称', '网址', '分类', '标签', '备注', '星标'],
+      source: 'csv',
+      targetVersion: 1,
+    })
+    createBackupMock.mockReset().mockResolvedValue({ path: 'backup.json', fileName: 'backup.json', size: 1, createdAt: 1 })
+    saveDataMock.mockReset().mockResolvedValue(undefined)
+    exportCsvMock.mockReset().mockResolvedValue(undefined)
+    exportSelectedMock.mockReset().mockResolvedValue(undefined)
+    exportJsonMock.mockReset().mockResolvedValue(undefined)
+    exportHtmlMock.mockReset().mockResolvedValue(undefined)
   })
 
   async function mountModal() {
     const store = useAppStore()
-    store.data = { version: 1, categories: [], sites: [], recycleBin: [], tags: [] }
+    store.data = { version: 1, categories: [], sites: [], recycleBin: [], tags: [], tagColors: {}, ignoredDuplicateKeys: [] }
     mount(ImportExportModal)
     await nextTick()
     await nextTick()
   }
 
-  function actionButton(label: string): HTMLElement | undefined {
-    return Array.from(document.body.querySelectorAll('button')).find(
-      (el) => el.textContent?.trim() === label
-    ) as HTMLElement | undefined
-  }
-
-  it('renders export/import actions as n-button', async () => {
+  it('renders import/export tabs and format actions', async () => {
     await mountModal()
-    for (const label of ['导出 MD', '导出 JSON', '导出 HTML', '导入 MD', '导入 HTML', '导入 JSON']) {
-      const btn = actionButton(label)
-      expect(btn, `missing button: ${label}`).toBeDefined()
-      expect(btn!.classList.contains('n-button')).toBe(true)
+    expect(actionButton('导入')).toBeDefined()
+    expect(actionButton('导出')).toBeDefined()
+    for (const label of ['导入 MD', '导入 HTML', 'JSON 整库恢复', '导入 CSV']) {
+      expect(actionButton(label), `missing ${label}`).toBeDefined()
+    }
+    actionButton('导出')!.click()
+    await nextTick()
+    for (const label of ['导出 MD', '导出 JSON', '导出 HTML', '导出 CSV']) {
+      expect(actionButton(label), `missing ${label}`).toBeDefined()
     }
   })
 
-  it('uses n-radio-group for import mode', async () => {
+  it('previews CSV rows and imports selected rows with backup', async () => {
+    const store = useAppStore()
     await mountModal()
-    expect(document.body.querySelector('.n-radio-group')).not.toBeNull()
-    expect(document.body.textContent).toContain('合并导入')
-    expect(document.body.textContent).toContain('覆盖导入')
+    actionButton('导入 CSV')!.click()
+    await flushPromises()
+    expect(previewCsvMock).toHaveBeenCalledWith('C:/test.csv')
+    expect(document.body.querySelector('[data-testid="csv-table"]')).not.toBeNull()
+    expect(document.body.textContent).toContain('共 2 条')
+    actionButton('确认导入')!.click()
+    await flushPromises()
+    expect(createBackupMock).toHaveBeenCalledTimes(1)
+    expect(saveDataMock).toHaveBeenCalledTimes(1)
+    expect(store.data.sites).toHaveLength(2)
+    expect(store.data.sites[0].name).toBe('A')
+    expect(store.data.sites[0].starred).toBe(true)
+  })
+
+  it('exports CSV for the selected scope', async () => {
+    const store = useAppStore()
+    await mountModal()
+    store.data.sites = [
+      { id: '1', name: 'A', url: 'https://a.dev', categoryId: null, tags: [], status: 'ok', lastCheck: null, note: '' },
+      { id: '2', name: 'B', url: 'https://b.dev', categoryId: null, tags: [], status: 'ok', lastCheck: null, note: '' },
+    ]
+    await nextTick()
+    actionButton('导出')!.click()
+    await nextTick()
+    actionButton('导出 CSV')!.click()
+    await flushPromises()
+    expect(exportCsvMock).toHaveBeenCalledTimes(1)
+    expect(exportCsvMock.mock.calls[0][1]).toHaveLength(2)
+  })
+
+  it('opens directly on the export tab', async () => {
+    const store = useAppStore()
+    store.data = { version: 1, categories: [], sites: [], recycleBin: [], tags: [], tagColors: {}, ignoredDuplicateKeys: [] }
+    mount(ImportExportModal, { props: { initialTab: 'export' } })
+    await nextTick()
+    expect(actionButton('导出 MD')).toBeDefined()
+    expect(document.body.querySelector('[data-testid="import-drop-zone"]')).toBeNull()
+  })
+
+  it('does nothing when the file dialog is cancelled', async () => {
+    openMock.mockResolvedValue(null)
+    await mountModal()
+    actionButton('导入 CSV')!.click()
+    await flushPromises()
+    expect(previewCsvMock).not.toHaveBeenCalled()
+    expect(document.body.querySelector('[data-testid="csv-table"]')).toBeNull()
+  })
+
+  it('rejects an unsupported file format', async () => {
+    openMock.mockResolvedValue('C:/test.txt')
+    await mountModal()
+    actionButton('选择文件')!.click()
+    await flushPromises()
+    expect(document.body.textContent).toContain('不支持的文件格式')
+    expect(previewCsvMock).not.toHaveBeenCalled()
+  })
+
+  it('accepts a dropped CSV file and shows the detected mapping', async () => {
+    await mountModal()
+    const file = { path: 'C:/drop.csv', name: 'drop.csv' } as unknown as File
+    const dataTransfer = { files: [file] } as unknown as DataTransfer
+    const zone = document.body.querySelector('[data-testid="import-drop-zone"]') as HTMLElement
+    const over = new Event('dragover', { bubbles: true }) as Event & { dataTransfer: DataTransfer }
+    over.dataTransfer = dataTransfer
+    zone.dispatchEvent(over)
+    await nextTick()
+    expect(zone.classList.contains('active')).toBe(true)
+    const drop = new Event('drop', { bubbles: true }) as Event & { dataTransfer: DataTransfer }
+    drop.dataTransfer = dataTransfer
+    zone.dispatchEvent(drop)
+    await flushPromises()
+    expect(previewCsvMock).toHaveBeenCalledWith('C:/drop.csv')
+    expect(document.body.querySelector('[data-testid="csv-table"]')).not.toBeNull()
+    expect(document.body.textContent).toContain('名称 ← 名称')
+    expect(document.body.textContent).toContain('网址 ← 网址')
   })
 })

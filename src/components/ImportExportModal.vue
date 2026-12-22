@@ -1,19 +1,38 @@
 <script setup lang="ts">
-import { ref } from 'vue'
-import { NModal, NButton, NRadioGroup, NRadio, NGrid, NGi, NSpace, NText, NAlert } from 'naive-ui'
+import { computed, ref } from 'vue'
+import { NAlert, NButton, NCheckbox, NGrid, NGi, NInput, NModal, NRadio, NRadioGroup, NSelect, NSpace, NText } from 'naive-ui'
 import { useAppStore } from '../store/app'
+import { collectCategoryIds } from '../store/tree'
 import * as api from '../api'
+import type { AppData, Category, Site } from '../types'
+
 const store = useAppStore()
+const props = defineProps<{ initialTab?: 'import' | 'export' }>()
 const emit = defineEmits(['close'])
-const mode = ref<'overwrite' | 'merge'>('merge')
+const tab = ref<'import' | 'export'>(props.initialTab ?? 'import')
+const busy = ref(false)
 const msg = ref('')
-
-function dateStr() { return new Date().toISOString().slice(0, 10) }
-
+const mode = ref<'merge' | 'overwrite'>('merge')
 const preview = ref<api.ImportPreview | null>(null)
 const replace = ref(false)
-const busy = ref(false)
-let revision = 0
+const overwriteConfirmed = ref(false)
+const revision = ref(0)
+const dragOver = ref(false)
+
+const csvRows = ref<api.CsvRow[]>([])
+const csvHeaders = ref<string[]>([])
+const csvSelected = ref<Set<string>>(new Set())
+const csvSearch = ref('')
+const csvStrategy = ref<'skip' | 'smart' | 'incoming' | 'keep-both'>('skip')
+const csvTargetCategory = ref<string | null>(null)
+
+const exportScope = ref<'all' | 'filter' | 'category' | 'tag' | 'selected'>('all')
+const exportCategory = ref<string | null>(null)
+const exportTag = ref<string | null>(null)
+const includeVisits = ref(false)
+const includeCheck = ref(false)
+
+function dateStr() { return new Date().toISOString().slice(0, 10) }
 function canUseDisk() {
   if (store.saving || store.saveError || store.checking || store.checkingConnection || store.loadError) {
     msg.value = '请等待检测结束并确认收藏已保存'
@@ -21,7 +40,73 @@ function canUseDisk() {
   }
   return true
 }
-async function pick(format: 'json' | 'md' | 'html') {
+
+const categoryOptions = computed(() => [
+  { label: '保留原分类', value: '' },
+  ...store.flatCategories.map(c => ({ label: '\u3000'.repeat(c.depth) + c.name, value: c.id })),
+])
+const tagOptions = computed(() => store.data.tags.map(t => ({ label: t, value: t })))
+
+const csvFiltered = computed(() => {
+  const q = csvSearch.value.trim().toLowerCase()
+  return csvRows.value.filter(r => !q || r.name.toLowerCase().includes(q) || r.url.toLowerCase().includes(q) || r.category.toLowerCase().includes(q))
+})
+const csvCounts = computed(() => ({
+  total: csvRows.value.length,
+  valid: csvRows.value.filter(r => r.valid).length,
+  duplicate: csvRows.value.filter(r => r.duplicate).length,
+  invalid: csvRows.value.filter(r => !r.valid).length,
+  selected: csvRows.value.filter(r => csvSelected.value.has(r.id)).length,
+}))
+const csvAllSelected = computed(() => csvFiltered.value.length > 0 && csvFiltered.value.every(r => csvSelected.value.has(r.id)))
+const csvSomeSelected = computed(() => csvSelected.value.size > 0 && !csvAllSelected.value)
+const csvMapping = computed(() => {
+  if (!csvHeaders.value.length) return '未识别到表头，按“名称, 网址, 分类, 标签, 备注, 星标”默认列序'
+  const find = (names: string[]) => {
+    const idx = csvHeaders.value.findIndex(h => names.includes(h.trim().toLowerCase()))
+    return idx >= 0 ? csvHeaders.value[idx] : '—'
+  }
+  return `名称 ← ${find(['名称', 'name'])} · 网址 ← ${find(['网址', '链接', 'url', 'link'])} · 分类 ← ${find(['分类', 'category', '分类路径'])} · 标签 ← ${find(['标签', 'tags'])} · 备注 ← ${find(['备注', 'note'])} · 星标 ← ${find(['星标', 'starred', 'star'])}`
+})
+
+function toggleCsv(id: string) {
+  const next = new Set(csvSelected.value)
+  if (next.has(id)) next.delete(id)
+  else next.add(id)
+  csvSelected.value = next
+}
+function toggleAllCsv() {
+  const next = new Set(csvSelected.value)
+  if (csvAllSelected.value) csvFiltered.value.forEach(r => next.delete(r.id))
+  else csvFiltered.value.forEach(r => next.add(r.id))
+  csvSelected.value = next
+}
+
+function formatFromPath(path: string): 'json' | 'md' | 'html' | 'csv' | null {
+  const lower = path.toLowerCase()
+  if (lower.endsWith('.json')) return 'json'
+  if (lower.endsWith('.md') || lower.endsWith('.markdown')) return 'md'
+  if (lower.endsWith('.html') || lower.endsWith('.htm')) return 'html'
+  if (lower.endsWith('.csv')) return 'csv'
+  return null
+}
+
+async function loadFile(path: string, format: 'json' | 'md' | 'html' | 'csv') {
+  revision.value = store.revision
+  if (format === 'csv') {
+    const result = await api.previewCsvImport(path)
+    csvRows.value = result.rows
+    csvHeaders.value = result.headers
+    csvSelected.value = new Set(result.rows.filter(r => r.valid).map(r => r.id))
+    preview.value = null
+    return
+  }
+  replace.value = format === 'json' || (format === 'md' && mode.value === 'overwrite')
+  overwriteConfirmed.value = false
+  preview.value = await api.previewImport(path, format, replace.value)
+}
+
+async function pick(format: 'json' | 'md' | 'html' | 'csv') {
   if (!canUseDisk() || busy.value) return
   busy.value = true
   msg.value = ''
@@ -29,24 +114,133 @@ async function pick(format: 'json' | 'md' | 'html') {
     const { open } = await import('@tauri-apps/plugin-dialog')
     const path = await open({ filters: [{ name: format.toUpperCase(), extensions: format === 'html' ? ['html', 'htm'] : [format] }] })
     if (!path || !canUseDisk()) return
-    revision = store.revision
-    replace.value = format === 'json' || (format === 'md' && mode.value === 'overwrite')
-    preview.value = await api.previewImport(String(path), format, replace.value)
+    await loadFile(String(path), format)
   } catch (e) { msg.value = '预览失败：' + e }
   finally { busy.value = false }
 }
-async function applyImport() {
-  const result = preview.value
-  if (busy.value || !result || !canUseDisk()) return
-  if (revision !== store.revision) { msg.value = '收藏已变化，请重新选择文件'; preview.value = null; return }
+
+async function pickAuto() {
+  if (!canUseDisk() || busy.value) return
+  busy.value = true
+  msg.value = ''
+  try {
+    const { open } = await import('@tauri-apps/plugin-dialog')
+    const path = await open({ filters: [{ name: '收藏文件', extensions: ['md', 'markdown', 'html', 'htm', 'csv', 'json'] }] })
+    if (!path || !canUseDisk()) return
+    const format = formatFromPath(String(path))
+    if (!format) { msg.value = '不支持的文件格式'; return }
+    await loadFile(String(path), format)
+  } catch (e) { msg.value = '预览失败：' + e }
+  finally { busy.value = false }
+}
+
+async function onDrop(event: DragEvent) {
+  dragOver.value = false
+  if (busy.value || !canUseDisk()) return
+  const file = event.dataTransfer?.files?.[0] as (File & { path?: string }) | undefined
+  if (!file) return
+  const path = file.path ?? file.name
+  const format = formatFromPath(path)
+  if (!format) { msg.value = '不支持的文件格式'; return }
+  busy.value = true
+  msg.value = ''
+  try { await loadFile(path, format) }
+  catch (e) { msg.value = '预览失败：' + e }
+  finally { busy.value = false }
+}
+
+function ensureCategoryPath(data: AppData, path: string): string | null {
+  const parts = path.split('/').map(s => s.trim()).filter(Boolean)
+  if (!parts.length) return null
+  let list: Category[] = data.categories
+  let parent: Category | null = null
+  for (const part of parts) {
+    let node = list.find(c => c.name === part)
+    if (!node) {
+      node = { id: store.id_gen(), name: part, children: [] }
+      list.push(node)
+    }
+    parent = node
+    list = node.children
+  }
+  return parent?.id ?? null
+}
+
+function buildCsvData(): AppData {
+  const data: AppData = JSON.parse(JSON.stringify(store.data))
+  const target = csvTargetCategory.value
+  const now = new Date().toISOString()
+  for (const row of csvRows.value) {
+    if (!csvSelected.value.has(row.id) || !row.valid) continue
+    const key = row.url
+    const existing = data.sites.find(s => s.url === key)
+    if (existing) {
+      if (csvStrategy.value === 'skip') continue
+      if (csvStrategy.value === 'keep-both') {
+        data.sites.push({ ...rowToSite(row, target ?? existing.categoryId, now), id: store.id_gen() })
+        continue
+      }
+      if (csvStrategy.value === 'smart') {
+        if (!existing.name) existing.name = row.name
+        if (!existing.categoryId) existing.categoryId = target ?? ensureCategoryPath(data, row.category)
+        existing.tags = [...new Set([...existing.tags, ...row.tags])]
+        if (!existing.note) existing.note = row.note
+        existing.starred = existing.starred || row.starred
+      } else {
+        existing.name = row.name || existing.name
+        existing.categoryId = target ?? ensureCategoryPath(data, row.category) ?? existing.categoryId
+        existing.tags = [...new Set(row.tags)]
+        existing.note = row.note || existing.note
+        existing.starred = row.starred
+      }
+      existing.updatedAt = now
+      continue
+    }
+    data.sites.push(rowToSite(row, target ?? ensureCategoryPath(data, row.category), now))
+  }
+  data.tags = [...new Set([...data.tags, ...data.sites.flatMap(s => s.tags)])]
+  return data
+}
+
+function rowToSite(row: api.CsvRow, categoryId: string | null, now: string): Site {
+  return {
+    id: store.id_gen(), name: row.name, url: row.url, categoryId,
+    tags: [...row.tags], note: row.note, starred: row.starred,
+    status: 'unknown', lastCheck: null, createdAt: now, updatedAt: now,
+  }
+}
+
+async function applyCsvImport() {
+  if (busy.value || !csvRows.value.length || !canUseDisk()) return
+  if (revision.value !== store.revision) { msg.value = '收藏已变化，请重新选择文件'; return }
+  const data = buildCsvData()
+  if (!data.sites.length) { msg.value = '没有可导入的站点'; return }
   busy.value = true
   store.saving = true
   try {
+    await api.createBackup()
+    await api.saveData(data, true)
+    store.replaceDataFromBackup(data)
+    store.clearSelection()
+    store.setView({ kind: 'all' })
+    store.flash('CSV 导入完成，当前共 ' + data.sites.length + ' 条')
+    emit('close')
+  } catch (e) { msg.value = '保存失败，原库未替换：' + e }
+  finally { busy.value = false; store.saving = false }
+}
+
+async function applyImport() {
+  const result = preview.value
+  if (busy.value || !result || !canUseDisk()) return
+  if (replace.value && !overwriteConfirmed.value) { msg.value = '请先确认覆盖影响'; return }
+  if (revision.value !== store.revision) { msg.value = '收藏已变化，请重新选择文件'; preview.value = null; return }
+  busy.value = true
+  store.saving = true
+  try {
+    await api.createBackup()
     const previous = new Set(store.data.sites.map(s => s.id))
     const now = new Date().toISOString()
-    for (const site of result.data.sites) {
-      if (!previous.has(site.id)) site.createdAt ??= now
-    }
+    for (const site of result.data.sites) if (!previous.has(site.id)) site.createdAt ??= now
     await api.saveData(result.data, true)
     store.replaceDataFromBackup(result.data)
     store.clearSelection()
@@ -57,33 +251,48 @@ async function applyImport() {
   finally { busy.value = false; store.saving = false }
 }
 
-async function exportMd() {
-  if (!canUseDisk() || busy.value) return
-  const { save } = await import('@tauri-apps/plugin-dialog')
-  const path = await save({ defaultPath: `归集_${dateStr()}.md`, filters: [{ name: 'Markdown', extensions: ['md'] }] })
-  if (!path) return
-  try { await api.exportMdToFile(String(path)); store.flash('已导出 md'); emit('close') }
-  catch (e) { msg.value = '导出失败：' + e }
+const exportSites = computed<Site[]>(() => {
+  if (exportScope.value === 'filter') return store.filteredSites
+  if (exportScope.value === 'selected') return store.data.sites.filter(s => store.selectedIds.includes(s.id))
+  if (exportScope.value === 'category' && exportCategory.value) {
+    const ids = new Set(collectCategoryIds(store.data.categories, exportCategory.value))
+    return store.data.sites.filter(s => s.categoryId && ids.has(s.categoryId))
+  }
+  if (exportScope.value === 'tag' && exportTag.value) return store.data.sites.filter(s => s.tags.includes(exportTag.value!))
+  return store.data.sites
+})
+
+function exportData(): AppData {
+  return {
+    version: 1,
+    categories: store.data.categories,
+    sites: exportSites.value,
+    recycleBin: exportScope.value === 'all' ? store.data.recycleBin : [],
+    tags: store.data.tags,
+    tagColors: store.data.tagColors,
+    ignoredDuplicateKeys: store.data.ignoredDuplicateKeys,
+  }
 }
 
-async function exportJson() {
+async function exportAs(format: 'md' | 'json' | 'html' | 'csv') {
   if (!canUseDisk() || busy.value) return
   const { save } = await import('@tauri-apps/plugin-dialog')
-  const path = await save({ defaultPath: `归集_${dateStr()}.json`, filters: [{ name: 'JSON', extensions: ['json'] }] })
+  const ext = format === 'md' ? 'md' : format === 'json' ? 'json' : format === 'html' ? 'html' : 'csv'
+  const path = await save({ defaultPath: `归集_${dateStr()}.${ext}`, filters: [{ name: ext.toUpperCase(), extensions: [ext] }] })
   if (!path) return
-  try { await api.exportJsonToFile(String(path)); store.flash('已导出 JSON 备份'); emit('close') }
-  catch (e) { msg.value = '导出失败：' + e }
+  busy.value = true
+  try {
+    if (format === 'csv') await api.exportCsvToFile(String(path), exportSites.value, includeVisits.value, includeCheck.value)
+    else if (format === 'md') await api.exportSelected(String(path), exportSites.value)
+    else if (format === 'json') await api.exportJsonDataToFile(String(path), exportData())
+    else await api.exportHtmlDataToFile(String(path), exportData())
+    store.flash('已导出 ' + ext.toUpperCase())
+    emit('close')
+  } catch (e) { msg.value = '导出失败：' + e }
+  finally { busy.value = false }
 }
 
-async function exportHtml() {
-  if (!canUseDisk() || busy.value) return
-  const { save } = await import('@tauri-apps/plugin-dialog')
-  const path = await save({ defaultPath: `书签_${dateStr()}.html`, filters: [{ name: 'HTML', extensions: ['html', 'htm'] }] })
-  if (!path) return
-  try { await api.exportBookmarksHtmlToFile(String(path)); store.flash('已导出 HTML 书签'); emit('close') }
-  catch (e) { msg.value = '导出失败：' + e }
-}
-
+function openDataDir() { void api.openDataDir() }
 </script>
 
 <template>
@@ -96,52 +305,137 @@ async function exportHtml() {
     :close-on-esc="!busy"
     :trap-focus="true"
     :auto-focus="true"
-    :style="{ width: 'min(520px, 92%)' }"
+    :style="{ width: 'min(860px, 92%)' }"
     data-testid="modal-import-export"
     @update:show="!busy && emit('close')"
   >
     <div class="import-export-body">
-      <template v-if="preview">
-        <strong>导入预览 · {{ replace ? '覆盖' : '合并' }}</strong>
-        <p>新增 {{ preview.added }} · 与现有网址冲突 {{ preview.conflicts }} · 文件内重复 {{ preview.duplicates }} · 无效 {{ preview.invalid }}</p>
-        <n-alert type="warning" :bordered="false">
-          {{ replace ? '覆盖会替换当前收藏和回收站。JSON 备份保留原始记录。' : '同网址更新名称和分类，保留原备注并合并标签。' }}
-          确认前共 {{ store.data.sites.length }} 条，确认后 {{ preview.data.sites.length }} 条。保存前自动备份。
-        </n-alert>
-        <n-space>
-          <n-button :disabled="busy" @click="preview = null">返回</n-button>
-          <n-button :loading="busy" :type="replace ? 'error' : 'primary'" @click="applyImport">确认{{ replace ? '覆盖' : '合并' }}</n-button>
-        </n-space>
-      </template>
-      <template v-else>
-        <div class="modal-cols">
-          <div>
-            <label class="section-label">导出</label>
-            <n-grid :cols="2" :x-gap="8" :y-gap="8" class="import-grid">
-              <n-gi><n-button type="primary" @click="exportMd">导出 MD</n-button></n-gi>
-              <n-gi><n-button type="primary" @click="exportJson">导出 JSON</n-button></n-gi>
-              <n-gi><n-button type="primary" @click="exportHtml">导出 HTML</n-button></n-gi>
-            </n-grid>
-            <label class="section-label">导入</label>
-            <n-grid :cols="2" :x-gap="8" :y-gap="8" class="import-grid">
-              <n-gi><n-button @click="pick('md')">导入 MD</n-button></n-gi>
-              <n-gi><n-button @click="pick('html')">导入 HTML</n-button></n-gi>
-              <n-gi><n-button @click="pick('json')">导入 JSON</n-button></n-gi>
-            </n-grid>
-            <label class="section-label">MD 导入方式（HTML 仅合并）</label>
-            <n-radio-group v-model:value="mode" aria-label="导入方式">
-              <n-radio value="merge">合并导入</n-radio>
-              <n-radio value="overwrite">覆盖导入（自动备份 .bak）</n-radio>
-            </n-radio-group>
-          </div>
-          <div class="help">
-            <label class="section-label">md 格式示例</label>
-            <code># 分类名<br />- [名称](https://example.org)<br />&gt; 网站简介备注</code>
-            <label class="section-label">JSON 说明</label>
-            <n-text depth="3">读取「导出 JSON」的备份文件，覆盖当前全部数据（自动备份 .bak）。导入成功后在状态栏闪现提示。</n-text>
-          </div>
+      <div class="mode-tabs" role="tablist" aria-label="导入导出">
+        <button type="button" role="tab" :aria-selected="tab === 'import'" :class="{ active: tab === 'import' }" @click="tab = 'import'">导入</button>
+        <button type="button" role="tab" :aria-selected="tab === 'export'" :class="{ active: tab === 'export' }" @click="tab = 'export'">导出</button>
+      </div>
+
+      <template v-if="tab === 'import'">
+        <div class="drop-zone" :class="{ active: dragOver }" data-testid="import-drop-zone"
+          @dragover.prevent="dragOver = true" @dragleave="dragOver = false" @drop.prevent="onDrop">
+          <span>拖入文件（MD / HTML / CSV / JSON）</span>
+          <n-button size="tiny" @click="pickAuto">选择文件</n-button>
         </div>
+
+        <template v-if="csvRows.length">
+          <div class="csv-head">
+            <strong>CSV 预览</strong>
+            <span>共 {{ csvCounts.total }} 条 · 有效 {{ csvCounts.valid }} · 重复 {{ csvCounts.duplicate }} · 无效 {{ csvCounts.invalid }} · 已选 {{ csvCounts.selected }}</span>
+          </div>
+          <p class="csv-mapping" data-testid="csv-mapping">{{ csvMapping }}</p>
+          <n-input v-model:value="csvSearch" size="small" placeholder="搜索名称、网址或分类" data-testid="csv-search" />
+          <div class="csv-table-wrap">
+            <table class="csv-table" data-testid="csv-table">
+              <thead><tr>
+                <th><n-checkbox :checked="csvAllSelected" :indeterminate="csvSomeSelected" @update:checked="toggleAllCsv" /></th>
+                <th>名称</th><th>网址</th><th>分类</th><th>标签</th><th>状态</th>
+              </tr></thead>
+              <tbody>
+                <tr v-for="row in csvFiltered" :key="row.id" :class="{ 'row-invalid': !row.valid, 'row-duplicate': row.duplicate }">
+                  <td><n-checkbox :checked="csvSelected.has(row.id)" @update:checked="toggleCsv(row.id)" /></td>
+                  <td>{{ row.name }}</td>
+                  <td class="mono">{{ row.url }}</td>
+                  <td>{{ row.category || '—' }}</td>
+                  <td>{{ row.tags.join('; ') || '—' }}</td>
+                  <td>{{ !row.valid ? '无效' : row.duplicate ? '重复' : '可导入' }}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <div class="csv-options">
+            <label>合并方式</label>
+            <n-select v-model:value="csvStrategy" size="small" :options="[
+              { label: '跳过重复', value: 'skip' },
+              { label: '智能补缺', value: 'smart' },
+              { label: '采用导入记录', value: 'incoming' },
+              { label: '两者保留', value: 'keep-both' },
+            ]" />
+            <label>目标分类</label>
+            <n-select v-model:value="csvTargetCategory" size="small" :options="categoryOptions" />
+          </div>
+          <n-space>
+            <n-button @click="csvRows = []; csvSelected = new Set()">返回</n-button>
+            <n-button type="primary" :loading="busy" data-testid="csv-import-confirm" @click="applyCsvImport">确认导入</n-button>
+          </n-space>
+        </template>
+
+        <template v-else-if="preview">
+          <strong>导入预览 · {{ replace ? '覆盖' : '合并' }}</strong>
+          <p>新增 {{ preview.added }} · 与现有网址冲突 {{ preview.conflicts }} · 文件内重复 {{ preview.duplicates }} · 无效 {{ preview.invalid }}</p>
+          <n-alert type="warning" :bordered="false">
+            {{ replace ? '覆盖会替换当前收藏和回收站。JSON 备份保留原始记录。' : '同网址更新名称和分类，保留原备注并合并标签。' }}
+            确认前共 {{ store.data.sites.length }} 条，确认后 {{ preview.data.sites.length }} 条。保存前自动备份。
+          </n-alert>
+          <n-checkbox v-if="replace" v-model:checked="overwriteConfirmed" data-testid="overwrite-confirm">我确认覆盖当前收藏和回收站</n-checkbox>
+          <n-space>
+            <n-button :disabled="busy" @click="preview = null">返回</n-button>
+            <n-button :loading="busy" :type="replace ? 'error' : 'primary'" data-testid="import-confirm" @click="applyImport">确认{{ replace ? '覆盖' : '合并' }}</n-button>
+          </n-space>
+        </template>
+
+        <template v-else>
+          <div class="modal-cols">
+            <div>
+              <label class="section-label">导入文件</label>
+              <n-grid :cols="2" :x-gap="8" :y-gap="8" class="import-grid">
+                <n-gi><n-button @click="pick('md')">导入 MD</n-button></n-gi>
+                <n-gi><n-button @click="pick('html')">导入 HTML</n-button></n-gi>
+                <n-gi><n-button @click="pick('json')">JSON 整库恢复</n-button></n-gi>
+                <n-gi><n-button type="primary" @click="pick('csv')">导入 CSV</n-button></n-gi>
+              </n-grid>
+              <label class="section-label">MD 导入方式（HTML 仅合并）</label>
+              <n-radio-group v-model:value="mode" aria-label="导入方式">
+                <n-radio value="merge">合并导入</n-radio>
+                <n-radio value="overwrite">覆盖导入（自动备份 .bak）</n-radio>
+              </n-radio-group>
+            </div>
+            <details class="help" data-testid="import-help">
+              <summary>格式说明</summary>
+              <label class="section-label">CSV 格式</label>
+              <n-text depth="3">UTF-8，支持 BOM、引号、逗号、换行。表头可用：名称、网址、分类、标签、备注、星标。标签用 ; 或 | 分隔，分类用 / 表示路径。</n-text>
+              <label class="section-label">MD 格式示例</label>
+              <code># 分类名<br />- [名称](https://example.org)<br />&gt; 网站简介备注</code>
+            </details>
+          </div>
+        </template>
       </template>
+
+      <template v-else>
+        <div class="export-options">
+          <label>导出范围</label>
+          <n-select v-model:value="exportScope" size="small" :options="[
+            { label: '全部网站', value: 'all' },
+            { label: '当前筛选', value: 'filter' },
+            { label: '指定分类', value: 'category' },
+            { label: '指定标签', value: 'tag' },
+            { label: '所选网站', value: 'selected' },
+          ]" />
+          <template v-if="exportScope === 'category'">
+            <label>分类</label>
+            <n-select v-model:value="exportCategory" size="small" :options="store.flatCategories.map(c => ({ label: '\u3000'.repeat(c.depth) + c.name, value: c.id }))" />
+          </template>
+          <template v-if="exportScope === 'tag'">
+            <label>标签</label>
+            <n-select v-model:value="exportTag" size="small" :options="tagOptions" />
+          </template>
+          <n-checkbox v-model:checked="includeVisits">包含访问次数</n-checkbox>
+          <n-checkbox v-model:checked="includeCheck">包含检测信息</n-checkbox>
+          <span class="muted">共 {{ exportSites.length }} 条</span>
+        </div>
+        <n-grid :cols="4" :x-gap="8" :y-gap="8" class="import-grid">
+          <n-gi><n-button type="primary" @click="exportAs('md')">导出 MD</n-button></n-gi>
+          <n-gi><n-button type="primary" @click="exportAs('json')">导出 JSON</n-button></n-gi>
+          <n-gi><n-button type="primary" @click="exportAs('html')">导出 HTML</n-button></n-gi>
+          <n-gi><n-button type="primary" @click="exportAs('csv')">导出 CSV</n-button></n-gi>
+        </n-grid>
+        <n-button size="small" quaternary @click="openDataDir">打开数据目录</n-button>
+      </template>
+
       <n-text v-if="msg" type="error">{{ msg }}</n-text>
     </div>
     <template #footer>
@@ -151,11 +445,27 @@ async function exportHtml() {
 </template>
 
 <style scoped>
-.import-export-body { display: flex; flex-direction: column; gap: 14px; }
-.section-label { display: block; margin: 14px 0 5px; font-size: 12px; color: var(--text-2); font-weight: 600; }
+.import-export-body { display: flex; flex-direction: column; gap: 12px; max-height: 70vh; overflow: auto; }
+.mode-tabs { display: flex; gap: 4px; }
+.mode-tabs button { flex: 1; height: 30px; border: 1px solid var(--border); background: var(--bg); color: var(--text-2); border-radius: var(--radius-control); cursor: pointer; }
+.mode-tabs button.active { background: var(--primary-t); color: var(--primary); border-color: var(--primary); }
+.section-label { display: block; margin: 12px 0 5px; font-size: 12px; color: var(--text-2); font-weight: 600; }
 .help { border-left: 1px dashed var(--border-2); padding-left: 14px; }
 .help code { display: block; background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius-md); padding: 8px 10px; margin: 6px 0; font-size: 12px; font-family: var(--mono); color: var(--text); }
 .import-grid .n-button { width: 100%; }
-.confirm-warning { margin-top: 10px; }
-.confirm-actions { margin-top: 12px; }
+.csv-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.csv-table-wrap { max-height: 300px; overflow: auto; border: 1px solid var(--border); border-radius: var(--radius-md); }
+.csv-table { width: 100%; border-collapse: collapse; font-size: 12px; }
+.csv-table th, .csv-table td { padding: 5px 8px; border-bottom: 1px solid var(--border); text-align: left; white-space: nowrap; }
+.csv-table th { position: sticky; top: 0; background: var(--panel); z-index: 1; }
+.csv-table .mono { font-family: var(--mono); }
+.csv-table .row-invalid { opacity: .6; }
+.csv-table .row-duplicate { background: var(--hover); }
+.csv-options, .export-options { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+.csv-options label, .export-options label { font-size: 12px; color: var(--text-2); }
+.muted { font-size: 12px; color: var(--text-2); }
+.drop-zone { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 10px 12px; margin-bottom: 10px; border: 1px dashed var(--border); border-radius: var(--radius-md); background: var(--hover); font-size: 12px; color: var(--text-2); }
+.drop-zone.active { border-color: var(--primary); background: var(--primary-t); }
+.csv-mapping { margin: 0 0 8px; font-size: 12px; color: var(--text-2); word-break: break-all; }
+.help summary { cursor: pointer; color: var(--text); font-weight: 600; margin-bottom: 6px; }
 </style>
