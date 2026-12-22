@@ -72,6 +72,7 @@ interface Shared {
   deleteSites(ids: string[]): void
   clearSelection(): void
   addTagsToSites(ids: string[], tags: string[]): void
+  removeTagsFromSites(ids: string[], tags: string[]): void
   id_gen(): string
   filteredSites: Site[]
   flatCategories: { id:string; name:string; depth:number }[]

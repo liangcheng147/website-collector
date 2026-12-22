@@ -474,6 +474,16 @@ describe('app store', () => {
     expect(s.data.sites[1].tags).toContain('新标签')
   })
 
+  it('removeTagsFromSites only removes the given tags', () => {
+    const s = useAppStore()
+    s.data = baseData
+    s.data.sites[0].tags = ['x', 'y']
+    s.data.sites[1].tags = ['x']
+    s.removeTagsFromSites(['a'], ['x'])
+    expect(s.data.sites[0].tags).toEqual(['y'])
+    expect(s.data.sites[1].tags).toEqual(['x'])
+  })
+
   it('addCategory returns new id and appends under parent', () => {
     const s = useAppStore()
     s.data = baseData

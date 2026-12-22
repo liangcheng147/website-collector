@@ -51,6 +51,15 @@ export const tagsActions = actionsFor({
     this.refreshTags()
   },
 
+  removeTagsFromSites(ids: string[], tags: string[]) {
+    const set = new Set(ids)
+    const remove = new Set(tags)
+    this.data.sites.forEach(s => {
+      if (set.has(s.id)) s.tags = s.tags.filter(t => !remove.has(t))
+    })
+    this.refreshTags()
+  },
+
   renameTag(oldName: string, newName: string): CategoryActionResult & { merged?: boolean } {
     const oldTag = oldName.trim()
     const newTag = newName.trim()
