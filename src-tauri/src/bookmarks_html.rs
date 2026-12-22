@@ -160,6 +160,7 @@ pub fn to_app_data(parsed: &ParsedBookmarks, existing: &crate::data::AppData) ->
         sites,
         recycle_bin: vec![],
         tags: vec![],
+        tag_colors: Default::default(),
     }
 }
 
@@ -333,6 +334,7 @@ mod tests {
                 },
             ],
             recycle_bin: vec![], tags: vec![],
+            tag_colors: Default::default(),
         };
         let html = export_bookmarks_html(&data);
         assert!(html.contains("https://react.dev"));
@@ -360,6 +362,7 @@ mod tests {
                 deleted_at: "2026-01-01".into(),
             }],
             tags: vec![],
+            tag_colors: Default::default(),
         };
         let html = export_bookmarks_html(&data);
         assert!(!html.contains("deleted.com"));

@@ -1,8 +1,14 @@
 <script setup lang="ts">
-import { computed, nextTick, ref } from 'vue'
+import { computed, h, nextTick, ref } from 'vue'
 import { NSelect } from 'naive-ui'
+import { tagColorClass } from '../utils/tagColors'
+import type { TagColorId } from '../types'
 
-const props = defineProps<{ modelValue: string[]; available: string[] }>()
+const props = defineProps<{
+  modelValue: string[]
+  available: string[]
+  tagColors?: Record<string, TagColorId>
+}>()
 const emit = defineEmits<{ (e: 'update:modelValue', v: string[]): void }>()
 
 // Naive 的 pattern 不对外暴露，用 search 事件跟踪输入内容，
@@ -33,6 +39,13 @@ const availableKeys = computed(() => new Set(props.available.map(t => t.toLowerC
 
 function splitCreated(raw: string): string[] {
   return raw.split(/[#\s，,]+/).map(s => s.trim()).filter(Boolean)
+}
+
+function renderLabel(option: { label: string; value: string }) {
+  return h('span', { class: 'tag-option-label' }, [
+    h('i', { class: ['tag-color-dot', tagColorClass(props.tagColors?.[option.value])] }),
+    option.label,
+  ])
 }
 
 function isDuplicateToggle(next: string[], enter: boolean): boolean {
@@ -83,6 +96,7 @@ function onUpdateValue(value: string | number | Array<string | number> | null) {
     filterable
     :virtual-scroll="false"
     :options="options"
+    :render-label="renderLabel"
     placeholder="输入新建标签，回车添加"
     @update:value="onUpdateValue"
     @search="pattern = $event"

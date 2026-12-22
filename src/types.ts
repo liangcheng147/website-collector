@@ -1,4 +1,31 @@
 export interface Category { id: string; name: string; children: Category[] }
+export type TagColorId = 'default' | 'red' | 'orange' | 'yellow' | 'green' | 'blue' | 'purple' | 'gray'
+export interface CategoryStat {
+  siteCount: number
+  directChildCount: number
+  parentId: string | null
+  depth: number
+  empty: boolean
+}
+export interface CategoryBulkResult {
+  added: string[]
+  skipped: { name: string; reason: 'empty' | 'duplicate-sibling' | 'duplicate-batch' | 'invalid-parent' | 'depth' }[]
+}
+export interface CategoryActionResult {
+  ok: boolean
+  error?: string
+  id?: string
+  conflicts?: string[]
+}
+export interface TagBulkResult { added: string[]; skipped: string[] }
+export interface TagStat {
+  name: string
+  siteCount: number
+  categoryCount: number
+  used: boolean
+  color: TagColorId
+}
+export interface TagScopePreview { affected: number; modified: number }
 export interface Site {
   id: string; name: string; url: string
   categoryId: string | null; tags: string[]
@@ -54,6 +81,8 @@ export interface TrashedSite { site: Site; deletedAt: string }
 export interface AppData {
   version: number; categories: Category[]
   sites: Site[]; recycleBin: TrashedSite[]; tags: string[]
+  /** 标签颜色映射；旧库缺失时为空，未设置的标签使用主题默认色。 */
+  tagColors?: Record<string, TagColorId>
 }
 export type View = { kind: 'all' | 'category' | 'dead' | 'tag' | 'recycle' | 'stars' | 'recent' | 'frequent' | 'new' | 'idle'; id?: string }
 export interface CheckResult { status: Exclude<Site['status'], 'unknown'>; usedUrl: string; reason?: string; responseMs?: number }

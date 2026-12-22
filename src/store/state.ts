@@ -14,7 +14,7 @@ function readSidebarFolded(): boolean {
 }
 
 export const initialState = () => ({
-  data: { version: 1, categories: [], sites: [], recycleBin: [], tags: [] } as AppData,
+  data: { version: 1, categories: [], sites: [], recycleBin: [], tags: [], tagColors: {} } as AppData,
   view: { kind: 'all' } as View,
   search: '',
   /** 侧栏折叠为 48px 图标栏；展开时恢复先前宽度。 */
@@ -75,6 +75,9 @@ interface Shared {
   filteredSites: Site[]
   flatCategories: { id:string; name:string; depth:number }[]
   duplicateGroups: DuplicateGroup[]
+  tagColors: Record<string, import('../types').TagColorId>
+  categoryStats: Record<string, import('../types').CategoryStat>
+  tagStats: import('../types').TagStat[]
 }
 export function actionsFor<T extends object>(methods: T & ThisType<ReturnType<typeof initialState> & Shared & T>): T {
   return methods

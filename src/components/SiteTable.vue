@@ -11,6 +11,7 @@ import { useTableLayout } from '../composables/useTableLayout'
 import { TABLE_COLUMNS } from '../composables/tableColumns'
 import { useContextMenuStore } from '../store/contextMenu'
 import { simplifyUrl, formatCheckTime, formatCheckTitle, statusReason } from '../utils/siteFormat'
+import { tagColorClass } from '../utils/tagColors'
 
 const store = useAppStore()
 const menuStore = useContextMenuStore()
@@ -269,14 +270,14 @@ function onRowDragOver(e: DragEvent) {
             <button class="quick-link category-quick" :title="category(s)" @click="quickCategory($event, s)" @dblclick.stop><SearchText :text="category(s)" /></button>
           </td>
           <td v-if="!layout.hidden.includes('tags')" class="tags-cell" :title="s.tags.join('、')">
-            <button v-for="t in s.tags.slice(0, 2)" :key="t" class="chip tag-quick" :title="'筛选标签：' + t" @click="quickTag($event, t)" @dblclick.stop><SearchText :text="t" /></button>
+            <button v-for="t in s.tags.slice(0, 2)" :key="t" class="chip tag-quick" :class="tagColorClass(store.tagColors[t])" :title="'筛选标签：' + t" @click="quickTag($event, t)" @dblclick.stop><SearchText :text="t" /></button>
             <span v-if="s.tags.length > 2" class="chip-more-wrap" @click.stop @dblclick.stop>
               <n-popover trigger="click" placement="bottom-start">
                 <template #trigger>
                   <button class="chip chip-more" :title="s.tags.join('、')" :aria-label="'查看全部 ' + s.tags.length + ' 个标签'" @click.stop @dblclick.stop>+{{ s.tags.length - 2 }}</button>
                 </template>
                 <div class="tag-pop">
-                  <button v-for="t in s.tags" :key="t" class="chip tag-quick" @click="quickTag($event, t)" @dblclick.stop><SearchText :text="t" /></button>
+                  <button v-for="t in s.tags" :key="t" class="chip tag-quick" :class="tagColorClass(store.tagColors[t])" @click="quickTag($event, t)" @dblclick.stop><SearchText :text="t" /></button>
                 </div>
               </n-popover>
             </span>

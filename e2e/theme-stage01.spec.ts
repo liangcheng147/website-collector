@@ -463,18 +463,15 @@ test.describe('Stage 01 themes', () => {
         await expect(manage).toBeVisible()
         const manageStyle = await page.evaluate(() => {
           const title = document.querySelector('.manage-title') as HTMLElement
-          const card = document.querySelector('.manage-card') as HTMLElement
+          const toolbar = document.querySelector('.manage-toolbar') as HTMLElement
           const bar = document.querySelector('.manage-bar') as HTMLElement
-          const cs = getComputedStyle(card)
           return {
             titleFont: getComputedStyle(title).fontFamily,
-            cardBg: cs.backgroundColor,
-            cardRadius: cs.borderRadius,
+            cardBg: getComputedStyle(toolbar).backgroundColor,
             barBg: getComputedStyle(bar).backgroundColor,
           }
         })
         expect(manageStyle.cardBg, label).toBe(hexToRgb(t.bg))
-        expect(manageStyle.cardRadius, label).toBe(`${spec.radius + 4}px`)
         expect(manageStyle.barBg, label).toBe(hexToRgb(t.side))
         if (palette === 'paper') expect(manageStyle.titleFont, label).toContain('Georgia')
         await screenshot(page, `${label}-manage`)

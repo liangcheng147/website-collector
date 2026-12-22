@@ -556,3 +556,90 @@ html[data-palette="iris"] .site-table .name-text { font-weight:500; }
 
 .site-table th.sortable { cursor: pointer; user-select: none; }
 .site-table th.sortable:hover { color: var(--primary); }
+
+/* ---- 阶段 04 管理页：全宽表格、原位批量栏、标签颜色 ---- */
+.manage-content { padding: 0; overflow: hidden; }
+.manage-page { display: flex; flex-direction: column; min-height: 0; height: 100%; }
+.manage-toolbar {
+  display: flex; align-items: center; gap: 8px; padding: 8px 14px; min-height: 52px;
+  background: var(--panel); border-bottom: 1px solid var(--border); flex: none;
+}
+.manage-search { width: 240px; max-width: 100%; }
+.manage-filter { width: 140px; }
+.manage-summary { margin-left: auto; font-size: 12px; color: var(--text-2); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.manage-batchbar {
+  display: flex; align-items: center; gap: 8px; padding: 7px 12px; flex: none;
+  background: var(--panel); border-bottom: 1px solid var(--border);
+}
+.manage-batchbar b { color: var(--primary); font-size: 13px; }
+.manage-table-wrap { flex: 1; min-height: 0; overflow: auto; }
+.manage-table { width: 100%; border-collapse: separate; border-spacing: 0; table-layout: fixed; }
+.manage-table th {
+  position: sticky; top: 0; z-index: 2; height: 36px; padding: 0 10px; text-align: left;
+  font-size: 12px; font-weight: 600; color: var(--text-2); background: var(--panel);
+  border-bottom: 1px solid var(--border); white-space: nowrap;
+}
+.manage-table td {
+  height: 38px; padding: 0 10px; font-size: 13px; color: var(--text);
+  border-bottom: 1px solid var(--border); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.manage-table tbody tr { transition: background .15s var(--ease); }
+.manage-table tbody tr:hover { background: var(--hover); }
+.manage-table tbody tr.row-selected,
+.manage-table tbody tr.row-selected:hover { background: var(--primary-t); box-shadow: inset 3px 0 0 var(--primary); }
+.manage-table tbody tr.row-active { outline: 1px solid color-mix(in srgb, var(--primary) 35%, transparent); outline-offset: -1px; }
+.manage-table .controls { width: 46px; padding: 0 0 0 12px; text-align: left; }
+.manage-table .num { width: 100px; text-align: right; font-variant-numeric: tabular-nums; color: var(--text-2); }
+.manage-table .color-col { width: 64px; text-align: center; }
+.manage-table .actions { width: 64px; text-align: right; }
+.manage-table .sortable { cursor: pointer; user-select: none; }
+.manage-table .sortable:hover { color: var(--primary); }
+.manage-table .name-cell { min-width: 0; }
+.manage-table .row-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.manage-table .chev, .manage-table .chev-space { display: inline-block; width: 18px; flex: none; }
+.manage-table .chev { border: none; background: transparent; color: var(--text-2); cursor: pointer; }
+.manage-table .count-link { border: none; background: transparent; color: var(--primary); cursor: pointer; font-variant-numeric: tabular-nums; }
+.manage-table .count-link:hover { text-decoration: underline; }
+.manage-table .empty { padding: 28px 12px; text-align: center; color: var(--text-2); }
+.manage-table tr.drop-before { box-shadow: inset 0 2px 0 var(--primary); }
+.manage-table tr.drop-after { box-shadow: inset 0 -2px 0 var(--primary); }
+.manage-table tr.drop-inside { outline: 2px dashed var(--primary); outline-offset: -2px; }
+.manage-tabs { display: inline-flex; align-items: center; gap: 2px; padding: 3px; border-radius: var(--radius-md); background: color-mix(in srgb, var(--text) 7%, var(--bg)); }
+.manage-tabs button {
+  display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 10px;
+  border: none; background: transparent; color: var(--text-2); border-radius: calc(var(--radius-md) - 2px);
+  font-size: 13px; cursor: pointer;
+}
+.manage-tabs button:hover { color: var(--text); }
+.manage-tabs button.active { background: var(--panel); color: var(--text); box-shadow: 0 1px 3px rgba(0,0,0,.08); }
+.tab-count {
+  min-width: 16px; height: 16px; padding: 0 4px; border-radius: var(--radius-full);
+  background: color-mix(in srgb, var(--text) 10%, transparent); color: var(--text-2);
+  font-size: 11px; font-weight: 600; line-height: 16px; text-align: center; font-variant-numeric: tabular-nums;
+}
+.manage-tabs button.active .tab-count { background: var(--primary-t); color: var(--primary); }
+.manage-duplicates { height: 100%; overflow: auto; padding: 14px; }
+.manage-settings-body { padding: 18px; line-height: 1.9; }
+.tag-color-dot {
+  width: 14px; height: 14px; padding: 0; border-radius: 50%; cursor: pointer;
+  background: var(--tag-bg, var(--tag)); border: 1px solid var(--tag-border, transparent);
+}
+.tag-color-red { --tag-fg: #9c2f2f; --tag-bg: #f7e3e3; --tag-border: #e6b8b8; }
+.tag-color-orange { --tag-fg: #9a5a12; --tag-bg: #fbefd9; --tag-border: #ecd0a0; }
+.tag-color-yellow { --tag-fg: #7d6410; --tag-bg: #f8f1cf; --tag-border: #e6d99a; }
+.tag-color-green { --tag-fg: #2f6b3a; --tag-bg: #e2f2e4; --tag-border: #b6d9bb; }
+.tag-color-blue { --tag-fg: #245c9c; --tag-bg: #e1ecf8; --tag-border: #b4cfe8; }
+.tag-color-purple { --tag-fg: #6546b5; --tag-bg: #ece5fa; --tag-border: #cbbcf0; }
+.tag-color-gray { --tag-fg: #5b6670; --tag-bg: #eceff1; --tag-border: #cdd4d8; }
+html[data-theme="dark"] .tag-color-red { --tag-fg: #ffb4b4; --tag-bg: #3a1f1f; --tag-border: #5c2f2f; }
+html[data-theme="dark"] .tag-color-orange { --tag-fg: #ffc98a; --tag-bg: #3a2a16; --tag-border: #5c4322; }
+html[data-theme="dark"] .tag-color-yellow { --tag-fg: #f0dc8a; --tag-bg: #373116; --tag-border: #574d22; }
+html[data-theme="dark"] .tag-color-green { --tag-fg: #a8e0b0; --tag-bg: #1d3322; --tag-border: #2f5137; }
+html[data-theme="dark"] .tag-color-blue { --tag-fg: #a9cdf5; --tag-bg: #1b2c40; --tag-border: #2c4763; }
+html[data-theme="dark"] .tag-color-purple { --tag-fg: #cbbcf0; --tag-bg: #2a2340; --tag-border: #443a63; }
+html[data-theme="dark"] .tag-color-gray { --tag-fg: #c3ccd2; --tag-bg: #2a3034; --tag-border: #3d464c; }
+.chip[class*="tag-color-"], .tag-chip[class*="tag-color-"], .flyout-tag[class*="tag-color-"], .tag-option-name[class*="tag-color-"] {
+  color: var(--tag-fg); background: var(--tag-bg);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--tag-border) 60%, transparent);
+}
+.tag-option-label { display: inline-flex; align-items: center; gap: 6px; }

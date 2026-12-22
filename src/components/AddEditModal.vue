@@ -281,7 +281,7 @@ async function save() {
             <n-select :value="selectValue" :options="categoryOptions" @update:value="onCatChange" />
           </n-form-item>
           <n-form-item label="标签">
-            <TagInput :model-value="tags" :available="store.data.tags" @update:model-value="tags = $event" />
+            <TagInput :model-value="tags" :available="store.data.tags" :tag-colors="store.tagColors" @update:model-value="tags = $event" />
           </n-form-item>
         </div>
       </div>

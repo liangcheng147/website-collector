@@ -60,6 +60,19 @@ const pickIds = ref<string[]>([])
 const tagIds = ref<string[]>([])
 const deadCleanup = ref(false)
 const manage = ref(false)
+const homeScrollTop = ref(0)
+function openManage() {
+  const el = document.querySelector<HTMLElement>('.content')
+  homeScrollTop.value = el?.scrollTop ?? 0
+  manage.value = true
+}
+function closeManage() {
+  manage.value = false
+  void nextTick(() => {
+    const el = document.querySelector<HTMLElement>('.content')
+    if (el) el.scrollTop = homeScrollTop.value
+  })
+}
 const paletteOpen = ref(false)
 const siteDetail = ref<Site | undefined>(undefined)
 const listSettingsOpen = ref(false)
@@ -429,7 +442,7 @@ function onGlobalKey(e: KeyboardEvent) {
   }
   if ((e.ctrlKey || e.metaKey) && !modal.value && !paletteOpen.value && !document.querySelector('.n-modal')) {
     if (e.key.toLowerCase() === 'n') { e.preventDefault(); openAdd(); return }
-    if (e.key.toLowerCase() === 'f') {
+    if (!manage.value && e.key.toLowerCase() === 'f') {
       e.preventDefault()
       document.querySelector<HTMLInputElement>('[data-testid="search-input"] input')?.focus()
       return
@@ -500,7 +513,7 @@ onUnmounted(() => {
           <TitleBar />
           <ContextMenuHost @action="onContextAction" />
           <TopBar
-            v-if="!loading && !store.loadError"
+            v-if="!loading && !store.loadError && !manage"
             @add="openAdd"
             @add-batch="openAdd({ batch: true })"
             @add-clipboard="addFromClipboard"
@@ -509,7 +522,7 @@ onUnmounted(() => {
             @settings="modal = 'settings'"
             @cancel-check="store.cancelCheck"
             @check-scope="(scope) => store.checkByScope(scope)"
-            @manage="manage = true"
+            @manage="openManage"
             @list-settings="listSettingsOpen = true"
             @palette="paletteOpen = true"
             @open-data-dir="openDataDir"
@@ -528,9 +541,9 @@ onUnmounted(() => {
                 <button data-testid="btn-restore-backup" @click="modal = 'settings'">从设置恢复备份</button>
               </div>
             </div>
-            <ManageView v-else-if="manage" @back="manage = false" @dead-cleanup="deadCleanup = true" />
+            <ManageView v-else-if="manage" @back="closeManage" @dead-cleanup="deadCleanup = true" @settings="modal = 'settings'" />
             <template v-else>
-              <Sidebar @manage="manage = true" @cleanup="deadCleanup = true" />
+              <Sidebar @manage="openManage" @cleanup="deadCleanup = true" />
               <main class="content">
                 <RecycleView v-if="store.view.kind === 'recycle'" />
                 <SiteTable v-else @import="modal = 'import'" @edit="openEdit" @check-site="(ids: string[]) => ids.length === 1 ? store.checkOne(ids[0]) : store.checkSelected(ids)" @move="pickIds = $event" @tag="tagIds = $event" @cleanup="deadCleanup = true" />
@@ -583,7 +596,7 @@ onUnmounted(() => {
             @import-export="modal = 'import'"
             @check-all="store.checkAll"
             @settings="modal = 'settings'"
-            @manage="manage = true"
+            @manage="openManage"
             @cleanup="deadCleanup = true"
             @view="onPaletteView"
           />

@@ -31,7 +31,7 @@ function confirm() {
       <div class="modal-cols">
         <div>
           <n-form-item label="标签">
-            <TagInput :model-value="tags" :available="store.data.tags" @update:model-value="tags = $event" />
+            <TagInput :model-value="tags" :available="store.data.tags" :tag-colors="store.tagColors" @update:model-value="tags = $event" />
           </n-form-item>
         </div>
         <div>

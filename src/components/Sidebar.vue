@@ -8,6 +8,7 @@ import {
 } from 'lucide-vue-next'
 import { useAppStore, UNCATEGORIZED_ID } from '../store/app'
 import { countCategories, filterCategoryTree, findCategoryAncestors } from '../store/tree'
+import { tagColorClass } from '../utils/tagColors'
 import type { View } from '../types'
 import CategoryNode from './CategoryNode.vue'
 import AddCategoryModal from './AddCategoryModal.vue'
@@ -278,7 +279,7 @@ onBeforeUnmount(() => {
           <CategoryNode v-for="c in store.data.categories" :key="c.id" :cat="c" :depth="0" :force-expanded="true" />
         </div>
         <div v-else class="flyout-body flyout-tags">
-          <button v-for="t in rankedTags" :key="t" class="flyout-tag" :class="{ active: store.view.kind === 'tag' && store.view.id === t }"
+          <button v-for="t in rankedTags" :key="t" class="flyout-tag" :class="[tagColorClass(store.tagColors[t]), { active: store.view.kind === 'tag' && store.view.id === t }]"
             :title="t" :data-tag="t" @click="pickTag(t)">{{ t }}</button>
         </div>
       </div>
@@ -333,7 +334,7 @@ onBeforeUnmount(() => {
           <div v-if="!isCollapsed('标签')" class="tag-list">
             <button v-for="t in visibleTags" :key="t" :title="t" class="tag-chip"
               data-ctx="tag" :data-tag="t"
-              :class="{ active: isTagActive(t), 'drop-over': tagDrop === t }"
+              :class="[tagColorClass(store.tagColors[t]), { active: isTagActive(t), 'drop-over': tagDrop === t }]"
               draggable="true" @click="setView('tag', t)" @dragstart="onTagDragStart($event, t)"
               @dragover="onTagDragOver($event, t)" @dragleave="tagDrop = null" @drop="onTagDrop($event, t)">
               {{ t }}
@@ -366,7 +367,7 @@ onBeforeUnmount(() => {
       <div class="tag-panel-list">
         <div v-for="t in panelTags" :key="t" class="tag-option" :data-tag="t">
           <input type="checkbox" :checked="store.filters.tags.includes(t)" :aria-label="'筛选标签 ' + t" @change="toggleTagFilter(t)" />
-          <button class="tag-option-name" :class="{ active: store.view.kind === 'tag' && store.view.id === t }" :title="t" @click="pickTag(t)">{{ t }}</button>
+          <button class="tag-option-name" :class="[tagColorClass(store.tagColors[t]), { active: store.view.kind === 'tag' && store.view.id === t }]" :title="t" @click="pickTag(t)">{{ t }}</button>
         </div>
         <div v-if="!panelTags.length" class="category-empty">没有匹配的标签</div>
       </div>

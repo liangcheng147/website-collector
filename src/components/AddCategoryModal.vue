@@ -19,8 +19,9 @@ function onParentChange(value: string | number | null) {
 function create() {
   if (!name.value.trim()) return
   const validParent = store.flatCategories.find((c) => c.id === parentId.value && c.depth < 2)
-  const id = store.addCategory(name.value.trim(), validParent ? validParent.id : null)
-  emit('created', id)
+  const result = store.createCategory(name.value.trim(), validParent ? validParent.id : null)
+  if (result.ok && result.id) emit('created', result.id)
+  else store.flash(result.error ?? '新建分类失败')
 }
 </script>
 

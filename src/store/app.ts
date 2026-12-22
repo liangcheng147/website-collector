@@ -2,6 +2,7 @@ import { defineStore } from 'pinia'
 import type {
   AppData, Category, Site, TrashedSite, View, DuplicateGroup,
   CombinedFilters, FilterStatus, FilterTimeRange, SavedFilter,
+  CategoryStat, TagStat, TagColorId,
 } from '../types'
 import * as api from '../api'
 import { writeLatest } from '../services/persistence'
@@ -17,6 +18,7 @@ import { recycleActions } from './recycle'
 import { settingsActions } from './settings'
 import { sitesActions } from './sites'
 import { normalizePaletteId } from '../theme'
+import { normalizeTagColors } from '../utils/tagColors'
 
 export { resolveScopeIds } from './checker'
 export { DUPLICATE_TAG } from './sites'
@@ -175,6 +177,65 @@ export const useAppStore = defineStore('app', {
       }
       return counts
     },
+    /** 管理页分类表：含后代的网站数、直接子级数、父级、深度与空分类。 */
+    categoryStats(state): Record<string, CategoryStat> {
+      const stats: Record<string, CategoryStat> = {}
+      const parentOf = new Map<string, string | null>()
+      const walk = (list: Category[], parentId: string | null, depth: number) => {
+        for (const c of list) {
+          parentOf.set(c.id, parentId)
+          stats[c.id] = { siteCount: 0, directChildCount: c.children.length, parentId, depth, empty: true }
+          walk(c.children, c.id, depth + 1)
+        }
+      }
+      walk(state.data.categories, null, 0)
+      for (const s of state.data.sites) {
+        if (!s.categoryId) continue
+        let cur: string | null = s.categoryId
+        while (cur) {
+          const stat = stats[cur]
+          if (!stat) break
+          stat.siteCount++
+          cur = parentOf.get(cur) ?? null
+        }
+      }
+      for (const stat of Object.values(stats)) stat.empty = stat.siteCount === 0
+      return stats
+    },
+    /** 管理页标签表：只统计当前有效站点，回收站不参与。 */
+    tagStats(state): TagStat[] {
+      const siteCount = new Map<string, number>()
+      const categories = new Map<string, Set<string>>()
+      for (const s of state.data.sites) {
+        for (const t of s.tags) {
+          siteCount.set(t, (siteCount.get(t) ?? 0) + 1)
+          if (s.categoryId) {
+            let set = categories.get(t)
+            if (!set) { set = new Set(); categories.set(t, set) }
+            set.add(s.categoryId)
+          }
+        }
+      }
+      const colors = normalizeTagColors(state.data.tagColors)
+      return (state.data.tags ?? []).map((name) => {
+        const count = siteCount.get(name) ?? 0
+        return {
+          name,
+          siteCount: count,
+          categoryCount: categories.get(name)?.size ?? 0,
+          used: count > 0,
+          color: (colors[name] ?? 'default') as TagColorId,
+        }
+      }).sort((a, b) => b.siteCount - a.siteCount || a.name.localeCompare(b.name, 'zh'))
+    },
+    tagColors(state): Record<string, TagColorId> {
+      return normalizeTagColors(state.data.tagColors)
+    },
+    emptyCategoryIds(): string[] {
+      return Object.entries(this.categoryStats)
+        .filter(([, stat]) => stat.empty)
+        .map(([id]) => id)
+    },
     duplicateGroups(state): DuplicateGroup[] {
       const groups = new Map<string, Site[]>()
       for (const s of state.data.sites) {
@@ -270,7 +331,10 @@ export const useAppStore = defineStore('app', {
       this.saveError = ''
       this.resetFilters()
       this.search = ''
-      this.data.tags = [...new Set(restored.sites.flatMap(s => s.tags))]
+      const tags = new Set(restored.tags ?? [])
+      restored.sites.forEach(s => s.tags.forEach(t => tags.add(t)))
+      this.data.tags = [...tags]
+      this.data.tagColors = normalizeTagColors(restored.tagColors)
 
       const liveIds = new Set(this.data.sites.map(s => s.id))
       this.selectedIds = this.selectedIds.filter(id => liveIds.has(id))
@@ -299,7 +363,8 @@ export const useAppStore = defineStore('app', {
       setTimeout(() => { if (this.flashMsg === msg) this.flashMsg = '' }, ms)
     },
     async refreshTags() {
-      const set = new Set<string>()
+      // 独立标签允许零引用：只并集，不丢已有标签；显式删除/合并时才移除。
+      const set = new Set(this.data.tags ?? [])
       this.data.sites.forEach(s => s.tags.forEach(t => set.add(t)))
       this.data.tags = [...set]
       await this.persist()

@@ -1,161 +1,233 @@
 <script setup lang="ts">
-import { h, ref, computed } from 'vue'
-import { Trash2, Merge, Pencil } from 'lucide-vue-next'
-import { NInput, NButton, NCheckbox, NSelect, NText, NList, NListItem, NRadioGroup, NRadioButton, useDialog } from 'naive-ui'
+import { computed, nextTick, ref } from 'vue'
+import { NButton, NCheckbox, NDropdown, NInput, NSelect, useDialog } from 'naive-ui'
+import type { DropdownOption } from 'naive-ui'
 import { useAppStore } from '../store/app'
-import { useSelection } from '../composables/useSelection'
+import { TAG_COLOR_IDS, TAG_COLOR_LABELS, tagColorClass } from '../utils/tagColors'
+import type { TagColorId, TagStat } from '../types'
+import ManageTagDialog from './ManageTagDialog.vue'
+
+const props = defineProps<{ search: string }>()
+const emit = defineEmits<{ (e: 'update:search', v: string): void; (e: 'back'): void }>()
 const store = useAppStore()
 const dialog = useDialog()
-const sel = useSelection(() => store.data.tags)
-const hovered = ref<string | null>(null)
-const scopeCat = ref<string | null>(null)
-const scopeTags = ref('')
-const removeMode = ref(false)
-const tagCounts = computed(() => {
-  const m: Record<string, number> = {}
-  store.data.sites.forEach(s => s.tags.forEach(t => { m[t] = (m[t] ?? 0) + 1 }))
-  return m
+
+const filter = ref<'all' | 'used' | 'unused' | 'colored'>('all')
+const sortKey = ref<'name' | 'siteCount' | 'categoryCount'>('siteCount')
+const sortDir = ref<'asc' | 'desc'>('desc')
+const selected = ref<string[]>([])
+const activeName = ref<string | null>(null)
+const editing = ref<{ name: string; value: string } | null>(null)
+const dialogState = ref<{ mode: 'add' | 'batch' | 'merge' | 'delete'; selectedTags: string[] } | null>(null)
+
+const searchText = computed({
+  get: () => props.search,
+  set: (v: string) => emit('update:search', v),
 })
-const someSelected = computed(() => sel.selected.value.length > 0 && !sel.allSelected.value)
-const scopeValue = computed(() => scopeCat.value ?? '')
-const scopeOptions = computed(() => [
-  { label: '全部网站', value: '' },
-  ...store.flatCategories.map(c => ({ label: '\u3000'.repeat(c.depth) + c.name, value: c.id })),
-])
-function onScopeChange(value: string | number | null) {
-  scopeCat.value = value ? String(value) : null
+
+const rows = computed<TagStat[]>(() => {
+  const q = props.search.trim().toLowerCase()
+  let list = store.tagStats.filter(t => !q || t.name.toLowerCase().includes(q))
+  if (filter.value === 'used') list = list.filter(t => t.used)
+  else if (filter.value === 'unused') list = list.filter(t => !t.used)
+  else if (filter.value === 'colored') list = list.filter(t => t.color !== 'default')
+  const dir = sortDir.value === 'asc' ? 1 : -1
+  return [...list].sort((a, b) => {
+    const primary = sortKey.value === 'name'
+      ? a.name.localeCompare(b.name, 'zh')
+      : a[sortKey.value] - b[sortKey.value]
+    if (primary !== 0) return primary * dir
+    return a.name.localeCompare(b.name, 'zh')
+  })
+})
+
+const allSelected = computed(() => rows.value.length > 0 && rows.value.every(t => selected.value.includes(t.name)))
+const someSelected = computed(() => selected.value.length > 0 && !allSelected.value)
+const unusedCount = computed(() => store.tagStats.filter(t => !t.used).length)
+const summary = computed(() => `显示 ${rows.value.length} / ${store.data.tags.length} 个标签 · ${unusedCount.value} 个未使用`)
+
+function toggleSort(key: 'name' | 'siteCount' | 'categoryCount') {
+  if (sortKey.value === key) sortDir.value = sortDir.value === 'asc' ? 'desc' : 'asc'
+  else {
+    sortKey.value = key
+    sortDir.value = key === 'name' ? 'asc' : 'desc'
+  }
 }
-function renameTag(old: string) {
-  const name = ref(old)
-  dialog.warning({
-    title: '重命名标签',
-    style: { width: 'min(520px, 92%)' },
-    content: () => h('div', { class: 'modal-content' }, [
-      h(NInput, {
-        value: name.value,
-        'onUpdate:value': (v: string) => { name.value = v },
-        placeholder: '标签名',
-      }),
-      h('p', { class: 'muted' }, '修改后所有网站的该标签同步更新。'),
-    ]),
-    positiveText: '确定',
-    negativeText: '取消',
-    onPositiveClick: () => {
-      const v = name.value.trim()
-      if (!v) return false
-      if (v !== old) store.renameTag(old, v)
-    },
+function toggleSelect(name: string) {
+  selected.value = selected.value.includes(name)
+    ? selected.value.filter(x => x !== name)
+    : [...selected.value, name]
+}
+function selectAll() {
+  selected.value = allSelected.value ? [] : rows.value.map(t => t.name)
+}
+function onRowClick(e: MouseEvent, row: TagStat) {
+  if ((e.target as HTMLElement).closest('button,input,.n-checkbox,.n-dropdown')) return
+  activeName.value = row.name
+  if (e.ctrlKey || e.metaKey) toggleSelect(row.name)
+  else selected.value = [row.name]
+}
+function startEdit(row: TagStat) {
+  editing.value = { name: row.name, value: row.name }
+  void nextTick(() => {
+    document.querySelector<HTMLInputElement>('[data-testid="tag-edit-input"] input')?.focus()
   })
 }
-function doDelete() {
-  if (sel.selected.value.length) store.deleteTags([...sel.selected.value])
-  sel.clear()
+function saveEdit() {
+  if (!editing.value) return
+  const oldName = editing.value.name
+  const newName = editing.value.value.trim()
+  editing.value = null
+  if (!newName) { store.flash('请填写标签名称'); return }
+  if (newName === oldName) return
+  if (store.data.tags.includes(newName)) {
+    const d = dialog.warning({
+      title: '标签重名',
+      content: `标签「${newName}」已存在，是否合并到该标签？`,
+      positiveText: '合并',
+      negativeText: '取消',
+      onPositiveClick: () => {
+        store.renameTag(oldName, newName)
+        store.flash('已合并同名标签')
+        d.destroy()
+      },
+    })
+    return
+  }
+  store.renameTag(oldName, newName)
 }
-function mergeTags() {
-  const target = ref(sel.selected.value[0] ?? '')
-  dialog.warning({
-    title: '合并标签',
-    style: { width: 'min(520px, 92%)' },
-    content: () => h('div', { class: 'modal-content' }, [
-      h(NInput, {
-        value: target.value,
-        'onUpdate:value': (v: string) => { target.value = v },
-        placeholder: '目标标签',
-      }),
-      h('p', { class: 'muted' }, '所选标签合并为目标标签：网站上的标签统一替换，被合并的标签自动消失。'),
-    ]),
-    positiveText: '确定',
+function cancelEdit() { editing.value = null }
+function onNameKeydown(e: KeyboardEvent) {
+  if (e.key === 'Enter') { e.preventDefault(); saveEdit() }
+  else if (e.key === 'Escape') { e.preventDefault(); cancelEdit() }
+}
+function colorOptions(row: TagStat): DropdownOption[] {
+  return TAG_COLOR_IDS.map(id => ({
+    label: `${TAG_COLOR_LABELS[id]}${row.color === id ? ' ✓' : ''}`,
+    key: id,
+  }))
+}
+function setColor(name: string, key: string) {
+  store.setTagColor(name, key as TagColorId)
+}
+function rowMenuOptions(): DropdownOption[] {
+  return [
+    { label: '重命名', key: 'rename' },
+    { label: '合并到…', key: 'merge' },
+    { type: 'divider', key: 'd1' },
+    { label: '删除', key: 'delete' },
+  ]
+}
+function onRowAction(key: string, row: TagStat) {
+  if (key === 'rename') startEdit(row)
+  else if (key === 'merge') openDialog('merge', [row.name])
+  else if (key === 'delete') openDialog('delete', [row.name])
+}
+function openDialog(mode: 'add' | 'batch' | 'merge' | 'delete', tags: string[] = selected.value) {
+  dialogState.value = { mode, selectedTags: mode === 'add' || mode === 'batch' ? [] : tags }
+}
+function filterByTag(name: string) {
+  store.setView({ kind: 'tag', id: name })
+  store.filters.tags = [name]
+  store.selectedTag = name
+  emit('back')
+}
+function cleanUnused() {
+  const ids = store.tagStats.filter(t => !t.used).map(t => t.name)
+  if (!ids.length) return
+  const d = dialog.warning({
+    title: '清理未使用标签',
+    content: `将删除 ${ids.length} 个没有关联网站的标签。`,
+    positiveText: '删除',
     negativeText: '取消',
     onPositiveClick: () => {
-      const v = target.value.trim()
-      if (!v) return false
-      if (sel.selected.value.length > 1) store.mergeTags([...sel.selected.value], v)
-      sel.clear()
+      store.deleteTags(ids)
+      d.destroy()
     },
   })
-}
-function doBatch() {
-  const tags = scopeTags.value.split(/[#\s，,]+/).filter(Boolean)
-  if (!tags.length) return
-  if (removeMode.value) store.removeTagsByScope(scopeCat.value, tags)
-  else store.addTagsByScope(scopeCat.value, tags)
-  scopeTags.value = ''
 }
 </script>
 
 <template>
-  <div class="manage-cols">
-    <div class="manage-card">
-      <div class="card-head">
-        <h4>标签列表</h4>
-        <div class="head-actions">
-          <n-button type="error" size="small" :disabled="!sel.selected.value.length" @click="doDelete">
-            <Trash2 :size="14" /> 删除所选
-          </n-button>
-          <n-button size="small" :disabled="sel.selected.value.length < 2" @click="mergeTags">
-            <Merge :size="14" /> 合并所选
-          </n-button>
-        </div>
-      </div>
-      <div class="cat-head">
-        <span class="chk-col">
-          <n-checkbox :checked="sel.allSelected.value" :indeterminate="someSelected" @update:checked="sel.selectAll()" />
-        </span>
-        <span class="name-col">标签</span>
-        <span class="cnt-col">网站数</span>
-      </div>
-      <n-list>
-        <n-list-item
-          v-for="t in store.data.tags"
-          :key="t"
-          class="cat-item"
-          :class="{ selected: sel.selected.value.includes(t) }"
-          @mouseenter="hovered = t"
-          @mouseleave="hovered = null"
-          @click="sel.onRowClick($event, t)"
-        >
-          <span class="chk-col">
-            <n-checkbox :checked="sel.selected.value.includes(t)" @update:checked="sel.toggle(t)" @click.stop />
-          </span>
-          <span class="name-col">
-            # {{ t }}
-            <n-button v-if="hovered === t" size="tiny" quaternary class="rename-action" @click.stop="renameTag(t)">
-              <Pencil :size="12" /> 重命名
-            </n-button>
-          </span>
-          <span class="cnt-col muted">{{ tagCounts[t] ?? 0 }}</span>
-        </n-list-item>
-      </n-list>
-      <div v-if="!store.data.tags.length" class="empty">暂无标签</div>
+  <div class="manage-page" data-testid="manage-tags">
+    <div class="manage-toolbar">
+      <n-input v-model:value="searchText" class="manage-search" data-testid="manage-search" placeholder="搜索标签" clearable />
+      <n-select v-model:value="filter" class="manage-filter" data-testid="tag-filter" :options="[
+        { label: '全部标签', value: 'all' },
+        { label: '已使用', value: 'used' },
+        { label: '未使用', value: 'unused' },
+        { label: '已设颜色', value: 'colored' },
+      ]" />
+      <n-button size="small" type="primary" data-testid="tag-add" @click="openDialog('add')">新建标签</n-button>
+      <n-button size="small" data-testid="tag-batch" @click="openDialog('batch')">批量加/去标签</n-button>
+      <n-button size="small" :disabled="!unusedCount" data-testid="tag-clean-unused" @click="cleanUnused">清理未使用</n-button>
+      <span class="manage-summary">{{ summary }}</span>
     </div>
-    <div class="manage-card">
-      <h4>批量加/去标签</h4>
-      <n-radio-group v-model:value="removeMode" class="mode-group" aria-label="批量模式">
-        <n-radio-button :value="false">批量添加</n-radio-button>
-        <n-radio-button :value="true">批量去除</n-radio-button>
-      </n-radio-group>
-      <label>标签（空格分隔）</label>
-      <n-input v-model:value="scopeTags" placeholder="标签1 标签2" />
-      <label>分类范围</label>
-      <n-select :value="scopeValue" :options="scopeOptions" @update:value="onScopeChange" />
-      <div class="actions">
-        <n-button type="primary" @click="doBatch">{{ removeMode ? '批量去除' : '批量添加' }}</n-button>
-      </div>
-      <n-text class="help-text" depth="3">按所选分类范围（含其子分类）批量应用；选「全部网站」则作用于全部。</n-text>
+
+    <div v-if="selected.length" class="manage-batchbar" data-testid="tag-batchbar">
+      <b>已选 {{ selected.length }} 个</b>
+      <n-button size="small" @click="openDialog('batch')">加/去标签</n-button>
+      <n-button size="small" :disabled="selected.length < 2" @click="openDialog('merge')">合并</n-button>
+      <n-button size="small" type="error" @click="openDialog('delete')">删除</n-button>
+      <n-button size="small" quaternary @click="selected = []">取消选择</n-button>
     </div>
+
+    <div class="manage-table-wrap">
+      <table class="manage-table" data-testid="tag-table">
+        <thead>
+          <tr>
+            <th class="controls"><n-checkbox :checked="allSelected" :indeterminate="someSelected" @update:checked="selectAll" /></th>
+            <th class="color-col">颜色</th>
+            <th class="sortable" @click="toggleSort('name')">标签 <span v-if="sortKey === 'name'">{{ sortDir === 'asc' ? '↑' : '↓' }}</span></th>
+            <th class="num sortable" @click="toggleSort('siteCount')">网站数 <span v-if="sortKey === 'siteCount'">{{ sortDir === 'asc' ? '↑' : '↓' }}</span></th>
+            <th class="num sortable" @click="toggleSort('categoryCount')">分类数 <span v-if="sortKey === 'categoryCount'">{{ sortDir === 'asc' ? '↑' : '↓' }}</span></th>
+            <th class="actions">操作</th>
+          </tr>
+        </thead>
+        <tbody>
+          <tr
+            v-for="row in rows"
+            :key="row.name"
+            :data-tag-name="row.name"
+            :class="{ 'row-selected': selected.includes(row.name), 'row-active': activeName === row.name }"
+            @click="onRowClick($event, row)"
+            @dblclick="startEdit(row)"
+          >
+            <td class="controls"><n-checkbox :checked="selected.includes(row.name)" @update:checked="toggleSelect(row.name)" @click.stop /></td>
+            <td class="color-col">
+              <n-dropdown :options="colorOptions(row)" @select="key => setColor(row.name, key)">
+                <button class="tag-color-dot" :class="tagColorClass(row.color)" :title="'标签颜色：' + TAG_COLOR_LABELS[row.color]" aria-label="设置标签颜色" @click.stop />
+              </n-dropdown>
+            </td>
+            <td class="name-cell">
+              <n-input
+                v-if="editing?.name === row.name"
+                v-model:value="editing.value"
+                size="small"
+                data-testid="tag-edit-input"
+                @keydown="onNameKeydown"
+                @blur="saveEdit"
+              />
+              <span v-else class="row-name" @dblclick.stop="startEdit(row)">{{ row.name }}</span>
+            </td>
+            <td class="num"><button class="count-link" @click.stop="filterByTag(row.name)">{{ row.siteCount }}</button></td>
+            <td class="num">{{ row.categoryCount }}</td>
+            <td class="actions">
+              <n-dropdown :options="rowMenuOptions()" @select="key => onRowAction(key, row)">
+                <button class="icon" aria-label="标签操作" @click.stop>⋯</button>
+              </n-dropdown>
+            </td>
+          </tr>
+          <tr v-if="!rows.length"><td colspan="6" class="empty">没有匹配的标签</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <ManageTagDialog
+      v-if="dialogState"
+      :mode="dialogState.mode"
+      :selected-tags="dialogState.selectedTags"
+      @close="dialogState = null"
+    />
   </div>
 </template>
-
-<style scoped>
-.card-head { display: flex; align-items: center; justify-content: space-between; }
-.card-head h4 { margin-bottom: 0; }
-.head-actions { display: flex; gap: 6px; }
-.cat-item { padding: 6px 8px; cursor: pointer; border-bottom: 1px solid var(--border); }
-/* n-list-item 的默认插槽包在 __main 里，需要让它成为 flex 容器，列宽才能生效 */
-.cat-item :deep(.n-list-item__main) { display: flex; align-items: center; }
-.cat-item:hover { background: var(--hover); }
-.cat-item.selected, .cat-item.selected:hover { background: var(--primary-t); }
-.rename-action { margin-left: 6px; }
-.mode-group { margin-bottom: 4px; }
-.help-text { display: block; margin-top: 10px; }
-</style>
