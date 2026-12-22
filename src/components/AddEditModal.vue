@@ -1,12 +1,14 @@
 <script setup lang="ts">
-import { ref, computed, onMounted, onBeforeUnmount } from 'vue'
-import { NCheckbox, NForm, NFormItem, NInput, NSelect, NButton, NModal, NText } from 'naive-ui'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
+import { NButton, NCheckbox, NForm, NFormItem, NInput, NModal, NSelect, NText } from 'naive-ui'
 import { useAppStore } from '../store/app'
 import type { Site } from '../types'
+import { urlKeys } from '../utils/url'
 import TagInput from './TagInput.vue'
 import AddCategoryModal from './AddCategoryModal.vue'
 import SiteFavicon from './SiteFavicon.vue'
 import * as api from '../api'
+
 const store = useAppStore()
 const props = defineProps<{
   editing?: Site | null
@@ -14,90 +16,241 @@ const props = defineProps<{
   initialBatch?: boolean
   initialClipboard?: string
 }>()
-const emit = defineEmits(['close'])
+const emit = defineEmits(['close', 'edit-existing'])
+
 const initialClipboard = (props.initialClipboard ?? '').trim()
 const name = ref(props.editing?.name ?? '')
 const url = ref(props.editing?.url ?? (!props.editing && initialClipboard && !props.initialBatch ? initialClipboard : ''))
 const tags = ref<string[]>((props.editing?.tags ?? []).slice())
 const note = ref(props.editing?.note ?? '')
+const starred = ref(!!props.editing?.starred)
 const validationMsg = ref('')
 const categoryId = ref<string | null>(props.editing?.categoryId ?? props.defaultCategoryId ?? null)
 const dup = ref(false)
+const allowDuplicate = ref(false)
 const showAddCat = ref(false)
 const pendingCat = ref<string | null>(null)
 const titleError = ref('')
 const fetchingTitle = ref(false)
 const fetchingFavicon = ref(false)
 const faviconPath = ref<string | null>(props.editing?.faviconPath ?? null)
-// faviconPath 归属的页面 URL，用于在 URL 变化时丢弃错配的旧图标
 const faviconUrl = ref<string | null>(props.editing?.url ?? null)
-let faviconRequestSeq = 0
-let pendingFavicon: { url: string; promise: Promise<void> } | null = null
+const autoName = ref(true)
+const autoIcon = ref(true)
+const urlTouched = ref(false)
 const batch = ref(props.initialBatch ?? false)
 const batchInput = ref(props.initialBatch ? initialClipboard : '')
 const continuous = ref(false)
 const busy = ref(false)
+const confirmClose = ref(false)
+const clipboardPrompt = ref('')
+const urlInput = ref<InstanceType<typeof NInput> | null>(null)
+let faviconRequestSeq = 0
+let pendingFavicon: { url: string; promise: Promise<void> } | null = null
 let closed = false
 onBeforeUnmount(() => { closed = true })
-const clipboard = ref(initialClipboard)
+
+const initialSnapshot = JSON.stringify({
+  name: name.value, url: url.value, tags: tags.value, note: note.value, starred: starred.value,
+  categoryId: categoryId.value, faviconPath: faviconPath.value,
+})
+const dirty = computed(() => JSON.stringify({
+  name: name.value, url: url.value, tags: tags.value, note: note.value, starred: starred.value,
+  categoryId: categoryId.value, faviconPath: faviconPath.value,
+}) !== initialSnapshot)
+
+const duplicate = computed<Site | null>(() => {
+  if (props.editing || !url.value.trim()) return null
+  const key = urlKeys(url.value).exact
+  if (!key) return null
+  return store.data.sites.find(s => urlKeys(s.url).exact === key) ?? null
+})
+
+function normalizeInput(raw: string): string {
+  const value = raw.trim()
+  if (!value) return ''
+  const withScheme = /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(value) ? value : `https://${value}`
+  try {
+    const u = new URL(withScheme)
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') return ''
+    const host = u.hostname
+    if (!host) return ''
+    if (!host.includes('.') && host !== 'localhost' && !/^\d+\.\d+\.\d+\.\d+$/.test(host) && !host.startsWith('[')) return ''
+    let out = u.toString()
+    if (u.pathname === '/' && !u.search && !u.hash) out = out.replace(/\/$/, '')
+    return out
+  } catch {
+    return ''
+  }
+}
+
+function requestClose() {
+  if (busy.value) return
+  if (dirty.value) { confirmClose.value = true; return }
+  emit('close')
+}
+function discardClose() { emit('close') }
+
 onMounted(async () => {
+  await nextTick()
+  urlInput.value?.focus()
   if (props.editing || initialClipboard || !navigator.clipboard?.readText) return
   try {
     const value = (await navigator.clipboard.readText()).trim()
-    if (/^https?:\/\//i.test(value)) clipboard.value = value
+    if (value) clipboardPrompt.value = value
   } catch { /* Clipboard access is optional. */ }
 })
 
-const batchRows = computed(() => {
-  const known = new Set(store.data.sites.map(s => store.normalizeUrl(s.url)))
-  const rows: { name: string; url: string }[] = []
-  let skipped = 0
-  for (const raw of batchInput.value.trim().split(/\s+/).filter(Boolean)) {
-    const key = store.normalizeUrl(raw)
-    if (!/^https?:\/\//i.test(raw) || !URL.canParse(raw) || known.has(key)) { skipped++; continue }
-    known.add(key)
-    rows.push({ url: raw, name: new URL(raw).hostname })
+function clipboardUrls(value: string): string[] {
+  return value.split(/\s+/).map(normalizeInput).filter(Boolean)
+}
+function useClipboard() {
+  const urls = clipboardUrls(clipboardPrompt.value)
+  if (urls.length > 1) {
+    batch.value = true
+    batchInput.value = clipboardPrompt.value
+  } else if (urls.length === 1) {
+    url.value = urls[0]
+    urlTouched.value = true
+    onUrlBlur()
   }
-  return { rows, skipped }
-})
+  clipboardPrompt.value = ''
+}
+function dismissClipboard() { clipboardPrompt.value = '' }
+
 function pasted(value: string) {
-  if (!props.editing && value.trim().split(/\s+/).length > 1) {
+  const urls = clipboardUrls(value)
+  if (!props.editing && urls.length > 1) {
     batchInput.value = value
     batch.value = true
     return
   }
-  url.value = value.trim()
+  url.value = urls[0] ?? value.trim()
+  urlTouched.value = true
   onUrlBlur()
 }
 function handlePaste(event: ClipboardEvent) {
   const value = event.clipboardData?.getData('text')?.trim()
-  if (!value || !/^https?:\/\//i.test(value)) return
+  if (!value) return
   event.preventDefault()
   pasted(value)
 }
+
 function finish() {
   if (!continuous.value || props.editing) { emit('close'); return }
-  batchInput.value = name.value = url.value = note.value = titleError.value = ''
+  url.value = ''
+  name.value = ''
+  note.value = ''
+  starred.value = false
   faviconPath.value = null
+  faviconUrl.value = null
   dup.value = false
+  allowDuplicate.value = false
+  validationMsg.value = ''
+  titleError.value = ''
+  void nextTick(() => urlInput.value?.focus())
 }
+
+interface BatchRow { name: string; url: string; valid: boolean; duplicate: boolean; reason?: string }
+const batchRows = computed(() => {
+  const known = new Set(store.data.sites.map(s => urlKeys(s.url).exact))
+  const rows: BatchRow[] = []
+  const tokens: { name?: string; url: string }[] = []
+  for (const line of batchInput.value.split(/\r?\n/)) {
+    const md = [...line.matchAll(/\[([^\]]*)\]\((https?:\/\/[^)]+)\)/g)]
+    if (md.length) {
+      for (const m of md) tokens.push({ name: m[1].trim(), url: m[2].trim() })
+      continue
+    }
+    for (const part of line.split(/\s+/).filter(Boolean)) {
+      const pipe = part.indexOf('|')
+      if (pipe > 0) tokens.push({ name: part.slice(0, pipe).trim(), url: part.slice(pipe + 1).trim() })
+      else tokens.push({ url: part })
+    }
+  }
+  for (const token of tokens) {
+    const normalized = normalizeInput(token.url)
+    const host = (() => { try { return new URL(normalized).hostname } catch { return '' } })()
+    const valid = /^https?:\/\//i.test(normalized) && URL.canParse(normalized) && !!host &&
+      (host.includes('.') || host === 'localhost' || /^\d+\.\d+\.\d+\.\d+$/.test(host) || host.startsWith('['))
+    const key = valid ? urlKeys(normalized).exact : ''
+    const duplicate = valid && (known.has(key) || rows.some(r => r.valid && urlKeys(r.url).exact === key))
+    if (valid) known.add(key)
+    rows.push({
+      name: token.name || (valid ? new URL(normalized).hostname : ''),
+      url: normalized,
+      valid,
+      duplicate,
+      reason: !valid ? '无效网址' : duplicate ? '重复' : '',
+    })
+  }
+  return {
+    rows,
+    valid: rows.filter(r => r.valid && !r.duplicate).length,
+    duplicate: rows.filter(r => r.duplicate).length,
+    invalid: rows.filter(r => !r.valid).length,
+    expected: rows.filter(r => r.valid && !r.duplicate).length,
+  }
+})
+
 async function saveBatch() {
   const { rows } = batchRows.value
-  if (!rows.length) { validationMsg.value = '请粘贴有效且不重复的网址'; return }
+  const accepted = rows.filter(r => r.valid && !r.duplicate)
+  if (!accepted.length) { validationMsg.value = '请粘贴有效且不重复的网址'; return }
   const now = new Date().toISOString()
-  for (const row of rows) {
-    store.data.sites.push({ ...row, id: store.id_gen(), createdAt: now, updatedAt: now, categoryId:categoryId.value,
-      tags:[...tags.value], note:note.value, status:'unknown', lastCheck:null })
+  const created: Site[] = []
+  for (const row of accepted) {
+    const site: Site = {
+      id: store.id_gen(), name: row.name, url: row.url, categoryId: categoryId.value,
+      tags: [...tags.value], note: note.value, starred: starred.value,
+      status: 'unknown', lastCheck: null, createdAt: now, updatedAt: now,
+    }
+    store.data.sites.push(site)
+    created.push(site)
   }
   await store.refreshTags()
-  if (!store.saveError) store.flash('已添加 ' + rows.length + ' 条')
+  if (store.saveError) { validationMsg.value = '保存失败，请重试'; return }
+  store.flash('已添加 ' + created.length + ' 条')
+  void enrichBatch(created)
   finish()
 }
+
+async function enrichBatch(created: Site[]) {
+  const limit = Math.max(1, Math.min(5, Number(store.settings.concurrency) || 1))
+  let idx = 0
+  const worker = async () => {
+    while (idx < created.length) {
+      const site = created[idx++]
+      const current = store.data.sites.find(s => s.id === site.id && s.url === site.url)
+      if (!current) continue
+      if (autoName.value && (!current.name || current.name === new URL(current.url).hostname)) {
+        try {
+          const title = await api.fetchSiteTitle(current.url)
+          const still = store.data.sites.find(s => s.id === current.id && s.url === current.url)
+          if (still && title && (!still.name || still.name === new URL(still.url).hostname)) {
+            still.name = title
+            still.updatedAt = new Date().toISOString()
+          }
+        } catch { /* keep domain */ }
+      }
+      if (autoIcon.value && store.settings.autoFetchFavicon && !current.faviconPath) {
+        try {
+          const result = await api.fetchFavicon(current.url)
+          const still = store.data.sites.find(s => s.id === current.id && s.url === current.url)
+          if (still && result?.faviconPath) still.faviconPath = result.faviconPath
+        } catch { /* optional */ }
+      }
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(limit, created.length) }, () => worker()))
+  await store.persist()
+}
+
 const NEW_CAT = '__new_cat__'
 let lastCat: string | null = categoryId.value
 const categoryOptions = computed(() => [
   { label: '未分类', value: '' },
-  ...store.flatCategories.map((c) => ({ label: '\u3000'.repeat(c.depth) + c.name, value: c.id })),
+  ...store.flatCategories.map((c) => ({ label: '　'.repeat(c.depth) + c.name, value: c.id })),
   { label: '+ 新建分类…', value: NEW_CAT },
 ])
 const selectValue = computed(() => categoryId.value ?? '')
@@ -112,7 +265,6 @@ function onCatChange(value: string | number | null) {
   categoryId.value = next
   lastCat = categoryId.value
 }
-
 function onCatCreated(id: string) {
   categoryId.value = id
   showAddCat.value = false
@@ -124,21 +276,18 @@ async function fetchTitle() {
   fetchingTitle.value = true
   titleError.value = ''
   try {
-    const title = await api.fetchSiteTitle(url.value.trim())
-    if (url.value.trim() === targetUrl && title && !name.value.trim()) {
-      name.value = title
-    }
+    const title = await api.fetchSiteTitle(targetUrl)
+    if (url.value.trim() === targetUrl && title && !name.value.trim()) name.value = title
   } catch {
-    titleError.value = '无法获取标题，请手动输入或点击重试'
+    titleError.value = '无法获取标题，已使用域名'
+    if (!name.value.trim()) {
+      try { name.value = new URL(targetUrl).hostname } catch { /* ignore */ }
+    }
   } finally {
     fetchingTitle.value = false
   }
 }
 
-/**
- * 抓取 favicon 并缓存到本地；失败静默忽略，不打断编辑。
- * 只在使用者仍停留在发起抓取时的 URL 才应用结果，避免旧请求覆盖新 URL。
- */
 function fetchFavicon(target?: string): Promise<void> {
   const targetUrl = (target ?? url.value).trim()
   if (!targetUrl) return Promise.resolve()
@@ -152,9 +301,8 @@ function fetchFavicon(target?: string): Promise<void> {
         faviconPath.value = result.faviconPath
         faviconUrl.value = targetUrl
       }
-    } catch {
-      // 离线/站点无图标时保持现状，保存前会按当前 URL 对齐
-    } finally {
+    } catch { /* optional */ }
+    finally {
       if (seq === faviconRequestSeq) {
         pendingFavicon = null
         fetchingFavicon.value = false
@@ -165,7 +313,6 @@ function fetchFavicon(target?: string): Promise<void> {
   return promise
 }
 
-/** URL 变化后丢弃上一 URL 的图标，避免旧图标错配到新链接。 */
 function discardStaleFavicon() {
   if (url.value.trim() !== faviconUrl.value) {
     faviconPath.value = null
@@ -174,12 +321,15 @@ function discardStaleFavicon() {
 }
 
 function onUrlBlur() {
+  if (!urlTouched.value) return
+  const normalized = normalizeInput(url.value)
+  if (!normalized) { discardStaleFavicon(); return }
+  url.value = normalized
   discardStaleFavicon()
-  fetchTitle()
-  if (store.settings.autoFetchFavicon) void fetchFavicon()
+  if (autoName.value) void fetchTitle()
+  if (autoIcon.value && store.settings.autoFetchFavicon) void fetchFavicon()
 }
 
-/** 保存前把 faviconPath 对齐到当前 URL：等待进行中的抓取；开启自动抓取且仍无图标时补抓一次。 */
 async function alignFaviconBeforeSave() {
   const target = url.value.trim()
   discardStaleFavicon()
@@ -188,9 +338,14 @@ async function alignFaviconBeforeSave() {
     await pendingFavicon.promise
     return
   }
-  if (!faviconPath.value && store.settings.autoFetchFavicon) {
+  if (!faviconPath.value && autoIcon.value && store.settings.autoFetchFavicon) {
     await fetchFavicon(target)
   }
+}
+
+function onKeydown(e: KeyboardEvent) {
+  if (e.isComposing) return
+  if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); void save() }
 }
 
 async function save() {
@@ -201,31 +356,49 @@ async function save() {
     try { await saveBatch() } finally { busy.value = false }
     return
   }
-  const err = store.validateSite(name.value, url.value, note.value)
+  const normalized = normalizeInput(url.value)
+  const err = store.validateSite(name.value, normalized || url.value, note.value)
   if (err) { validationMsg.value = err; return }
-  if (props.editing) {
-    if (store.isDuplicateUrl(url.value, props.editing.id)) {
-      validationMsg.value = '该链接已存在'
-      return
-    }
-  } else {
-    dup.value = store.isDuplicateUrl(url.value)
-    if (dup.value) return
+  url.value = normalized
+  if (duplicate.value && !allowDuplicate.value) {
+    validationMsg.value = '链接已存在，请查看已有记录或选择仍然添加'
+    return
+  }
+  if (props.editing && store.isDuplicateUrl(url.value, props.editing.id)) {
+    validationMsg.value = '该链接已存在'
+    return
   }
   busy.value = true
   const target = url.value
-  await alignFaviconBeforeSave()
-  busy.value = false
-  if (closed || batch.value || url.value !== target) return
-  const updatedError = store.validateSite(name.value, url.value, note.value)
-  if (updatedError) { validationMsg.value = updatedError; return }
-  if (props.editing) {
-    store.updateSite(props.editing.id, { name: name.value.trim(), url: url.value.trim(), categoryId: categoryId.value, tags: tags.value, note: note.value, faviconPath: faviconPath.value })
-  } else {
-    store.addSite({ name: name.value.trim(), url: url.value.trim(), categoryId: categoryId.value, tags: tags.value, note: note.value, faviconPath: faviconPath.value })
+  try {
+    await alignFaviconBeforeSave()
+    if (closed || batch.value || url.value !== target) return
+    const updatedError = store.validateSite(name.value, url.value, note.value)
+    if (updatedError) { validationMsg.value = updatedError; return }
+    if (props.editing) {
+      await store.updateSite(props.editing.id, {
+        name: name.value.trim(), url: url.value.trim(), categoryId: categoryId.value,
+        tags: tags.value, note: note.value, starred: starred.value, faviconPath: faviconPath.value,
+      })
+    } else {
+      await store.addSite({
+        name: name.value.trim(), url: url.value.trim(), categoryId: categoryId.value,
+        tags: tags.value, note: note.value, starred: starred.value, faviconPath: faviconPath.value,
+      }, { allowDuplicate: allowDuplicate.value })
+    }
+  } finally {
+    busy.value = false
   }
+  if (store.saveError) { validationMsg.value = '保存失败，请重试'; return }
   finish()
 }
+
+function recheck() {
+  if (props.editing) void store.checkOne(props.editing.id)
+}
+function refreshIcon() { void fetchFavicon() }
+function openDuplicate() { if (duplicate.value) void store.openSites([duplicate.value]) }
+function editDuplicate() { if (duplicate.value) emit('edit-existing', duplicate.value) }
 </script>
 
 <template>
@@ -234,78 +407,116 @@ async function save() {
     preset="card"
     :title="props.editing ? '编辑网站' : '添加网站'"
     to="body"
-    :mask-closable="true"
-    :close-on-esc="true"
+    :mask-closable="!busy"
+    :close-on-esc="!busy"
     :trap-focus="true"
-    :auto-focus="true"
+    :auto-focus="false"
     :style="{ width: 'min(520px, 92%)' }"
     data-testid="modal-add-edit"
-    @update:show="emit('close')"
+    @update:show="requestClose"
+    @keydown="onKeydown"
   >
     <n-form size="medium" @submit.prevent>
-      <div v-if="!editing" class="quick">
-        <n-checkbox v-model:checked="batch">批量添加</n-checkbox>
-        <n-button v-if="clipboard" size="tiny" @click="batch ? batchInput = clipboard : pasted(clipboard)">使用剪贴板网址</n-button>
+      <div v-if="!editing" class="mode-tabs" role="tablist" aria-label="添加方式">
+        <button type="button" role="tab" :aria-selected="!batch" :class="{ active: !batch }" @click="batch = false">单个添加</button>
+        <button type="button" role="tab" :aria-selected="batch" :class="{ active: batch }" @click="batch = true">批量添加</button>
       </div>
-      <div class="modal-cols">
-        <div>
-          <template v-if="batch">
-            <n-input v-model:value="batchInput" type="textarea" :rows="5" placeholder="每行一个网址，默认用域名命名" />
-            <n-text>可添加 {{ batchRows.rows.length }} 条，跳过无效或重复 {{ batchRows.skipped }} 条</n-text>
-          </template>
-          <template v-else>
-          <n-form-item label="名称" required>
-            <n-input v-model:value="name" data-testid="input-name" placeholder="网站名称" />
-          </n-form-item>
-          <n-form-item label="链接" required>
-            <n-input v-model:value="url" data-testid="input-url" placeholder="https://..." @paste="handlePaste" @blur="onUrlBlur" />
-          </n-form-item>
-          <div class="url-actions">
-            <n-button size="small" data-testid="btn-fetch-title" :disabled="fetchingTitle" @click="fetchTitle">
-              {{ fetchingTitle ? '...' : '获取名称' }}
-            </n-button>
-            <n-button size="small" data-testid="btn-fetch-favicon" :disabled="fetchingFavicon" @click="() => fetchFavicon()">
-              {{ fetchingFavicon ? '...' : '获取图标' }}
-            </n-button>
-            <span class="favicon-preview" data-testid="favicon-preview">
-              <SiteFavicon :path="faviconPath" :size="28" />
-            </span>
-          </div>
-          <n-form-item>
-            <n-text v-if="titleError" type="error">{{ titleError }}</n-text>
-          </n-form-item>
-          </template>
-        </div>
-        <div>
-          <n-form-item label="分类">
-            <n-select :value="selectValue" :options="categoryOptions" @update:value="onCatChange" />
-          </n-form-item>
-          <n-form-item label="标签">
-            <TagInput :model-value="tags" :available="store.data.tags" :tag-colors="store.tagColors" @update:model-value="tags = $event" />
-          </n-form-item>
-        </div>
+
+      <div v-if="clipboardPrompt && !editing" class="clipboard-prompt" data-testid="clipboard-prompt">
+        <span>检测到剪贴板链接</span>
+        <n-button size="tiny" type="primary" @click="useClipboard">使用</n-button>
+        <n-button v-if="clipboardUrls(clipboardPrompt).length > 1" size="tiny" @click="batch = true; batchInput = clipboardPrompt; clipboardPrompt = ''">转批量</n-button>
+        <n-button size="tiny" quaternary @click="dismissClipboard">忽略</n-button>
       </div>
-      <n-form-item label="备注（200 字以内）">
-        <n-input v-model:value="note" type="textarea" data-testid="textarea-note" maxlength="200" placeholder="网站简介" @keydown.enter.prevent />
-      </n-form-item>
-      <span class="char-count">{{ note.length }}/200</span>
-      <n-form-item v-if="dup">
-        <n-text type="error">链接已存在</n-text>
-      </n-form-item>
+
+      <div v-if="confirmClose" class="confirm-close" data-testid="confirm-close">
+        <span>有未保存的修改，确定放弃？</span>
+        <n-button size="tiny" @click="confirmClose = false">继续编辑</n-button>
+        <n-button size="tiny" type="error" @click="discardClose">放弃修改</n-button>
+      </div>
+
+      <template v-if="batch">
+        <n-input v-model:value="batchInput" type="textarea" :rows="6" data-testid="batch-input" placeholder="每行一个网址，支持 [名称](https://...) 或 名称|网址" />
+        <n-text data-testid="batch-preview">
+          可添加 {{ batchRows.valid }} 条 · 重复 {{ batchRows.duplicate }} 条 · 无效 {{ batchRows.invalid }} 条
+        </n-text>
+        <n-select :value="selectValue" :options="categoryOptions" @update:value="onCatChange" />
+        <TagInput :model-value="tags" :available="store.data.tags" :tag-colors="store.tagColors" @update:model-value="tags = $event" />
+      </template>
+
+      <template v-else>
+        <n-form-item label="链接" required>
+          <n-input ref="urlInput" v-model:value="url" data-testid="input-url" placeholder="https://..." @input="urlTouched = true" @paste="handlePaste" @blur="onUrlBlur" @keydown.enter.prevent="save" />
+        </n-form-item>
+        <div class="url-actions">
+          <n-checkbox v-model:checked="autoName">自动获取名称</n-checkbox>
+          <n-checkbox v-model:checked="autoIcon">自动获取图标</n-checkbox>
+          <n-button size="small" data-testid="btn-fetch-title" :disabled="fetchingTitle" @click="fetchTitle">{{ fetchingTitle ? '...' : '获取名称' }}</n-button>
+          <n-button size="small" data-testid="btn-fetch-favicon" :disabled="fetchingFavicon" @click="() => fetchFavicon()">{{ fetchingFavicon ? '...' : '获取图标' }}</n-button>
+          <span class="favicon-preview" data-testid="favicon-preview"><SiteFavicon :path="faviconPath" :size="28" /></span>
+        </div>
+        <n-text v-if="titleError" type="error">{{ titleError }}</n-text>
+
+        <n-form-item label="名称" required>
+          <n-input v-model:value="name" data-testid="input-name" placeholder="网站名称" @keydown.enter.prevent="save" />
+        </n-form-item>
+
+        <div v-if="duplicate" class="duplicate-panel" data-testid="duplicate-panel">
+          <b>链接已存在</b>
+          <span>已有：{{ duplicate.name }} · {{ store.flatCategories.find(c => c.id === duplicate?.categoryId)?.name ?? '未分类' }} · {{ duplicate.createdAt ? duplicate.createdAt.slice(0, 10) : '未知添加时间' }}</span>
+          <n-button size="tiny" @click="openDuplicate">查看</n-button>
+          <n-button size="tiny" @click="editDuplicate">编辑</n-button>
+          <n-checkbox v-model:checked="allowDuplicate" data-testid="duplicate-still-add">仍然添加</n-checkbox>
+        </div>
+
+        <n-form-item label="分类">
+          <n-select :value="selectValue" :options="categoryOptions" @update:value="onCatChange" />
+        </n-form-item>
+        <n-form-item label="标签">
+          <TagInput :model-value="tags" :available="store.data.tags" :tag-colors="store.tagColors" @update:model-value="tags = $event" />
+        </n-form-item>
+        <n-form-item label="备注（200 字以内）">
+          <n-input v-model:value="note" type="textarea" data-testid="textarea-note" maxlength="200" placeholder="网站简介" @keydown.enter.prevent />
+        </n-form-item>
+        <span class="char-count">{{ note.length }}/200</span>
+        <n-checkbox v-model:checked="starred" data-testid="input-star">星标收藏</n-checkbox>
+      </template>
+
+      <details v-if="editing" class="site-info" data-testid="edit-info">
+        <summary>网站信息</summary>
+        <p>创建：{{ editing.createdAt ? editing.createdAt.replace('T', ' ').slice(0, 19) : '未知' }}</p>
+        <p>修改：{{ editing.updatedAt ? editing.updatedAt.replace('T', ' ').slice(0, 19) : '未知' }}</p>
+        <p>最后访问：{{ editing.lastVisit ? editing.lastVisit.replace('T', ' ').slice(0, 19) : '未知' }} · 访问 {{ editing.visits ?? 0 }} 次</p>
+        <p>检测：{{ editing.status }} · {{ editing.checkReason || '无原因' }} · {{ editing.responseMs != null ? editing.responseMs + ' ms' : '无耗时' }}</p>
+        <n-button size="small" data-testid="btn-recheck" @click="recheck">重检</n-button>
+        <n-button size="small" data-testid="btn-refresh-icon" @click="refreshIcon">刷新图标</n-button>
+      </details>
+
       <n-form-item v-if="validationMsg">
         <n-text type="error">{{ validationMsg }}</n-text>
       </n-form-item>
     </n-form>
     <template #footer>
       <div class="actions modal-footer">
-        <n-checkbox v-if="!editing" v-model:checked="continuous">保存后继续添加</n-checkbox>
-        <n-button @click="emit('close')">取消</n-button>
+        <n-checkbox v-if="!editing && !batch" v-model:checked="continuous" data-testid="continuous">保存后继续添加</n-checkbox>
+        <n-button @click="requestClose">取消</n-button>
         <n-button type="primary" :loading="busy" data-testid="btn-save" @click="save">保存</n-button>
       </div>
     </template>
   </n-modal>
   <AddCategoryModal v-if="showAddCat" :parent-id="pendingCat" @created="onCatCreated" @close="showAddCat = false" />
 </template>
+
 <style scoped>
-.quick { display:flex; align-items:center; gap:12px; margin-bottom:12px; }
+.mode-tabs { display: flex; gap: 4px; margin-bottom: 12px; }
+.mode-tabs button { flex: 1; height: 30px; border: 1px solid var(--border); background: var(--bg); color: var(--text-2); border-radius: var(--radius-control); cursor: pointer; }
+.mode-tabs button.active { background: var(--primary-t); color: var(--primary); border-color: var(--primary); }
+.clipboard-prompt, .confirm-close, .duplicate-panel { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 8px 10px; margin-bottom: 10px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--hover); font-size: 12px; }
+.duplicate-panel { border-color: var(--status-error); }
+.url-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: -4px 0 10px; }
+.favicon-preview { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; margin-left: auto; }
+.char-count { display: block; text-align: right; font-size: 11px; color: var(--text-2); margin-top: -6px; }
+.site-info { margin-top: 10px; border-top: 1px solid var(--border); padding-top: 8px; font-size: 12px; color: var(--text-2); }
+.site-info summary { cursor: pointer; color: var(--text); font-weight: 600; }
+.site-info p { margin: 4px 0; }
 </style>

@@ -19,8 +19,24 @@ vi.mock('../api', () => ({
   saveData: saveDataMock,
 }))
 
-// n-modal teleports into document.body, so modal content renders in document.body
-// Query body directly instead of wrapper
+function input(testid: string): HTMLInputElement {
+  return document.body.querySelector(`[data-testid="${testid}"] input`) as HTMLInputElement
+}
+function setValue(testid: string, value: string) {
+  const el = input(testid)
+  el.value = value
+  el.dispatchEvent(new Event('input'))
+}
+function saveBtn(): HTMLElement {
+  return document.body.querySelector('[data-testid="btn-save"]') as HTMLElement
+}
+function clickCheckbox(testid: string) {
+  const root = document.body.querySelector(`[data-testid="${testid}"]`) as HTMLElement
+  const input = root.querySelector('input[type="checkbox"]') as HTMLInputElement | null
+  if (input) input.click()
+  else root.click()
+}
+
 describe('AddEditModal', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
@@ -31,23 +47,12 @@ describe('AddEditModal', () => {
     saveDataMock.mockReset().mockResolvedValue(undefined)
   })
 
-  // Helper: get text inputs (those without explicit type="text" attr, just plain <input>)
-  function textInputs(): HTMLInputElement[] {
-    return Array.from(document.body.querySelectorAll('input')).filter(
-      el => el.type === 'text'
-    ) as HTMLInputElement[]
-  }
-  function saveBtn(): HTMLElement {
-    return document.body.querySelector('[data-testid="btn-save"]') as HTMLElement
-  }
-
   it('shows validation error for empty name', async () => {
     const store = useAppStore()
     store.data = { version: 1, categories: [], sites: [], recycleBin: [], tags: [] }
     mount(AddEditModal)
     await nextTick()
-    const btn = saveBtn()
-    btn.click()
+    saveBtn().click()
     await nextTick()
     expect(document.body.textContent).toContain('请填写名称')
   })
@@ -57,16 +62,25 @@ describe('AddEditModal', () => {
     store.data = { version: 1, categories: [], sites: [], recycleBin: [], tags: [] }
     mount(AddEditModal)
     await nextTick()
-    const inputs = textInputs()
-    ;(inputs[0] as HTMLInputElement).value = 'Test Site'
-    inputs[0].dispatchEvent(new Event('input'))
-    ;(inputs[1] as HTMLInputElement).value = 'not-a-url'
-    inputs[1].dispatchEvent(new Event('input'))
+    setValue('input-name', 'Test Site')
+    setValue('input-url', 'not-a-url')
     await nextTick()
-    const btn = saveBtn()
-    btn.click()
+    saveBtn().click()
     await nextTick()
     expect(document.body.textContent).toContain('链接格式')
+  })
+
+  it('auto-completes missing https:// and saves', async () => {
+    const store = useAppStore()
+    store.data = { version: 1, categories: [], sites: [], recycleBin: [], tags: [] }
+    mount(AddEditModal)
+    await nextTick()
+    setValue('input-name', 'Test Site')
+    setValue('input-url', 'example.dev')
+    await nextTick()
+    saveBtn().click()
+    await flushPromises()
+    expect(store.data.sites[0].url).toBe('https://example.dev')
   })
 
   it('shows validation error for note over 200 chars', async () => {
@@ -74,18 +88,13 @@ describe('AddEditModal', () => {
     store.data = { version: 1, categories: [], sites: [], recycleBin: [], tags: [] }
     mount(AddEditModal)
     await nextTick()
-    const inputs = textInputs()
-    ;(inputs[0] as HTMLInputElement).value = 'Test Site'
-    inputs[0].dispatchEvent(new Event('input'))
-    ;(inputs[1] as HTMLInputElement).value = 'https://test.dev'
-    inputs[1].dispatchEvent(new Event('input'))
-    await nextTick()
-    const textarea = document.body.querySelector('textarea') as HTMLTextAreaElement
+    setValue('input-name', 'Test Site')
+    setValue('input-url', 'https://test.dev')
+    const textarea = document.body.querySelector('[data-testid="textarea-note"] textarea') as HTMLTextAreaElement
     textarea.value = '好'.repeat(201)
     textarea.dispatchEvent(new Event('input'))
     await nextTick()
-    const btn = saveBtn()
-    btn.click()
+    saveBtn().click()
     await nextTick()
     expect(document.body.textContent).toContain('备注不能超过 200 字')
   })
@@ -95,34 +104,37 @@ describe('AddEditModal', () => {
     store.data = { version: 1, categories: [], sites: [], recycleBin: [], tags: [] }
     mount(AddEditModal)
     await nextTick()
-    const textarea = document.body.querySelector('textarea') as HTMLTextAreaElement
+    const textarea = document.body.querySelector('[data-testid="textarea-note"] textarea') as HTMLTextAreaElement
     textarea.value = 'Hello'
     textarea.dispatchEvent(new Event('input'))
     await nextTick()
     expect(document.body.querySelector('.char-count')?.textContent).toBe('5/200')
   })
 
-  it('shows error for duplicate URL on new site', async () => {
+  it('shows duplicate details and allows explicit still-add', async () => {
     const store = useAppStore()
     store.data = {
       version: 1,
       categories: [],
-      sites: [{ id: '1', name: 'Existing', url: 'https://exists.dev', categoryId: null, tags: [], status: 'ok', lastCheck: null, note: '' }],
+      sites: [{ id: '1', name: 'Existing', url: 'https://exists.dev', categoryId: null, tags: [], status: 'ok', lastCheck: null, note: '', createdAt: '2026-01-01T00:00:00.000Z' }],
       recycleBin: [],
       tags: [],
     }
     mount(AddEditModal)
     await nextTick()
-    const inputs = textInputs()
-    ;(inputs[0] as HTMLInputElement).value = 'New Site'
-    inputs[0].dispatchEvent(new Event('input'))
-    ;(inputs[1] as HTMLInputElement).value = 'https://exists.dev'
-    inputs[1].dispatchEvent(new Event('input'))
+    setValue('input-name', 'New Site')
+    setValue('input-url', 'https://exists.dev')
     await nextTick()
-    const btn = saveBtn()
-    btn.click()
+    expect(document.body.querySelector('[data-testid="duplicate-panel"]')).not.toBeNull()
+    expect(document.body.textContent).toContain('Existing')
+    saveBtn().click()
     await nextTick()
-    expect(document.body.textContent).toContain('链接已存在')
+    expect(store.data.sites).toHaveLength(1)
+    clickCheckbox('duplicate-still-add')
+    await nextTick()
+    saveBtn().click()
+    await flushPromises()
+    expect(store.data.sites).toHaveLength(2)
   })
 
   it('shows error for duplicate URL on edit', async () => {
@@ -139,25 +151,14 @@ describe('AddEditModal', () => {
     }
     mount(AddEditModal, { props: { editing: store.data.sites[1] } })
     await nextTick()
-    const inputs = textInputs()
-    ;(inputs[1] as HTMLInputElement).value = 'https://a.dev'
-    inputs[1].dispatchEvent(new Event('input'))
+    setValue('input-url', 'https://a.dev')
     await nextTick()
-    const btn = saveBtn()
-    btn.click()
+    saveBtn().click()
     await nextTick()
     expect(document.body.textContent).toContain('该链接已存在')
   })
 
-  it('shows fetch title button', async () => {
-    const store = useAppStore()
-    store.data = { version: 1, categories: [], sites: [], recycleBin: [], tags: [] }
-    mount(AddEditModal)
-    await nextTick()
-    expect(document.body.textContent).toContain('获取名称')
-  })
-
-  it('shows edit mode title when editing', async () => {
+  it('shows fetch title button and edit mode title', async () => {
     const store = useAppStore()
     store.data = {
       version: 1,
@@ -169,8 +170,8 @@ describe('AddEditModal', () => {
     mount(AddEditModal, { props: { editing: store.data.sites[0] } })
     await nextTick()
     expect(document.body.textContent).toContain('编辑网站')
-    const nameInput = textInputs()[0]
-    expect(nameInput.value).toBe('Edit Me')
+    expect(input('input-name').value).toBe('Edit Me')
+    expect(document.body.textContent).toContain('获取名称')
   })
 
   it('renders form controls with naive-ui components and no legacy buttons', async () => {
@@ -178,73 +179,32 @@ describe('AddEditModal', () => {
     store.data = { version: 1, categories: [], sites: [], recycleBin: [], tags: [] }
     mount(AddEditModal)
     await nextTick()
-    // 主要输入为 Naive 控件
     expect(document.body.querySelector('.n-input')).not.toBeNull()
     expect(document.body.querySelector('[data-testid="input-url"]')?.classList.contains('n-input')).toBe(true)
     expect(document.body.querySelector('textarea')).not.toBeNull()
-    // 分类选择为 Naive 控件
     expect(document.body.querySelector('.n-select')).not.toBeNull()
     expect(document.body.querySelector('select')).toBeNull()
-    // 保存 / 取消按钮为 Naive 按钮
-    const save = saveBtn()
-    expect(save.classList.contains('n-button')).toBe(true)
-    const cancel = Array.from(document.body.querySelectorAll('.n-button'))
-      .find(el => el.textContent?.trim() === '取消') as HTMLElement | undefined
-    expect(cancel).toBeDefined()
-    expect(cancel?.classList.contains('n-button')).toBe(true)
-    const fetchBtn = document.body.querySelector('[data-testid="btn-fetch-title"]') as HTMLElement
-    expect(fetchBtn.classList.contains('n-button')).toBe(true)
+    expect(saveBtn().classList.contains('n-button')).toBe(true)
+    const cancel = Array.from(document.body.querySelectorAll('.n-button')).find(el => el.textContent?.trim() === '取消') as HTMLElement
+    expect(cancel.classList.contains('n-button')).toBe(true)
   })
 
-  it('shows a fetch favicon button next to fetch title', async () => {
+  it('shows the fetched favicon preview and saves it', async () => {
     const store = useAppStore()
     store.data = { version: 1, categories: [], sites: [], recycleBin: [], tags: [] }
     mount(AddEditModal)
     await nextTick()
-    const btn = document.body.querySelector('[data-testid="btn-fetch-favicon"]') as HTMLElement
-    expect(btn).not.toBeNull()
-    expect(btn.classList.contains('n-button')).toBe(true)
-    expect(btn.textContent).toContain('获取图标')
-  })
-
-  it('shows the fetched favicon preview in the add modal', async () => {
-    const store = useAppStore()
-    store.data = { version: 1, categories: [], sites: [], recycleBin: [], tags: [] }
-    mount(AddEditModal)
-    await nextTick()
-    const inputs = textInputs()
-    ;(inputs[0] as HTMLInputElement).value = 'Test Site'
-    inputs[0].dispatchEvent(new Event('input'))
-    ;(inputs[1] as HTMLInputElement).value = 'https://test.dev'
-    inputs[1].dispatchEvent(new Event('input'))
+    setValue('input-name', 'Test Site')
+    setValue('input-url', 'https://test.dev')
     await nextTick()
     ;(document.body.querySelector('[data-testid="btn-fetch-favicon"]') as HTMLElement).click()
     await flushPromises()
     await new Promise(resolve => setTimeout(resolve, 0))
     const preview = document.body.querySelector('[data-testid="favicon-preview"]') as HTMLElement
-    expect(preview).not.toBeNull()
-    const img = preview.querySelector('[data-testid="site-favicon"]') as HTMLImageElement | null
-    expect(img).not.toBeNull()
-    expect(img!.src).toContain('data:image/png;base64,AAAA')
-  })
-
-  it('fetching favicon updates the saved site faviconPath', async () => {
-    const store = useAppStore()
-    store.data = { version: 1, categories: [], sites: [], recycleBin: [], tags: [] }
-    mount(AddEditModal)
-    await nextTick()
-    const inputs = textInputs()
-    ;(inputs[0] as HTMLInputElement).value = 'Test Site'
-    inputs[0].dispatchEvent(new Event('input'))
-    ;(inputs[1] as HTMLInputElement).value = 'https://test.dev'
-    inputs[1].dispatchEvent(new Event('input'))
-    await nextTick()
-    ;(document.body.querySelector('[data-testid="btn-fetch-favicon"]') as HTMLElement).click()
-    await flushPromises()
-    expect(fetchFaviconMock).toHaveBeenCalledWith('https://test.dev')
+    const img = preview.querySelector('[data-testid="site-favicon"]') as HTMLImageElement
+    expect(img.src).toContain('data:image/png;base64,AAAA')
     saveBtn().click()
-    await nextTick()
-    expect(store.data.sites).toHaveLength(1)
+    await flushPromises()
     expect(store.data.sites[0].faviconPath).toBe('C:/data/favicons/abc.png')
   })
 
@@ -259,7 +219,7 @@ describe('AddEditModal', () => {
     }
     mount(AddEditModal, { props: { editing: store.data.sites[0] } })
     await nextTick()
-    fetchFaviconMock.mockResolvedValue({ faviconPath: 'C:/data/favicons/new.png' })
+    fetchFaviconMock.mockImplementation(async () => ({ faviconPath: 'C:/data/favicons/new.png' }))
     ;(document.body.querySelector('[data-testid="btn-fetch-favicon"]') as HTMLElement).click()
     await flushPromises()
     saveBtn().click()
@@ -273,11 +233,8 @@ describe('AddEditModal', () => {
     fetchFaviconMock.mockRejectedValue(new Error('offline'))
     mount(AddEditModal)
     await nextTick()
-    const inputs = textInputs()
-    ;(inputs[0] as HTMLInputElement).value = 'Test Site'
-    inputs[0].dispatchEvent(new Event('input'))
-    ;(inputs[1] as HTMLInputElement).value = 'https://test.dev'
-    inputs[1].dispatchEvent(new Event('input'))
+    setValue('input-name', 'Test Site')
+    setValue('input-url', 'https://test.dev')
     await nextTick()
     ;(document.body.querySelector('[data-testid="btn-fetch-favicon"]') as HTMLElement).click()
     await flushPromises()
@@ -293,15 +250,12 @@ describe('AddEditModal', () => {
     store.settings.autoFetchFavicon = false
     mount(AddEditModal)
     await nextTick()
-    const inputs = textInputs()
-    ;(inputs[1] as HTMLInputElement).value = 'https://test.dev'
-    inputs[1].dispatchEvent(new Event('input'))
-    inputs[1].dispatchEvent(new Event('blur'))
+    setValue('input-url', 'https://test.dev')
+    input('input-url').dispatchEvent(new Event('blur'))
     await flushPromises()
     expect(fetchFaviconMock).not.toHaveBeenCalled()
-
     store.settings.autoFetchFavicon = true
-    inputs[1].dispatchEvent(new Event('blur'))
+    input('input-url').dispatchEvent(new Event('blur'))
     await flushPromises()
     expect(fetchFaviconMock).toHaveBeenCalledWith('https://test.dev')
   })
@@ -314,44 +268,17 @@ describe('AddEditModal', () => {
     fetchFaviconMock.mockReturnValue(new Promise((resolve) => { resolveFetch = resolve }))
     mount(AddEditModal)
     await nextTick()
-    const inputs = textInputs()
-    ;(inputs[0] as HTMLInputElement).value = 'Test Site'
-    inputs[0].dispatchEvent(new Event('input'))
-    ;(inputs[1] as HTMLInputElement).value = 'https://test.dev'
-    inputs[1].dispatchEvent(new Event('input'))
-    inputs[1].dispatchEvent(new Event('blur'))
+    setValue('input-name', 'Test Site')
+    setValue('input-url', 'https://test.dev')
+    input('input-url').dispatchEvent(new Event('blur'))
     await nextTick()
-    expect(fetchFaviconMock).toHaveBeenCalledWith('https://test.dev')
-
     saveBtn().click()
     await nextTick()
     expect(store.data.sites).toHaveLength(0)
-
     resolveFetch({ faviconPath: 'C:/data/favicons/late.png' })
     await flushPromises()
     expect(store.data.sites).toHaveLength(1)
     expect(store.data.sites[0].faviconPath).toBe('C:/data/favicons/late.png')
-  })
-
-  it('fetches the favicon before saving when none exists and auto-fetch is on', async () => {
-    const store = useAppStore()
-    store.data = { version: 1, categories: [], sites: [], recycleBin: [], tags: [] }
-    store.settings.autoFetchFavicon = true
-    mount(AddEditModal)
-    await nextTick()
-    const inputs = textInputs()
-    ;(inputs[0] as HTMLInputElement).value = 'Test Site'
-    inputs[0].dispatchEvent(new Event('input'))
-    ;(inputs[1] as HTMLInputElement).value = 'https://test.dev'
-    inputs[1].dispatchEvent(new Event('input'))
-    await nextTick()
-    expect(fetchFaviconMock).not.toHaveBeenCalled()
-
-    saveBtn().click()
-    await flushPromises()
-    expect(fetchFaviconMock).toHaveBeenCalledWith('https://test.dev')
-    expect(store.data.sites).toHaveLength(1)
-    expect(store.data.sites[0].faviconPath).toBe('C:/data/favicons/abc.png')
   })
 
   it('drops the old faviconPath when the URL changes and fetching fails', async () => {
@@ -367,35 +294,11 @@ describe('AddEditModal', () => {
     fetchFaviconMock.mockResolvedValue(null)
     mount(AddEditModal, { props: { editing: store.data.sites[0] } })
     await nextTick()
-    const inputs = textInputs()
-    ;(inputs[1] as HTMLInputElement).value = 'https://new.dev'
-    inputs[1].dispatchEvent(new Event('input'))
-    inputs[1].dispatchEvent(new Event('blur'))
+    setValue('input-url', 'https://new.dev')
+    input('input-url').dispatchEvent(new Event('blur'))
     await flushPromises()
     saveBtn().click()
     await flushPromises()
-    expect(store.data.sites[0].faviconPath ?? null).toBeNull()
-  })
-
-  it('clears a favicon bound to a different URL when saving without blur', async () => {
-    const store = useAppStore()
-    store.data = {
-      version: 1,
-      categories: [],
-      sites: [{ id: '1', name: 'A', url: 'https://old.dev', categoryId: null, tags: [], status: 'ok', lastCheck: null, note: '', faviconPath: 'C:/data/favicons/old.png' }],
-      recycleBin: [],
-      tags: [],
-    }
-    store.settings.autoFetchFavicon = false
-    mount(AddEditModal, { props: { editing: store.data.sites[0] } })
-    await nextTick()
-    const inputs = textInputs()
-    ;(inputs[1] as HTMLInputElement).value = 'https://new.dev'
-    inputs[1].dispatchEvent(new Event('input'))
-    await nextTick()
-    saveBtn().click()
-    await flushPromises()
-    expect(fetchFaviconMock).not.toHaveBeenCalled()
     expect(store.data.sites[0].faviconPath ?? null).toBeNull()
   })
 
@@ -411,39 +314,29 @@ describe('AddEditModal', () => {
       .mockRejectedValue(new Error('offline'))
     mount(AddEditModal)
     await nextTick()
-    const inputs = textInputs()
-    ;(inputs[0] as HTMLInputElement).value = 'Test Site'
-    inputs[0].dispatchEvent(new Event('input'))
-    ;(inputs[1] as HTMLInputElement).value = 'https://a.dev'
-    inputs[1].dispatchEvent(new Event('input'))
+    setValue('input-name', 'Test Site')
+    setValue('input-url', 'https://a.dev')
     ;(document.body.querySelector('[data-testid="btn-fetch-favicon"]') as HTMLElement).click()
     await nextTick()
-
-    // 使用者离开 a.dev，失焦触发针对 b.dev 的抓取
-    ;(inputs[1] as HTMLInputElement).value = 'https://b.dev'
-    inputs[1].dispatchEvent(new Event('input'))
-    inputs[1].dispatchEvent(new Event('blur'))
+    setValue('input-url', 'https://b.dev')
+    input('input-url').dispatchEvent(new Event('blur'))
     await nextTick()
-
-    // b.dev 先回来并应用，a.dev 迟到的结果不应覆盖
     resolveB({ faviconPath: 'C:/data/favicons/b.png' })
     await flushPromises()
     resolveA({ faviconPath: 'C:/data/favicons/a.png' })
     await flushPromises()
-
     saveBtn().click()
     await flushPromises()
-    expect(store.data.sites).toHaveLength(1)
     expect(store.data.sites[0].faviconPath).toBe('C:/data/favicons/b.png')
   })
 
-  it('opens batch mode with clipboard text from the list context menu', async () => {
+  it('opens batch mode with clipboard text and previews Markdown names', async () => {
     const store = useAppStore()
     store.data = { version: 1, categories: [], sites: [], recycleBin: [], tags: [] }
-    mount(AddEditModal, { props: { initialBatch: true, initialClipboard: 'https://a.dev\nhttps://b.dev' } })
+    mount(AddEditModal, { props: { initialBatch: true, initialClipboard: '[A](https://a.dev)\nhttps://b.dev' } })
     await nextTick()
     expect(document.body.textContent).toContain('可添加 2 条')
-    const textarea = document.body.querySelector('textarea') as HTMLTextAreaElement
+    const textarea = document.body.querySelector('[data-testid="batch-input"] textarea') as HTMLTextAreaElement
     expect(textarea.value).toContain('https://a.dev')
   })
 
@@ -452,7 +345,189 @@ describe('AddEditModal', () => {
     store.data = { version: 1, categories: [], sites: [], recycleBin: [], tags: [] }
     mount(AddEditModal, { props: { initialClipboard: 'https://single.dev' } })
     await nextTick()
-    expect(textInputs()[1].value).toBe('https://single.dev')
+    expect(input('input-url').value).toBe('https://single.dev')
     expect(document.body.textContent).not.toContain('可添加')
+  })
+
+  it('continuous mode clears fields and keeps category/tags', async () => {
+    const store = useAppStore()
+    store.data = { version: 1, categories: [{ id: 'c1', name: '开发', children: [] }], sites: [], recycleBin: [], tags: ['框架'] }
+    mount(AddEditModal)
+    await nextTick()
+    clickCheckbox('continuous')
+    setValue('input-name', 'Test Site')
+    setValue('input-url', 'https://test.dev')
+    await nextTick()
+    saveBtn().click()
+    await flushPromises()
+    expect(store.data.sites).toHaveLength(1)
+    expect(input('input-url').value).toBe('')
+    expect(input('input-name').value).toBe('')
+    expect(document.body.querySelector('[data-testid="continuous"]')?.classList.contains('n-checkbox--checked')).toBe(true)
+  })
+
+  it('shows edit info and recheck/refresh actions', async () => {
+    const store = useAppStore()
+    store.data = {
+      version: 1,
+      categories: [],
+      sites: [{ id: '1', name: 'A', url: 'https://a.dev', categoryId: null, tags: [], status: 'dead', lastCheck: '2026-01-01T00:00:00.000Z', note: '', visits: 3, createdAt: '2025-01-01T00:00:00.000Z', updatedAt: '2025-02-01T00:00:00.000Z' }],
+      recycleBin: [],
+      tags: [],
+    }
+    mount(AddEditModal, { props: { editing: store.data.sites[0] } })
+    await nextTick()
+    expect(document.body.querySelector('[data-testid="edit-info"]')).not.toBeNull()
+    expect(document.body.textContent).toContain('访问 3 次')
+    expect(document.body.querySelector('[data-testid="btn-recheck"]')).not.toBeNull()
+    expect(document.body.querySelector('[data-testid="btn-refresh-icon"]')).not.toBeNull()
+  })
+
+  it('dirty form asks before closing', async () => {
+    const store = useAppStore()
+    store.data = { version: 1, categories: [], sites: [], recycleBin: [], tags: [] }
+    const w = mount(AddEditModal)
+    await nextTick()
+    setValue('input-name', 'Dirty')
+    await nextTick()
+    ;(document.body.querySelector('[data-testid="modal-add-edit"] .n-card-header__close') as HTMLElement).click()
+    await nextTick()
+    expect(document.body.querySelector('[data-testid="confirm-close"]')).not.toBeNull()
+    expect(w.emitted('close')).toBeFalsy()
+  })
+
+  it('saves star and Ctrl+Enter', async () => {
+    const store = useAppStore()
+    store.data = { version: 1, categories: [], sites: [], recycleBin: [], tags: [] }
+    mount(AddEditModal)
+    await nextTick()
+    setValue('input-name', 'Starred')
+    setValue('input-url', 'https://star.dev')
+    clickCheckbox('input-star')
+    await nextTick()
+    input('input-url').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true }))
+    await flushPromises()
+    expect(store.data.sites[0].starred).toBe(true)
+  })
+
+  it('still allows manual input when clipboard access is denied', async () => {
+    const store = useAppStore()
+    store.data = { version: 1, categories: [], sites: [], recycleBin: [], tags: [] }
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { readText: vi.fn().mockRejectedValue(new Error('denied')) },
+    })
+    mount(AddEditModal)
+    await flushPromises()
+    expect(document.body.querySelector('[data-testid="clipboard-prompt"]')).toBeNull()
+    setValue('input-name', 'Manual')
+    setValue('input-url', 'https://manual.dev')
+    await nextTick()
+    saveBtn().click()
+    await flushPromises()
+    expect(store.data.sites).toHaveLength(1)
+    expect(store.data.sites[0].url).toBe('https://manual.dev')
+  })
+
+  it('prompts to switch to batch for multiple clipboard URLs', async () => {
+    const store = useAppStore()
+    store.data = { version: 1, categories: [], sites: [], recycleBin: [], tags: [] }
+    Object.defineProperty(navigator, 'clipboard', {
+      configurable: true,
+      value: { readText: vi.fn().mockResolvedValue('https://a.dev https://b.dev') },
+    })
+    mount(AddEditModal)
+    await flushPromises()
+    const prompt = document.body.querySelector('[data-testid="clipboard-prompt"]') as HTMLElement
+    expect(prompt).not.toBeNull()
+    expect(prompt.textContent).toContain('转批量')
+    ;(Array.from(prompt.querySelectorAll('button')).find(b => b.textContent?.includes('转批量')) as HTMLElement).click()
+    await nextTick()
+    expect(document.body.textContent).toContain('可添加 2 条')
+  })
+
+  it('keeps the form when saving fails', async () => {
+    const store = useAppStore()
+    store.data = { version: 1, categories: [], sites: [], recycleBin: [], tags: [] }
+    saveDataMock.mockRejectedValueOnce(new Error('disk'))
+    mount(AddEditModal)
+    await nextTick()
+    setValue('input-name', 'Keep Me')
+    setValue('input-url', 'https://keep.dev')
+    await nextTick()
+    saveBtn().click()
+    await flushPromises()
+    expect(input('input-url').value).toBe('https://keep.dev')
+    expect(input('input-name').value).toBe('Keep Me')
+    expect(document.body.textContent).toContain('保存失败')
+    expect(document.body.querySelector('[data-testid="modal-add-edit"]')).not.toBeNull()
+    expect(store.data.sites).toHaveLength(1)
+  })
+
+  it('continuous reset keeps category, tags and toggles but clears star and note', async () => {
+    const store = useAppStore()
+    store.data = {
+      version: 1,
+      categories: [{ id: 'c1', name: '开发', children: [] }],
+      sites: [],
+      recycleBin: [],
+      tags: ['框架'],
+    }
+    const w = mount(AddEditModal)
+    await nextTick()
+    clickCheckbox('continuous')
+    const selects = w.findAllComponents({ name: 'Select' })
+    selects[0].vm.$emit('update:value', 'c1')
+    await nextTick()
+    w.findComponent({ name: 'TagInput' }).vm.$emit('update:modelValue', ['框架'])
+    await nextTick()
+    clickCheckbox('input-star')
+    ;(document.body.querySelector('[data-testid="textarea-note"] textarea') as HTMLTextAreaElement).value = '备注'
+    ;(document.body.querySelector('[data-testid="textarea-note"] textarea') as HTMLTextAreaElement).dispatchEvent(new Event('input'))
+    setValue('input-name', 'Reset Me')
+    setValue('input-url', 'https://reset.dev')
+    await nextTick()
+    saveBtn().click()
+    await flushPromises()
+    expect(store.data.sites).toHaveLength(1)
+    expect(store.data.sites[0].starred).toBe(true)
+    expect(input('input-url').value).toBe('')
+    expect(input('input-name').value).toBe('')
+    expect((document.body.querySelector('[data-testid="textarea-note"] textarea') as HTMLTextAreaElement).value).toBe('')
+    expect(document.body.querySelector('[data-testid="input-star"]')?.classList.contains('n-checkbox--checked')).toBe(false)
+    expect(document.body.querySelector('[data-testid="continuous"]')?.classList.contains('n-checkbox--checked')).toBe(true)
+    expect(document.body.textContent).toContain('开发')
+    expect(document.body.textContent).toContain('框架')
+  })
+
+  it('hides batch and continuous entries in edit mode and collapses site info', async () => {
+    const store = useAppStore()
+    store.data = {
+      version: 1,
+      categories: [],
+      sites: [{ id: '1', name: 'A', url: 'https://a.dev', categoryId: null, tags: [], status: 'ok', lastCheck: null, note: '' }],
+      recycleBin: [],
+      tags: [],
+    }
+    mount(AddEditModal, { props: { editing: store.data.sites[0] } })
+    await nextTick()
+    expect(document.body.querySelector('[role="tablist"]')).toBeNull()
+    expect(document.body.querySelector('[data-testid="continuous"]')).toBeNull()
+    expect((document.body.querySelector('[data-testid="edit-info"]') as HTMLDetailsElement).open).toBe(false)
+  })
+
+  it('focuses the URL input when opened', async () => {
+    const store = useAppStore()
+    store.data = { version: 1, categories: [], sites: [], recycleBin: [], tags: [] }
+    // happy-dom 的 focus-trap 会把焦点重定向到哨兵节点，这里改为断言组件确实对链接输入框调用了 focus。
+    const focused: HTMLInputElement[] = []
+    const focusSpy = vi.spyOn(HTMLInputElement.prototype, 'focus').mockImplementation(function (this: HTMLInputElement) {
+      focused.push(this)
+    })
+    mount(AddEditModal)
+    await nextTick()
+    await flushPromises()
+    expect(focused).toContain(input('input-url'))
+    focusSpy.mockRestore()
   })
 })

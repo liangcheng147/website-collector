@@ -45,19 +45,20 @@ export const sitesActions = actionsFor({
     return this.data.sites.some(s => s.id !== excludeId && urlKeys(s.url).exact === key)
   },
 
-  addSite(input: { name: string; url: string; categoryId: string | null; tags: string[]; note: string; faviconPath?: string | null }) {
-    if (this.isDuplicateUrl(input.url)) return
+  async addSite(input: { name: string; url: string; categoryId: string | null; tags: string[]; note: string; faviconPath?: string | null; starred?: boolean }, options?: { allowDuplicate?: boolean }) {
+    if (!options?.allowDuplicate && this.isDuplicateUrl(input.url)) return
     const now = new Date().toISOString()
     this.data.sites.push({
       createdAt: now, updatedAt: now, id: this.id_gen(), name: input.name, url: input.url,
       categoryId: input.categoryId, tags: [...input.tags],
+      starred: !!input.starred,
       status: 'unknown', lastCheck: null, note: input.note,
       faviconPath: input.faviconPath ?? null,
     })
-    this.refreshTags()
+    await this.refreshTags()
   },
 
-  updateSite(id: string, patch: Partial<Site>) {
+  async updateSite(id: string, patch: Partial<Site>) {
     const idx = this.data.sites.findIndex(s => s.id === id)
     if (idx < 0) return
     const site = this.data.sites[idx]
@@ -72,7 +73,7 @@ export const sitesActions = actionsFor({
       site.responseMs = null
     }
     Object.assign(site, patch, { updatedAt: new Date().toISOString() })
-    void this.refreshTags()
+    await this.refreshTags()
   },
 
   deleteSites(ids: string[]) {
