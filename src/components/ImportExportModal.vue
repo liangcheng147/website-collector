@@ -3,8 +3,9 @@ import { computed, ref } from 'vue'
 import { NAlert, NButton, NCheckbox, NGrid, NGi, NInput, NModal, NRadio, NRadioGroup, NSelect, NSpace, NText } from 'naive-ui'
 import { useAppStore } from '../store/app'
 import { collectCategoryIds } from '../store/tree'
+import { planCsvImport } from '../services/importPlan'
 import * as api from '../api'
-import type { AppData, Category, Site } from '../types'
+import type { AppData, Site } from '../types'
 
 const store = useAppStore()
 const props = defineProps<{ initialTab?: 'import' | 'export' }>()
@@ -192,65 +193,15 @@ async function onDrop(event: DragEvent) {
   finally { busy.value = false }
 }
 
-function ensureCategoryPath(data: AppData, path: string): string | null {
-  const parts = path.split('/').map(s => s.trim()).filter(Boolean)
-  if (!parts.length) return null
-  let list: Category[] = data.categories
-  let parent: Category | null = null
-  for (const part of parts) {
-    let node = list.find(c => c.name === part)
-    if (!node) {
-      node = { id: store.id_gen(), name: part, children: [] }
-      list.push(node)
-    }
-    parent = node
-    list = node.children
-  }
-  return parent?.id ?? null
-}
-
 function buildCsvData(): AppData {
-  const data: AppData = JSON.parse(JSON.stringify(store.data))
-  const target = csvTargetCategory.value
-  const now = new Date().toISOString()
-  for (const row of csvRows.value) {
-    if (!csvSelected.value.has(row.id) || !row.valid) continue
-    const key = row.url
-    const existing = data.sites.find(s => s.url === key)
-    if (existing) {
-      if (csvStrategy.value === 'skip') continue
-      if (csvStrategy.value === 'keep-both') {
-        data.sites.push({ ...rowToSite(row, target ?? existing.categoryId, now), id: store.id_gen() })
-        continue
-      }
-      if (csvStrategy.value === 'smart') {
-        if (!existing.name) existing.name = row.name
-        if (!existing.categoryId) existing.categoryId = target ?? ensureCategoryPath(data, row.category)
-        existing.tags = [...new Set([...existing.tags, ...row.tags])]
-        if (!existing.note) existing.note = row.note
-        existing.starred = existing.starred || row.starred
-      } else {
-        existing.name = row.name || existing.name
-        existing.categoryId = target ?? ensureCategoryPath(data, row.category) ?? existing.categoryId
-        existing.tags = [...new Set(row.tags)]
-        existing.note = row.note || existing.note
-        existing.starred = row.starred
-      }
-      existing.updatedAt = now
-      continue
-    }
-    data.sites.push(rowToSite(row, target ?? ensureCategoryPath(data, row.category), now))
-  }
-  data.tags = [...new Set([...data.tags, ...data.sites.flatMap(s => s.tags)])]
-  return data
-}
-
-function rowToSite(row: api.CsvRow, categoryId: string | null, now: string): Site {
-  return {
-    id: store.id_gen(), name: row.name, url: row.url, categoryId,
-    tags: [...row.tags], note: row.note, starred: row.starred,
-    status: 'unknown', lastCheck: null, createdAt: now, updatedAt: now,
-  }
+  return planCsvImport(
+    store.data,
+    csvRows.value,
+    csvSelected.value,
+    csvStrategy.value,
+    csvTargetCategory.value,
+    () => store.id_gen(),
+  ).data
 }
 
 async function applyCsvImport() {
