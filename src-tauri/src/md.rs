@@ -1,4 +1,4 @@
-use crate::data::{self, AppData, Category, Site};
+use crate::data::{self, Activity, AppData, Category, Site};
 
 pub fn export_to_md(data: &AppData) -> String {
     let mut out = String::new();
@@ -23,7 +23,7 @@ pub fn export_to_md(data: &AppData) -> String {
     out
 }
 
-fn parse_list_item(body: &str) -> Option<(String, String)> {
+fn parse_list_item(body: &str) -> Option<(String, String, String)> {
     if let Some(open) = body.find('[') {
         if let Some(rel) = body[open..].find("](") {
             let close = open + rel;
@@ -31,11 +31,62 @@ fn parse_list_item(body: &str) -> Option<(String, String)> {
             let rest = &body[close + 2..];
             if let Some(end) = rest.find(')') {
                 let url = rest[..end].trim().to_string();
-                return Some((name, url));
+                return Some((name, url, rest[end + 1..].to_string()));
             }
         }
     }
-    Some((body.to_string(), String::new()))
+    Some((body.to_string(), String::new(), String::new()))
+}
+
+fn escape_md_tags(tags: &[String]) -> String {
+    tags.iter()
+        .map(|t| t.replace('\\', "\\\\").replace(';', "\\;").replace('[', "\\[").replace(']', "\\]"))
+        .collect::<Vec<_>>()
+        .join(";")
+}
+
+fn split_md_tags(value: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut cur = String::new();
+    let mut chars = value.chars().peekable();
+    while let Some(c) = chars.next() {
+        if c == '\\' {
+            if let Some(&next) = chars.peek() {
+                if matches!(next, ';' | '[' | ']' | '\\') {
+                    cur.push(next);
+                    chars.next();
+                    continue;
+                }
+            }
+            cur.push('\\');
+        } else if c == ';' {
+            let tag = cur.trim().to_string();
+            if !tag.is_empty() { out.push(tag); }
+            cur.clear();
+        } else {
+            cur.push(c);
+        }
+    }
+    let tag = cur.trim().to_string();
+    if !tag.is_empty() { out.push(tag); }
+    out
+}
+
+fn parse_md_tags(rest: &str) -> Vec<String> {
+    let Some(start) = rest.find("[标签:") else { return Vec::new(); };
+    let after = &rest[start + "[标签:".len()..];
+    let bytes = after.as_bytes();
+    let mut end = None;
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'\\' { i += 2; continue; }
+        if bytes[i] == b']' { end = Some(i); break; }
+        i += 1;
+    }
+    match end {
+        Some(end) => split_md_tags(&after[..end]),
+        None => Vec::new(),
+    }
 }
 
 fn site_line(s: &Site) -> String {
@@ -44,7 +95,9 @@ fn site_line(s: &Site) -> String {
         ("dead", Some(d)) => format!(" ❌ {}", d),
         _ => String::new(),
     };
-    format!("- [{}]({}){}\n", s.name, s.url, mark)
+    let star = if s.activity.starred { " ⭐" } else { "" };
+    let tags = if s.tags.is_empty() { String::new() } else { format!(" [标签: {}]", escape_md_tags(&s.tags)) };
+    format!("- [{}]({}){}{}{}\n", s.name, s.url, mark, star, tags)
 }
 
 pub fn import_from_md(text: &str) -> AppData {
@@ -69,15 +122,18 @@ pub fn import_from_md(text: &str) -> AppData {
             heading_stack.push((depth, idx));
             last_site = None;
         } else if let Some(body) = line.strip_prefix(['-', '*', '+']).map(|b| b.trim()) {
-            if let Some((name, url)) = parse_list_item(body) {
+            if let Some((name, url, rest)) = parse_list_item(body) {
                 if !url.is_empty() {
+                let tags = parse_md_tags(&rest);
+                let star_part = match rest.find("[标签:") { Some(i) => &rest[..i], None => &rest[..] };
+                let starred = star_part.contains('⭐');
                 let category_id = heading_stack.last().map(|&(_, i)| format!("c{}", i));
                 sites.push(Site {
                     id: format!("s{}", site_seq),
                     name, url, category_id,
-                    tags: vec![], status: "unknown".into(), last_check: None,
+                    tags, status: "unknown".into(), last_check: None,
                     note: "".into(),
-                    favicon_path: None, activity: Default::default(), consecutive_failures: 0, check_history: Vec::new(), check_ignored: false
+                    favicon_path: None, activity: Activity { starred, ..Default::default() }, consecutive_failures: 0, check_history: Vec::new(), check_ignored: false
                 });
                 site_seq += 1;
                 last_site = Some(sites.len() - 1);
@@ -158,7 +214,41 @@ use crate::data::{self, AppData, Category, Site};
         assert!(md.contains("## 前端"));
         assert!(md.contains("- [React](https://react.dev) ✅ 2026-08-15"));
         assert!(md.contains("  > React 官方文档与教程站"));
-        assert!(!md.contains("框架"), "标签不应出现在 md 中");
+        assert!(md.contains("[标签: 框架]"));
+    }
+
+    #[test]
+    fn tags_and_star_roundtrip() {
+        let data = AppData {
+            version: 1,
+            categories: vec![],
+            sites: vec![Site {
+                id: "s1".into(), name: "A".into(), url: "https://a.dev".into(),
+                category_id: None, tags: vec!["框架".into(), "a;b".into(), "x]y".into()],
+                status: "ok".into(), last_check: Some("2026-08-15".into()),
+                note: "备注".into(), favicon_path: None,
+                activity: Activity { starred: true, ..Default::default() },
+                consecutive_failures: 0, check_history: Vec::new(), check_ignored: false
+            }],
+            recycle_bin: vec![],
+            tags: vec![],
+            tag_colors: Default::default(),
+        };
+        let md = export_to_md(&data);
+        assert!(md.contains("⭐"));
+        let back = import_from_md(&md);
+        assert_eq!(back.sites[0].tags, data.sites[0].tags);
+        assert!(back.sites[0].activity.starred);
+        assert_eq!(back.sites[0].note, "备注");
+    }
+
+    #[test]
+    fn old_format_without_tags_or_star_still_imports() {
+        let back = import_from_md("- [A](https://a.dev) ✅ 2026-08-15\n  > note\n");
+        assert_eq!(back.sites[0].name, "A");
+        assert!(back.sites[0].tags.is_empty());
+        assert!(!back.sites[0].activity.starred);
+        assert_eq!(back.sites[0].note, "note");
     }
 
     #[test]

@@ -1,5 +1,7 @@
 use serde::Serialize;
 
+const PATH_SEP: &str = "\u{1f}";
+
 #[derive(Serialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct ParsedBookmarkSite {
@@ -181,7 +183,7 @@ pub fn export_bookmarks_html(data: &crate::data::AppData) -> String {
             for cat in cats {
                 let mut path = parent_names.to_vec();
                 path.push(cat.name.clone());
-                let display = path.join(">");
+                let display = path.join(PATH_SEP);
                 map.insert(cat.id.clone(), display.clone());
                 let pass_on = if path.len() > 3 { path[..3].to_vec() } else { path };
                 walk(&cat.children, &pass_on, map);
@@ -202,7 +204,7 @@ pub fn export_bookmarks_html(data: &crate::data::AppData) -> String {
     }
 
     fn path_components(key: &str) -> Vec<String> {
-        if key.is_empty() { vec![] } else { key.split('>').map(String::from).collect() }
+        if key.is_empty() { vec![] } else { key.split(PATH_SEP).map(String::from).collect() }
     }
 
     fn write_group(
@@ -211,7 +213,7 @@ pub fn export_bookmarks_html(data: &crate::data::AppData) -> String {
         path: &[String],
         depth: usize,
     ) {
-        let key = path.join(">");
+        let key = path.join(PATH_SEP);
         if let Some(sites) = grouped.get(&key) {
             for site in sites {
                 let indent = "    ".repeat(depth + 1);
@@ -247,12 +249,13 @@ pub fn export_bookmarks_html(data: &crate::data::AppData) -> String {
 
 fn html_decode(input: &str) -> String {
     input
-        .replace("&amp;", "&")
         .replace("&lt;", "<")
         .replace("&gt;", ">")
         .replace("&quot;", "\"")
         .replace("&#39;", "'")
+        .replace("&apos;", "'")
         .replace("&nbsp;", " ")
+        .replace("&amp;", "&")
         .trim()
         .to_string()
 }
@@ -344,6 +347,31 @@ mod tests {
         assert!(html.contains("开发"));
         assert!(html.contains("前端"));
         assert!(html.contains("NETSCAPE-Bookmark-file-1"));
+    }
+
+    #[test]
+    fn html_decode_does_not_double_decode() {
+        assert_eq!(html_decode("&amp;lt;"), "&lt;");
+        assert_eq!(html_decode("&lt;"), "<");
+        assert_eq!(html_decode("&amp;amp;"), "&amp;");
+    }
+
+    #[test]
+    fn export_roundtrip_category_name_with_separator() {
+        let data = crate::data::AppData {
+            version: 1,
+            categories: vec![crate::data::Category { id: "c1".into(), name: "A>B".into(), children: vec![] }],
+            sites: vec![crate::data::Site {
+                id: "s1".into(), name: "S".into(), url: "https://s.dev".into(),
+                category_id: Some("c1".into()), tags: vec![], status: "ok".into(),
+                last_check: None, note: "".into(), favicon_path: None,
+                activity: Default::default(), consecutive_failures: 0, check_history: vec![], check_ignored: false
+            }],
+            recycle_bin: vec![], tags: vec![], tag_colors: Default::default(),
+        };
+        let html = export_bookmarks_html(&data);
+        let parsed = parse_bookmarks_html(&html).unwrap();
+        assert_eq!(parsed.sites[0].category_path, vec!["A>B"]);
     }
 
     #[test]
