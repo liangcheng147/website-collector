@@ -229,17 +229,25 @@ async function saveBatch() {
     created.push(site)
   }
   await store.refreshTags()
-  if (store.saveError) { validationMsg.value = '保存失败，请重试'; return }
+  if (store.saveError) {
+    // 写入失败时回滚本批内存记录，避免重试时重复添加。
+    const ids = new Set(created.map(s => s.id))
+    store.data.sites = store.data.sites.filter(s => !ids.has(s.id))
+    validationMsg.value = '保存失败，请重试'
+    return
+  }
   store.flash('已添加 ' + created.length + ' 条')
   void enrichBatch(created)
   finish()
 }
 
 async function enrichBatch(created: Site[]) {
+  const dataRef = store.data
   const limit = Math.max(1, Math.min(5, Number(store.settings.concurrency) || 1))
   let idx = 0
   const worker = async () => {
     while (idx < created.length) {
+      if (store.data !== dataRef) return
       const site = created[idx++]
       const current = store.data.sites.find(s => s.id === site.id && s.url === site.url)
       if (!current) continue
@@ -247,23 +255,24 @@ async function enrichBatch(created: Site[]) {
         try {
           const title = await api.fetchSiteTitle(current.url)
           const still = store.data.sites.find(s => s.id === current.id && s.url === current.url)
-          if (still && title && (!still.name || still.name === new URL(still.url).hostname)) {
+          if (still && store.data === dataRef && title && (!still.name || still.name === new URL(still.url).hostname)) {
             still.name = title
             still.updatedAt = new Date().toISOString()
           }
         } catch { /* keep domain */ }
       }
-      if (autoIcon.value && store.settings.autoFetchFavicon && !current.faviconPath) {
+      const latest = store.data.sites.find(s => s.id === site.id && s.url === site.url)
+      if (autoIcon.value && store.settings.autoFetchFavicon && latest && !latest.faviconPath) {
         try {
-          const result = await api.fetchFavicon(current.url)
-          const still = store.data.sites.find(s => s.id === current.id && s.url === current.url)
-          if (still && result?.faviconPath) still.faviconPath = result.faviconPath
+          const result = await api.fetchFavicon(latest.url)
+          const still = store.data.sites.find(s => s.id === latest.id && s.url === latest.url)
+          if (still && store.data === dataRef && !still.faviconPath && result?.faviconPath) still.faviconPath = result.faviconPath
         } catch { /* optional */ }
       }
     }
   }
   await Promise.all(Array.from({ length: Math.min(limit, created.length) }, () => worker()))
-  await store.persist()
+  if (store.data === dataRef) await store.persist()
 }
 
 const NEW_CAT = '__new_cat__'

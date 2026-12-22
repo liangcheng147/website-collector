@@ -554,6 +554,57 @@ describe('AddEditModal', () => {
     expect(preview.textContent).toContain('无效 1 条')
   })
 
+  it('writes a batch once and skips duplicates', async () => {
+    const store = useAppStore()
+    store.data = {
+      version: 1,
+      categories: [],
+      sites: [{ id: '1', name: 'Lib', url: 'https://lib.dev', categoryId: null, tags: [], status: 'ok', lastCheck: null, note: '' }],
+      recycleBin: [],
+      tags: [],
+    }
+    fetchSiteTitleMock.mockReturnValue(new Promise(() => { /* keep enrichment pending */ }))
+    mount(AddEditModal, { props: { initialBatch: true, initialClipboard: 'https://a.dev\nhttps://b.dev\nhttps://lib.dev' } })
+    await nextTick()
+    saveBtn().click()
+    await flushPromises()
+    expect(store.data.sites).toHaveLength(3)
+    expect(saveDataMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('rolls back a failed batch so retry does not duplicate', async () => {
+    const store = useAppStore()
+    store.data = { version: 1, categories: [], sites: [], recycleBin: [], tags: [] }
+    saveDataMock.mockRejectedValueOnce(new Error('disk'))
+    mount(AddEditModal, { props: { initialBatch: true, initialClipboard: 'https://a.dev\nhttps://b.dev' } })
+    await nextTick()
+    saveBtn().click()
+    await flushPromises()
+    expect(store.saveError).toContain('disk')
+    expect(store.data.sites).toHaveLength(0)
+    expect(document.body.textContent).toContain('保存失败')
+    saveBtn().click()
+    await flushPromises()
+    expect(store.data.sites).toHaveLength(2)
+    expect(store.data.sites.map(s => s.url)).toEqual(['https://a.dev', 'https://b.dev'])
+  })
+
+  it('does not overwrite a name edited after batch save', async () => {
+    const store = useAppStore()
+    store.data = { version: 1, categories: [], sites: [], recycleBin: [], tags: [] }
+    let resolveTitle!: (value: string) => void
+    fetchSiteTitleMock.mockReturnValue(new Promise((resolve) => { resolveTitle = resolve }))
+    mount(AddEditModal, { props: { initialBatch: true, initialClipboard: 'https://a.dev' } })
+    await nextTick()
+    saveBtn().click()
+    await flushPromises()
+    const site = store.data.sites[0]
+    await store.updateSite(site.id, { name: 'Mine' })
+    resolveTitle('Fetched Title')
+    await flushPromises()
+    expect(store.data.sites[0].name).toBe('Mine')
+  })
+
   it('prefills a single clipboard URL without opening batch mode', async () => {
     const store = useAppStore()
     store.data = { version: 1, categories: [], sites: [], recycleBin: [], tags: [] }
