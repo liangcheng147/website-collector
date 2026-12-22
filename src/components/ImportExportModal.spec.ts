@@ -6,9 +6,10 @@ import { mount, flushPromises } from '@vue/test-utils'
 import { useAppStore } from '../store/app'
 import ImportExportModal from './ImportExportModal.vue'
 
-const { openMock, saveMock, previewCsvMock, createBackupMock, saveDataMock, exportCsvMock, exportSelectedMock, exportJsonMock, exportHtmlMock } = vi.hoisted(() => ({
+const { openMock, saveMock, previewImportMock, previewCsvMock, createBackupMock, saveDataMock, exportCsvMock, exportSelectedMock, exportJsonMock, exportHtmlMock } = vi.hoisted(() => ({
   openMock: vi.fn(),
   saveMock: vi.fn(),
+  previewImportMock: vi.fn(),
   previewCsvMock: vi.fn(),
   createBackupMock: vi.fn(),
   saveDataMock: vi.fn(),
@@ -19,7 +20,7 @@ const { openMock, saveMock, previewCsvMock, createBackupMock, saveDataMock, expo
 }))
 vi.mock('@tauri-apps/plugin-dialog', () => ({ open: openMock, save: saveMock }))
 vi.mock('../api', () => ({
-  previewImport: vi.fn(),
+  previewImport: previewImportMock,
   previewCsvImport: previewCsvMock,
   createBackup: createBackupMock,
   saveData: saveDataMock,
@@ -40,6 +41,7 @@ describe('ImportExportModal', () => {
     document.body.innerHTML = ''
     openMock.mockReset().mockResolvedValue('C:/test.csv')
     saveMock.mockReset().mockResolvedValue('C:/out.csv')
+    previewImportMock.mockReset()
     previewCsvMock.mockReset().mockResolvedValue({
       rows: [
         { id: 'csv_1', sourceLine: 2, name: 'A', url: 'https://a.dev', category: '开发/前端', tags: ['框架'], note: '备注', starred: true, valid: true, duplicate: false, duplicateKind: null, error: null },
@@ -87,6 +89,8 @@ describe('ImportExportModal', () => {
     expect(previewCsvMock).toHaveBeenCalledWith('C:/test.csv')
     expect(document.body.querySelector('[data-testid="csv-table"]')).not.toBeNull()
     expect(document.body.textContent).toContain('共 2 条')
+    expect(document.body.textContent).toContain('导入前 0 条')
+    expect(document.body.textContent).toContain('预计导入后 2 条')
     actionButton('确认导入')!.click()
     await flushPromises()
     expect(createBackupMock).toHaveBeenCalledTimes(1)
@@ -157,5 +161,38 @@ describe('ImportExportModal', () => {
     expect(document.body.querySelector('[data-testid="csv-table"]')).not.toBeNull()
     expect(document.body.textContent).toContain('名称 ← 名称')
     expect(document.body.textContent).toContain('网址 ← 网址')
+  })
+
+  it('keeps preview selection by stable id while searching', async () => {
+    previewImportMock.mockResolvedValue({
+      data: { version: 1, categories: [], sites: [], recycleBin: [], tags: [] },
+      added: 2, conflicts: 0, duplicates: 0, invalid: 0,
+      source: 'md', targetVersion: 1,
+      rows: [
+        { id: 'm1', source: 'md', sourceLine: null, name: 'Alpha', url: 'https://alpha.dev', category: '开发/前端', tags: [], note: '', starred: false, valid: true, duplicate: false, conflict: false, error: null },
+        { id: 'm2', source: 'md', sourceLine: 2, name: 'Beta', url: 'https://beta.dev', category: '生活', tags: [], note: '', starred: true, valid: true, duplicate: true, conflict: false, error: '文件内重复' },
+      ],
+    })
+    openMock.mockResolvedValue('C:/test.md')
+    await mountModal()
+    actionButton('导入 MD')!.click()
+    await flushPromises()
+    expect(document.body.querySelector('[data-testid="preview-table"]')).not.toBeNull()
+    expect(document.body.textContent).toContain('导入前 0 条')
+    expect(document.body.textContent).toContain('预计导入后 1 条')
+    const search = document.body.querySelector('[data-testid="preview-search"] input') as HTMLInputElement
+    search.value = 'Beta'
+    search.dispatchEvent(new Event('input'))
+    await nextTick()
+    expect(document.body.querySelectorAll('[data-testid="preview-table"] tbody tr')).toHaveLength(1)
+    expect(document.body.textContent).toContain('已选 1')
+    const search2 = document.body.querySelector('[data-testid="preview-search"] input') as HTMLInputElement
+    search2.value = ''
+    search2.dispatchEvent(new Event('input'))
+    await nextTick()
+    expect(document.body.querySelectorAll('[data-testid="preview-table"] tbody tr')).toHaveLength(2)
+    const boxes = document.body.querySelectorAll<HTMLElement>('[data-testid="preview-table"] .n-checkbox')
+    expect(boxes[1].classList.contains('n-checkbox--checked')).toBe(true)
+    expect(boxes[2].classList.contains('n-checkbox--checked')).toBe(false)
   })
 })

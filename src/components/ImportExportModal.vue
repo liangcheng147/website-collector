@@ -69,6 +69,45 @@ const csvMapping = computed(() => {
   return `名称 ← ${find(['名称', 'name'])} · 网址 ← ${find(['网址', '链接', 'url', 'link'])} · 分类 ← ${find(['分类', 'category', '分类路径'])} · 标签 ← ${find(['标签', 'tags'])} · 备注 ← ${find(['备注', 'note'])} · 星标 ← ${find(['星标', 'starred', 'star'])}`
 })
 
+const previewRows = computed(() => preview.value?.rows ?? [])
+const previewSearch = ref('')
+const previewSelected = ref<Set<string>>(new Set())
+const previewFiltered = computed(() => {
+  const q = previewSearch.value.trim().toLowerCase()
+  return previewRows.value.filter(r => !q || r.name.toLowerCase().includes(q) || r.url.toLowerCase().includes(q) || r.category.toLowerCase().includes(q))
+})
+const previewCounts = computed(() => ({
+  total: previewRows.value.length,
+  valid: previewRows.value.filter(r => r.valid).length,
+  duplicate: previewRows.value.filter(r => r.duplicate).length,
+  conflict: previewRows.value.filter(r => r.conflict).length,
+  invalid: previewRows.value.filter(r => !r.valid).length,
+  selected: previewRows.value.filter(r => previewSelected.value.has(r.id)).length,
+}))
+const previewAllSelected = computed(() => previewFiltered.value.length > 0 && previewFiltered.value.every(r => previewSelected.value.has(r.id)))
+const previewSomeSelected = computed(() => previewSelected.value.size > 0 && !previewAllSelected.value)
+const previewAfterCount = computed(() => {
+  if (!preview.value) return store.data.sites.length
+  const selected = previewRows.value.filter(r => previewSelected.value.has(r.id) && r.valid)
+  if (replace.value) return selected.length
+  const existing = new Set(store.data.sites.map(s => s.url))
+  return store.data.sites.length + selected.filter(r => !r.conflict && !existing.has(r.url)).length
+})
+const csvAfterCount = computed(() => csvRows.value.length ? buildCsvData().sites.length : store.data.sites.length)
+
+function togglePreview(id: string) {
+  const next = new Set(previewSelected.value)
+  if (next.has(id)) next.delete(id)
+  else next.add(id)
+  previewSelected.value = next
+}
+function toggleAllPreview() {
+  const next = new Set(previewSelected.value)
+  if (previewAllSelected.value) previewFiltered.value.forEach(r => next.delete(r.id))
+  else previewFiltered.value.forEach(r => next.add(r.id))
+  previewSelected.value = next
+}
+
 function toggleCsv(id: string) {
   const next = new Set(csvSelected.value)
   if (next.has(id)) next.delete(id)
@@ -104,6 +143,10 @@ async function loadFile(path: string, format: 'json' | 'md' | 'html' | 'csv') {
   replace.value = format === 'json' || (format === 'md' && mode.value === 'overwrite')
   overwriteConfirmed.value = false
   preview.value = await api.previewImport(path, format, replace.value)
+  previewSelected.value = new Set(preview.value.rows
+    .filter(r => r.valid && (replace.value || (!r.duplicate && !r.conflict)))
+    .map(r => r.id))
+  previewSearch.value = ''
 }
 
 async function pick(format: 'json' | 'md' | 'html' | 'csv') {
@@ -358,24 +401,51 @@ function openDataDir() { void api.openDataDir() }
             <label>目标分类</label>
             <n-select v-model:value="csvTargetCategory" size="small" :options="categoryOptions" />
           </div>
+          <p class="muted" data-testid="csv-counts">导入前 {{ store.data.sites.length }} 条 · 预计导入后 {{ csvAfterCount }} 条</p>
           <n-space>
-            <n-button @click="csvRows = []; csvSelected = new Set()">返回</n-button>
+            <n-button @click="csvRows = []; csvSelected = new Set(); csvHeaders = []">返回</n-button>
             <n-button type="primary" :loading="busy" data-testid="csv-import-confirm" @click="applyCsvImport">确认导入</n-button>
           </n-space>
         </template>
 
-        <template v-else-if="preview">
-          <strong>导入预览 · {{ replace ? '覆盖' : '合并' }}</strong>
-          <p>新增 {{ preview.added }} · 与现有网址冲突 {{ preview.conflicts }} · 文件内重复 {{ preview.duplicates }} · 无效 {{ preview.invalid }}</p>
+        <template v-else-if="preview && preview.rows.length">
+          <div class="csv-head">
+            <strong>导入预览 · {{ replace ? '覆盖' : '合并' }}</strong>
+            <span>共 {{ previewCounts.total }} 条 · 可导入 {{ previewCounts.valid }} · 文件内重复 {{ previewCounts.duplicate }} · 库内冲突 {{ previewCounts.conflict }} · 无效 {{ previewCounts.invalid }} · 已选 {{ previewCounts.selected }}</span>
+          </div>
+          <n-input v-model:value="previewSearch" size="small" placeholder="搜索名称、网址或分类" data-testid="preview-search" />
+          <div class="csv-table-wrap">
+            <table class="csv-table" data-testid="preview-table">
+              <thead><tr>
+                <th><n-checkbox :checked="previewAllSelected" :indeterminate="previewSomeSelected" @update:checked="toggleAllPreview" /></th>
+                <th>名称</th><th>网址</th><th>分类</th><th>状态</th>
+              </tr></thead>
+              <tbody>
+                <tr v-for="row in previewFiltered" :key="row.id" :class="{ 'row-invalid': !row.valid, 'row-duplicate': row.duplicate || row.conflict }">
+                  <td><n-checkbox :checked="previewSelected.has(row.id)" @update:checked="togglePreview(row.id)" /></td>
+                  <td>{{ row.name }}</td>
+                  <td class="mono">{{ row.url }}</td>
+                  <td>{{ row.category || '—' }}</td>
+                  <td>{{ !row.valid ? '无效' : row.duplicate ? '文件内重复' : row.conflict ? '库内冲突' : '可导入' }}</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <p class="muted" data-testid="preview-counts">导入前 {{ store.data.sites.length }} 条 · 预计导入后 {{ previewAfterCount }} 条</p>
           <n-alert type="warning" :bordered="false">
             {{ replace ? '覆盖会替换当前收藏和回收站。JSON 备份保留原始记录。' : '同网址更新名称和分类，保留原备注并合并标签。' }}
-            确认前共 {{ store.data.sites.length }} 条，确认后 {{ preview.data.sites.length }} 条。保存前自动备份。
+            保存前自动备份。
           </n-alert>
           <n-checkbox v-if="replace" v-model:checked="overwriteConfirmed" data-testid="overwrite-confirm">我确认覆盖当前收藏和回收站</n-checkbox>
           <n-space>
             <n-button :disabled="busy" @click="preview = null">返回</n-button>
             <n-button :loading="busy" :type="replace ? 'error' : 'primary'" data-testid="import-confirm" @click="applyImport">确认{{ replace ? '覆盖' : '合并' }}</n-button>
           </n-space>
+        </template>
+
+        <template v-else-if="preview">
+          <n-alert type="warning" :bordered="false">没有可预览的逐条记录。</n-alert>
+          <n-space><n-button :disabled="busy" @click="preview = null">返回</n-button></n-space>
         </template>
 
         <template v-else>
