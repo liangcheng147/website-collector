@@ -527,6 +527,33 @@ describe('AddEditModal', () => {
     expect(textarea.value).toContain('https://a.dev')
   })
 
+  it('parses mixed text, explicit names, in-file and library duplicates and invalid rows', async () => {
+    const store = useAppStore()
+    store.data = {
+      version: 1,
+      categories: [],
+      sites: [{ id: '1', name: 'Lib', url: 'https://lib.dev', categoryId: null, tags: [], status: 'ok', lastCheck: null, note: '' }],
+      recycleBin: [],
+      tags: [],
+    }
+    mount(AddEditModal, { props: { initialBatch: true } })
+    await nextTick()
+    const textarea = document.body.querySelector('[data-testid="batch-input"] textarea') as HTMLTextAreaElement
+    textarea.value = [
+      'see [A](https://a.dev) and https://b.dev',
+      '[Lib](lib.dev)',
+      'https://a.dev',
+      '坏链接 not-a-url https://',
+      'C|https://c.dev',
+    ].join('\n')
+    textarea.dispatchEvent(new Event('input'))
+    await nextTick()
+    const preview = document.body.querySelector('[data-testid="batch-preview"]') as HTMLElement
+    expect(preview.textContent).toContain('可添加 3 条')
+    expect(preview.textContent).toContain('重复 2 条')
+    expect(preview.textContent).toContain('无效 1 条')
+  })
+
   it('prefills a single clipboard URL without opening batch mode', async () => {
     const store = useAppStore()
     store.data = { version: 1, categories: [], sites: [], recycleBin: [], tags: [] }

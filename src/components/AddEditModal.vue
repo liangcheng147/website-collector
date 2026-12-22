@@ -161,17 +161,28 @@ function finish() {
 }
 
 interface BatchRow { name: string; url: string; valid: boolean; duplicate: boolean; reason?: string }
+
+function isUrlCandidate(token: string): boolean {
+  if (/^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//i.test(token)) return true
+  if (/^localhost(:\d+)?(\/|$)/i.test(token)) return true
+  if (/^\d+\.\d+\.\d+\.\d+(:\d+)?(\/|$)/.test(token)) return true
+  if (token.startsWith('[')) return true
+  return token.includes('.')
+}
+
 const batchRows = computed(() => {
   const known = new Set(store.data.sites.map(s => urlKeys(s.url).exact))
   const rows: BatchRow[] = []
   const tokens: { name?: string; url: string }[] = []
   for (const line of batchInput.value.split(/\r?\n/)) {
-    const md = [...line.matchAll(/\[([^\]]*)\]\((https?:\/\/[^)]+)\)/g)]
+    let rest = line
+    const md = [...line.matchAll(/\[([^\]]*)\]\(([^)\s]+)\)/g)]
     if (md.length) {
       for (const m of md) tokens.push({ name: m[1].trim(), url: m[2].trim() })
-      continue
+      rest = line.replace(/\[[^\]]*\]\([^)\s]+\)/g, ' ')
     }
-    for (const part of line.split(/\s+/).filter(Boolean)) {
+    for (const part of rest.split(/\s+/).filter(Boolean)) {
+      if (!isUrlCandidate(part)) continue
       const pipe = part.indexOf('|')
       if (pipe > 0) tokens.push({ name: part.slice(0, pipe).trim(), url: part.slice(pipe + 1).trim() })
       else tokens.push({ url: part })
