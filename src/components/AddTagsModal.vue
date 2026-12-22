@@ -23,7 +23,7 @@ function confirm() {
     :close-on-esc="true"
     :trap-focus="true"
     :auto-focus="true"
-    :style="{ width: 'min(520px, 92%)' }"
+    :style="{ width: 'min(440px, 92%)' }"
     data-testid="modal-add-tags"
     @update:show="emit('close')"
   >

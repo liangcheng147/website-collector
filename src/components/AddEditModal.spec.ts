@@ -551,7 +551,7 @@ describe('AddEditModal', () => {
     const preview = document.body.querySelector('[data-testid="batch-preview"]') as HTMLElement
     expect(preview.textContent).toContain('可添加 3 条')
     expect(preview.textContent).toContain('重复 2 条')
-    expect(preview.textContent).toContain('无效 1 条')
+    expect(preview.textContent).toContain('无效 3 条')
   })
 
   it('writes a batch once and skips duplicates', async () => {
@@ -847,5 +847,38 @@ describe('AddEditModal', () => {
     const modal = w.findComponent({ name: 'AddCategoryModal' })
     expect(modal.exists()).toBe(true)
     expect(modal.props('parentId')).toBe('c1')
+  })
+
+  it('does not save on Enter while composing', async () => {
+    const store = useAppStore()
+    store.data = { version: 1, categories: [], sites: [], recycleBin: [], tags: [] }
+    mount(AddEditModal)
+    await nextTick()
+    setValue('input-name', 'A')
+    setValue('input-url', 'https://a.dev')
+    await nextTick()
+    input('input-url').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', isComposing: true, bubbles: true }))
+    await nextTick()
+    expect(store.data.sites).toHaveLength(0)
+  })
+
+  it('allows newline in the note and saves on Ctrl+Enter', async () => {
+    const store = useAppStore()
+    store.data = { version: 1, categories: [], sites: [], recycleBin: [], tags: [] }
+    mount(AddEditModal)
+    await nextTick()
+    setValue('input-name', 'A')
+    setValue('input-url', 'https://a.dev')
+    const note = document.body.querySelector('[data-testid="textarea-note"] textarea') as HTMLTextAreaElement
+    note.value = 'line1\nline2'
+    note.dispatchEvent(new Event('input'))
+    await nextTick()
+    note.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }))
+    await nextTick()
+    expect(store.data.sites).toHaveLength(0)
+    note.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true }))
+    await flushPromises()
+    expect(store.data.sites).toHaveLength(1)
+    expect(store.data.sites[0].note).toBe('line1\nline2')
   })
 })

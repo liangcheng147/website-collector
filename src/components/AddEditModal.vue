@@ -177,12 +177,13 @@ const batchRows = computed(() => {
   for (const line of batchInput.value.split(/\r?\n/)) {
     let rest = line
     const md = [...line.matchAll(/\[([^\]]*)\]\(([^)\s]+)\)/g)]
-    if (md.length) {
+    const hasMd = md.length > 0
+    if (hasMd) {
       for (const m of md) tokens.push({ name: m[1].trim(), url: m[2].trim() })
       rest = line.replace(/\[[^\]]*\]\([^)\s]+\)/g, ' ')
     }
     for (const part of rest.split(/\s+/).filter(Boolean)) {
-      if (!isUrlCandidate(part)) continue
+      if (hasMd && !isUrlCandidate(part)) continue
       const pipe = part.indexOf('|')
       if (pipe > 0) tokens.push({ name: part.slice(0, pipe).trim(), url: part.slice(pipe + 1).trim() })
       else tokens.push({ url: part })
@@ -427,6 +428,12 @@ function onUrlBlur() {
   if (autoIcon.value && store.settings.autoFetchFavicon) void fetchFavicon()
 }
 
+function onEnterSave(e: KeyboardEvent) {
+  if (e.isComposing || e.keyCode === 229) return
+  e.preventDefault()
+  void save()
+}
+
 function onKeydown(e: KeyboardEvent) {
   if (e.isComposing) return
   if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); void save() }
@@ -510,8 +517,8 @@ function editDuplicate() { if (duplicate.value) emit('edit-existing', duplicate.
     preset="card"
     :title="props.editing ? '编辑网站' : '添加网站'"
     to="body"
-    :mask-closable="!busy"
-    :close-on-esc="!busy"
+    :mask-closable="!busy && !showAddCat"
+    :close-on-esc="!busy && !showAddCat"
     :trap-focus="true"
     :auto-focus="false"
     :style="{ width: 'min(520px, 92%)' }"
@@ -549,7 +556,7 @@ function editDuplicate() { if (duplicate.value) emit('edit-existing', duplicate.
 
       <template v-else>
         <n-form-item label="链接" required>
-          <n-input ref="urlInput" v-model:value="url" data-testid="input-url" placeholder="https://..." @input="urlTouched = true" @paste="handlePaste" @blur="onUrlBlur" @keydown.enter.prevent="save" />
+          <n-input ref="urlInput" v-model:value="url" data-testid="input-url" placeholder="https://..." @input="urlTouched = true" @paste="handlePaste" @blur="onUrlBlur" @keydown.enter="onEnterSave" />
         </n-form-item>
         <div class="url-actions">
           <n-checkbox v-model:checked="autoName">自动获取名称</n-checkbox>
@@ -561,7 +568,7 @@ function editDuplicate() { if (duplicate.value) emit('edit-existing', duplicate.
         <n-text v-if="titleError" type="error">{{ titleError }}</n-text>
 
         <n-form-item label="名称" required>
-          <n-input v-model:value="name" data-testid="input-name" placeholder="网站名称" @keydown.enter.prevent="save" />
+          <n-input v-model:value="name" data-testid="input-name" placeholder="网站名称" @keydown.enter="onEnterSave" />
         </n-form-item>
 
         <div v-if="duplicate" class="duplicate-panel" data-testid="duplicate-panel">
@@ -579,7 +586,7 @@ function editDuplicate() { if (duplicate.value) emit('edit-existing', duplicate.
           <TagInput :model-value="tags" :available="store.data.tags" :recent="recentTags" :tag-colors="store.tagColors" @update:model-value="tags = $event" />
         </n-form-item>
         <n-form-item label="备注（200 字以内）">
-          <n-input v-model:value="note" type="textarea" data-testid="textarea-note" maxlength="200" placeholder="网站简介" @keydown.enter.prevent />
+          <n-input v-model:value="note" type="textarea" data-testid="textarea-note" maxlength="200" placeholder="网站简介" />
         </n-form-item>
         <span class="char-count">{{ note.length }}/200</span>
         <n-checkbox v-model:checked="starred" data-testid="input-star">星标收藏</n-checkbox>

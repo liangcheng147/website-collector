@@ -282,7 +282,7 @@ function askRestore(b: BackupInfo) {
     :close-on-esc="true"
     :trap-focus="true"
     :auto-focus="true"
-    :style="{ width: 'min(640px, 92%)' }"
+    :style="{ width: 'min(720px, 92%)' }"
     content-style="padding: 0"
     data-testid="modal-settings"
     @update:show="closeModal"

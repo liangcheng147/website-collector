@@ -27,7 +27,7 @@ function toggleColumn(key: string, checked: boolean) {
     :close-on-esc="true"
     :trap-focus="true"
     :auto-focus="true"
-    :style="{ width: 'min(420px, 92%)' }"
+    :style="{ width: 'min(440px, 92%)' }"
     data-testid="modal-list-settings"
     @update:show="emit('close')"
   >

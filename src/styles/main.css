@@ -651,3 +651,5 @@ html[data-theme="dark"] .tag-color-gray { --tag-fg: #c3ccd2; --tag-bg: #2a3034; 
 .history-row { display:flex; flex-wrap:wrap; gap:8px; color:var(--text-2); }
 .manage-table td.actions { overflow: visible; }
 .manage-table td.actions .icon { position: relative; z-index: 1; }
+.n-modal[role="dialog"] { max-height: 90vh; display: flex; flex-direction: column; }
+.n-modal[role="dialog"] .n-card__content { min-height: 0; overflow-y: auto; }

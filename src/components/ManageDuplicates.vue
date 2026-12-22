@@ -160,7 +160,7 @@ function markExact() {
       :close-on-esc="true"
       :trap-focus="true"
       :auto-focus="true"
-      :style="{ width: 'min(620px, 92%)' }"
+      :style="{ width: 'min(720px, 92%)' }"
       data-testid="modal-duplicate-merge"
       @update:show="mergeState = null"
     >
