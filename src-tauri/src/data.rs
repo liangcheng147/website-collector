@@ -1716,6 +1716,18 @@ assert_eq!(loaded.sites[0].name, "React");
     }
 
     #[test]
+    fn import_json_failure_preserves_original_library() {
+        let d = tmp_dir("import_fail");
+        save_data(&d, &backup_sample("A")).unwrap();
+        let before = fs::read(data_file_path(&d)).unwrap();
+        let bad = d.join("bad.json");
+        fs::write(&bad, b"{broken").unwrap();
+        assert!(import_json_from_path(&d, &bad).is_err());
+        assert_eq!(fs::read(data_file_path(&d)).unwrap(), before, "导入失败不得覆盖原库");
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
     fn save_library_refuses_when_library_is_corrupt() {
         let d = tmp_dir("corrupt_save");
         std::fs::write(data_file_path(&d), b"{broken").unwrap();
