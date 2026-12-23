@@ -189,12 +189,34 @@ pub fn repair_ids(data: &mut AppData) -> bool {
     changed
 }
 
+/// 当前受支持的数据格式版本；更高版本必须升级应用，禁止降级覆盖。
+pub const SUPPORTED_DATA_VERSION: u32 = 1;
+
+/// 读取原始 JSON 的版本号；无法解析时返回 None（由后续解析报错处理）。
+fn raw_data_version(text: &str) -> Option<u32> {
+    serde_json::from_str::<serde_json::Value>(text)
+        .ok()
+        .and_then(|v| v.get("version").and_then(|x| x.as_u64()).map(|x| x as u32))
+}
+
+fn ensure_supported_version(text: &str) -> Result<(), String> {
+    if let Some(version) = raw_data_version(text) {
+        if version > SUPPORTED_DATA_VERSION {
+            return Err(format!(
+                "收藏库版本 {version} 高于当前支持版本 {SUPPORTED_DATA_VERSION}，请升级应用；已保留原文件并停止写入"
+            ));
+        }
+    }
+    Ok(())
+}
+
 pub fn read_library(dir: &Path) -> Result<AppData, String> {
     let text = match fs::read_to_string(data_file_path(dir)) {
         Ok(text) => text,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(AppData { version: 1, ..Default::default() }),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(AppData { version: SUPPORTED_DATA_VERSION, ..Default::default() }),
         Err(e) => return Err(e.to_string()),
     };
+    ensure_supported_version(&text)?;
     let mut data: AppData = serde_json::from_str(&text).map_err(|e| format!("收藏文件无法解析，已保留原文件：{e}"))?;
     repair_ids(&mut data);
     Ok(data)
@@ -263,6 +285,10 @@ pub fn ensure_writable(dir: &Path) -> Result<(), String> {
 pub fn save_data(app_data_dir: &Path, data: &AppData) -> Result<(), String> {
     ensure_writable(app_data_dir)?;
     let path = data_file_path(app_data_dir);
+    // 目标已是未来版本时禁止降级覆盖
+    if let Ok(text) = fs::read_to_string(&path) {
+        ensure_supported_version(&text)?;
+    }
     if let Some(parent) = path.parent() { fs::create_dir_all(parent).map_err(|e| e.to_string())?; }
     let json = serde_json::to_string_pretty(data).map_err(|e| e.to_string())?;
     let tmp = path.with_extension("json.tmp");
@@ -286,6 +312,7 @@ pub fn export_json_to_path(data: &AppData, path: &Path) -> Result<(), String> {
 
 pub fn import_json_from_path(app_data_dir: &Path, path: &Path) -> Result<AppData, String> {
     let text = fs::read_to_string(path).map_err(|e| e.to_string())?;
+    ensure_supported_version(&text)?;
     let mut incoming: AppData = serde_json::from_str(&text).map_err(|e| format!("JSON 解析失败：{}", e))?;
     repair_ids(&mut incoming);
     backup_data_file(app_data_dir)?;
@@ -1048,6 +1075,7 @@ pub fn restore_backup_in(
         return Err("恢复失败：目标不在备份目录内".to_string());
     }
     let text = fs::read_to_string(&canonical_target).map_err(|e| format!("读取备份失败：{}", e))?;
+    ensure_supported_version(&text)?;
     let mut incoming: AppData = serde_json::from_str(&text).map_err(|e| format!("备份内容解析失败：{}", e))?;
     repair_ids(&mut incoming);
     let current = data_file_path(data_dir);
@@ -1368,6 +1396,45 @@ mod tests {
         });
         merge_into(&mut current, &incoming);
         assert_eq!(current.ignored_duplicate_keys, vec!["sig-a".to_string(), "sig-b".to_string()]);
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn future_version_library_is_read_only() {
+        let d = tmp_dir("future_version");
+        let future = br#"{"version":99,"categories":[],"sites":[],"recycleBin":[],"tags":[],"futureField":1}"#;
+        fs::write(data_file_path(&d), future).unwrap();
+        let err = read_library(&d).unwrap_err();
+        assert!(err.contains("高于当前支持版本"), "应提示升级：{err}");
+        let err = save_data(&d, &AppData::default()).unwrap_err();
+        assert!(err.contains("高于当前支持版本"), "应拒绝降级写入：{err}");
+        assert_eq!(fs::read(data_file_path(&d)).unwrap(), future, "未来版本原字节必须保留");
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn import_future_version_json_is_rejected() {
+        let d = tmp_dir("future_import");
+        save_data(&d, &backup_sample("A")).unwrap();
+        let before = fs::read(data_file_path(&d)).unwrap();
+        let future = d.join("future.json");
+        fs::write(&future, br#"{"version":99,"categories":[],"sites":[],"recycleBin":[],"tags":[]}"#).unwrap();
+        assert!(import_json_from_path(&d, &future).is_err());
+        assert_eq!(fs::read(data_file_path(&d)).unwrap(), before, "未来版本导入不得覆盖原库");
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn restore_future_version_backup_is_rejected() {
+        let d = tmp_dir("future_restore");
+        save_data(&d, &backup_sample("A")).unwrap();
+        let before = fs::read(data_file_path(&d)).unwrap();
+        let root = d.join(BACKUP_DIR_NAME);
+        fs::create_dir_all(&root).unwrap();
+        let backup = root.join("backup-20260101-000000-000.json");
+        fs::write(&backup, br#"{"version":99,"categories":[],"sites":[],"recycleBin":[],"tags":[]}"#).unwrap();
+        assert!(restore_backup(&d, &backup).is_err());
+        assert_eq!(fs::read(data_file_path(&d)).unwrap(), before, "未来版本备份不得覆盖原库");
         let _ = fs::remove_dir_all(&d);
     }
 

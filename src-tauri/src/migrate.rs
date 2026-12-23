@@ -838,6 +838,16 @@ pub fn inspect_migration_package(path: &Path) -> Result<MigrationPackagePreview,
         return Err(format!("不支持的数据版本：{data_version}"));
     }
     let library_bytes = library.ok_or_else(|| "迁移包缺少 data/websites.json".to_string())?;
+    let library_version = serde_json::from_slice::<serde_json::Value>(&library_bytes)
+        .ok()
+        .and_then(|v| v.get("version").and_then(|x| x.as_u64()).map(|x| x as u32))
+        .unwrap_or(0);
+    if library_version > crate::data::SUPPORTED_DATA_VERSION {
+        return Err(format!(
+            "迁移包收藏库版本 {library_version} 高于当前支持版本 {}，请升级应用",
+            crate::data::SUPPORTED_DATA_VERSION
+        ));
+    }
     let mut library_data: crate::data::AppData = serde_json::from_slice(&library_bytes)
         .map_err(|e| format!("迁移包收藏库无法解析：{e}"))?;
     crate::data::repair_ids(&mut library_data);
@@ -903,9 +913,18 @@ pub fn apply_migration_package(
     }
     // 2. 源库与当前库
     let extracted = temp_dir.join("data").join("websites.json");
-    let mut incoming: crate::data::AppData = serde_json::from_slice(
-        &fs::read(&extracted).map_err(|e| format!("读取迁移包失败：{e}"))?,
-    )
+    let incoming_bytes = fs::read(&extracted).map_err(|e| format!("读取迁移包失败：{e}"))?;
+    let incoming_version = serde_json::from_slice::<serde_json::Value>(&incoming_bytes)
+        .ok()
+        .and_then(|v| v.get("version").and_then(|x| x.as_u64()).map(|x| x as u32))
+        .unwrap_or(0);
+    if incoming_version > crate::data::SUPPORTED_DATA_VERSION {
+        return Err(format!(
+            "迁移包收藏库版本 {incoming_version} 高于当前支持版本 {}，请升级应用；已停止写入",
+            crate::data::SUPPORTED_DATA_VERSION
+        ));
+    }
+    let mut incoming: crate::data::AppData = serde_json::from_slice(&incoming_bytes)
     .map_err(|e| format!("迁移包收藏库无法解析：{e}"))?;
     crate::data::repair_ids(&mut incoming);
     let library_path = data::data_file_path(data_dir);
@@ -1343,6 +1362,24 @@ mod tests {
         fs::write(pkg.join("manifest.json"), r#"{"format":"website-collector-migration","dataVersion":99}"#).unwrap();
         assert!(apply_migration_package(&data, &app, &pkg).is_err());
         assert_eq!(fs::read(data.join("websites.json")).unwrap(), before);
+        let _ = fs::remove_dir_all(&data);
+        let _ = fs::remove_dir_all(&app);
+        let _ = fs::remove_dir_all(&pkg);
+    }
+
+    #[test]
+    fn migration_package_rejects_future_library_version() {
+        let data = tmp_dir("pkg_future_data");
+        let app = tmp_dir("pkg_future_app");
+        let pkg = tmp_dir("pkg_future_pkg");
+        write_library_prefixed(&data, "b", 1);
+        let before = fs::read(data.join("websites.json")).unwrap();
+        fs::create_dir_all(pkg.join("data")).unwrap();
+        fs::write(pkg.join("data/websites.json"), br#"{"version":99,"categories":[],"sites":[],"recycleBin":[],"tags":[]}"#).unwrap();
+        fs::write(pkg.join("manifest.json"), r#"{"format":"website-collector-migration","dataVersion":1}"#).unwrap();
+        let err = apply_migration_package(&data, &app, &pkg).unwrap_err();
+        assert!(err.contains("高于当前支持版本"), "未来版本必须拒绝：{err}");
+        assert_eq!(fs::read(data.join("websites.json")).unwrap(), before, "未来版本不得覆盖原库");
         let _ = fs::remove_dir_all(&data);
         let _ = fs::remove_dir_all(&app);
         let _ = fs::remove_dir_all(&pkg);
