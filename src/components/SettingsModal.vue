@@ -17,7 +17,7 @@ import { resetTableLayout } from '../composables/useTableLayout'
 import { resetSidebarWidth } from '../composables/useSidebarResize'
 import { SEARCH_HISTORY_CLEARED_EVENT } from '../store/settings'
 import appIcon from '../../src-tauri/icons/128x128.png'
-import type { BackupInfo, CheckScope, Settings } from '../types'
+import type { BackupInfo, CheckScope, Settings, DataUsage } from '../types'
 const emit = defineEmits(['close'])
 const store = useAppStore()
 const dialog = useDialog()
@@ -63,6 +63,7 @@ onMounted(async () => {
   filePath.value = await api.getDataFilePath()
   appVersion.value = await getVersion()
   void store.refreshLocation().catch(() => {})
+  void refreshUsage()
   await refreshBackups()
   void api.isAutostartEnabled().then(v => { autoStart.value = v }).catch(() => {})
   void api.isTrayAvailable().then(v => { trayAvailable.value = v }).catch(() => {})
@@ -399,6 +400,77 @@ async function openDir() {
   try { await api.openDataDir(); msg.value = '已打开数据目录' } catch (e) { msg.value = '打开失败：' + e }
 }
 const dataDirBusy = ref(false)
+const backupDirBusy = ref(false)
+const usage = ref<DataUsage | null>(null)
+const MODE_LABEL: Record<'standard' | 'portable' | 'custom', string> = {
+  standard: '标准目录（系统用户目录）',
+  portable: '便携目录（软件旁 data/）',
+  custom: '自定义目录',
+}
+function modeLabel(mode: 'standard' | 'portable' | 'custom'): string {
+  return MODE_LABEL[mode] ?? mode
+}
+async function refreshUsage() {
+  try {
+    usage.value = await api.getDataUsage()
+  } catch {
+    usage.value = null
+  }
+}
+async function copyDataPath() {
+  try {
+    await navigator.clipboard.writeText(filePath.value)
+    msg.value = '已复制数据文件路径'
+  } catch (e) {
+    msg.value = '复制失败：' + e
+  }
+}
+async function resetDataDir() {
+  dataDirBusy.value = true
+  try {
+    await store.chooseDataDir('standard', null)
+    msg.value = '已恢复标准目录'
+  } catch (e) {
+    msg.value = '恢复默认失败：' + e
+  } finally {
+    dataDirBusy.value = false
+  }
+}
+async function chooseBackupDir() {
+  try {
+    const { open } = await import('@tauri-apps/plugin-dialog')
+    const path = await open({ directory: true })
+    if (!path) return
+    backupDirBusy.value = true
+    usage.value = await api.setBackupDir(String(path))
+    await refreshBackups()
+    msg.value = '已更改备份目录'
+  } catch (e) {
+    msg.value = '更改备份目录失败：' + e
+  } finally {
+    backupDirBusy.value = false
+  }
+}
+async function resetBackupDir() {
+  backupDirBusy.value = true
+  try {
+    usage.value = await api.setBackupDir(null)
+    await refreshBackups()
+    msg.value = '已恢复默认备份目录'
+  } catch (e) {
+    msg.value = '恢复默认备份目录失败：' + e
+  } finally {
+    backupDirBusy.value = false
+  }
+}
+async function openBackupDir() {
+  try {
+    await api.openBackupDir()
+    msg.value = '已打开备份目录'
+  } catch (e) {
+    msg.value = '打开备份目录失败：' + e
+  }
+}
 async function onModeChange(mode: 'standard' | 'portable' | 'custom') {
   if (mode === 'custom') { await chooseCustomDir(); return }
   dataDirBusy.value = true
@@ -1156,9 +1228,18 @@ function askRestore(b: BackupInfo) {
           <div class="settings-group">
             <n-text class="group-title" depth="1">数据文件</n-text>
             <div class="path-row">
-              <n-input :value="filePath" readonly />
-              <n-button @click="openDir">打开数据目录</n-button>
+              <n-input :value="filePath" readonly data-testid="data-dir-path" />
+              <n-button size="small" data-testid="data-dir-open" @click="openDir">打开</n-button>
+              <n-button size="small" data-testid="data-dir-copy" @click="copyDataPath">复制路径</n-button>
+              <n-button size="small" data-testid="data-dir-change" :disabled="dataDirBusy" @click="chooseCustomDir">更改</n-button>
+              <n-button size="small" quaternary data-testid="data-dir-default" :disabled="dataDirBusy" @click="resetDataDir">恢复默认</n-button>
             </div>
+            <n-text class="mode-line" depth="2" data-testid="data-dir-mode-label">当前模式：{{ modeLabel(store.location.mode) }}</n-text>
+            <n-text class="mode-line" depth="3" data-testid="data-usage">
+              占用：收藏库 {{ formatSize(usage?.dataBytes ?? 0) }}（{{ usage?.dataFiles ?? 0 }} 个文件）
+              · 备份 {{ formatSize(usage?.backupBytes ?? 0) }}（{{ usage?.backupFiles ?? 0 }} 份）
+              · 合计 {{ formatSize(usage?.totalBytes ?? 0) }}
+            </n-text>
             <div class="mode-row">
               <n-radio-group
                 :value="store.location.mode"
@@ -1193,8 +1274,18 @@ function askRestore(b: BackupInfo) {
           <n-text v-if="msg" class="group-hint" depth="3">{{ msg }}</n-text>
           <div class="settings-group">
             <n-text class="group-title" depth="1">本地备份</n-text>
+            <n-text class="group-hint" depth="3" data-testid="backup-dir-line">
+              备份目录：<code>{{ usage?.backupDir || filePath }}</code>
+              <template v-if="usage?.backupIsCustom">（自定义，独立于活动数据目录）</template>
+            </n-text>
+            <div class="backup-dir-actions">
+              <n-button size="small" data-testid="backup-dir-pick" :disabled="backupDirBusy" @click="chooseBackupDir">更改备份目录</n-button>
+              <n-button size="small" quaternary data-testid="backup-dir-open" @click="openBackupDir">打开备份目录</n-button>
+              <n-button size="small" quaternary data-testid="backup-dir-default" :disabled="backupDirBusy" @click="resetBackupDir">恢复默认</n-button>
+            </div>
             <n-text class="group-hint" depth="3">
-              备份保存在数据目录的 <code>backups/</code>，仅保留最近 {{ MAX_LOCAL_BACKUPS }} 份，超出自动删除最旧的一份。
+              备份保存在生效备份目录，仅保留最近 {{ MAX_LOCAL_BACKUPS }} 份，超出自动删除最旧的一份。
+              可把备份目录设到网盘或移动盘；活动收藏库本身不建议直接放在同步目录，避免与云同步冲突。
             </n-text>
             <n-text>每天首次修改已有收藏库前备份（UTC），保留 2 至 100 份</n-text>
             <div class="slider-row" @keyup="commitSlider('backupLimit')">
@@ -1474,6 +1565,8 @@ function askRestore(b: BackupInfo) {
 .path-row .n-input { flex: 1; min-width: 0; width: auto; }
 .path-row .n-button { flex: none; }
 .mode-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.mode-line { display: block; }
+.backup-dir-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .candidate-list { display: flex; flex-direction: column; gap: 4px; }
 .candidate-row { display: flex; align-items: center; gap: 8px; font-size: 12px; min-width: 0; }
 .candidate-row code { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

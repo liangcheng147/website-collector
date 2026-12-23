@@ -30,6 +30,9 @@ const isTrayAvailableMock = vi.fn()
 const refreshTrayMenuMock = vi.fn()
 const setGlobalShortcutMock = vi.fn()
 const isGlobalShortcutRegisteredMock = vi.fn()
+const getDataUsageMock = vi.fn()
+const setBackupDirMock = vi.fn()
+const openBackupDirMock = vi.fn()
 
 vi.mock('../api', () => ({
   getDataFilePath: () => getDataFilePathMock(),
@@ -46,6 +49,9 @@ vi.mock('../api', () => ({
   refreshTrayMenu: () => refreshTrayMenuMock(),
   setGlobalShortcut: (...args: unknown[]) => setGlobalShortcutMock(...args),
   isGlobalShortcutRegistered: () => isGlobalShortcutRegisteredMock(),
+  getDataUsage: () => getDataUsageMock(),
+  setBackupDir: (...args: unknown[]) => setBackupDirMock(...args),
+  openBackupDir: () => openBackupDirMock(),
 }))
 vi.mock('../updater', () => ({
   checkForUpdate: () => checkForUpdateMock(),
@@ -98,6 +104,25 @@ describe('SettingsModal', () => {
     refreshTrayMenuMock.mockReset().mockResolvedValue(undefined)
     setGlobalShortcutMock.mockReset().mockResolvedValue({ ok: true })
     isGlobalShortcutRegisteredMock.mockReset().mockResolvedValue(false)
+    getDataUsageMock.mockReset().mockResolvedValue({
+      dataBytes: 2048,
+      backupBytes: 4096,
+      totalBytes: 6144,
+      dataFiles: 3,
+      backupFiles: 2,
+      backupDir: 'D:/cloud-backups',
+      backupIsCustom: true,
+    })
+    setBackupDirMock.mockReset().mockResolvedValue({
+      dataBytes: 2048,
+      backupBytes: 0,
+      totalBytes: 2048,
+      dataFiles: 3,
+      backupFiles: 0,
+      backupDir: 'C:/data/backups',
+      backupIsCustom: false,
+    })
+    openBackupDirMock.mockReset().mockResolvedValue(undefined)
     saveDataMock.mockReset().mockResolvedValue(undefined)
   })
 
@@ -705,7 +730,7 @@ describe('SettingsModal', () => {
     const pathRow = document.body.querySelector('.path-row')
     expect(pathRow).not.toBeNull()
     expect(pathRow!.querySelector('.n-input')).not.toBeNull()
-    expect(pathRow!.querySelector('button')?.textContent?.trim()).toBe('打开数据目录')
+    expect(pathRow!.querySelector('button')?.textContent?.trim()).toBe('打开')
   })
 
   it('renders about controls as naive-ui and uses the LICENSE copyright', async () => {
@@ -860,6 +885,21 @@ describe('SettingsModal', () => {
     expect(document.body.querySelector('[data-testid="data-dir-pick"]')).not.toBeNull()
     expect(text).toContain('标准目录')
     expect(text).toContain('便携目录')
+  })
+
+  it('shows active mode, usage and the independent backup directory', async () => {
+    await mountModal()
+    await openTab('settings-tab-storage')
+    const text = document.body.textContent || ''
+    expect(text).toContain('当前模式：标准目录')
+    expect(text).toContain('合计')
+    expect(text).toContain('D:/cloud-backups')
+    expect(text).toContain('自定义，独立于活动数据目录')
+    expect(document.body.querySelector('[data-testid="data-dir-copy"]')).not.toBeNull()
+    expect(document.body.querySelector('[data-testid="data-dir-default"]')).not.toBeNull()
+    expect(document.body.querySelector('[data-testid="backup-dir-pick"]')).not.toBeNull()
+    expect(document.body.querySelector('[data-testid="backup-dir-default"]')).not.toBeNull()
+    expect(getDataUsageMock).toHaveBeenCalled()
   })
 
   it('lists backups with file name and size', async () => {

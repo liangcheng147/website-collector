@@ -131,6 +131,17 @@ pub fn read_library(dir: &Path) -> Result<AppData, String> {
 
 // Back up the previous on-disk state once per UTC day, even across restarts.
 pub fn save_library(dir: &Path, data: &AppData, importing: bool) -> Result<(), String> {
+    save_library_in(dir, dir, data, importing)
+}
+
+/// 保存到指定活动目录，并按需备份到指定应用数据目录下的生效备份目录。
+pub fn save_library_in(
+    dir: &Path,
+    app_data_dir: &Path,
+    data: &AppData,
+    importing: bool,
+) -> Result<(), String> {
+    let root = backup_root(dir, app_data_dir);
     let path = data_file_path(dir);
     let exists = path
         .try_exists()
@@ -139,9 +150,10 @@ pub fn save_library(dir: &Path, data: &AppData, importing: bool) -> Result<(), S
         // 先校验现有库可解析：损坏时保留原文件并停止写入
         read_library(dir)?;
         let day = now_millis().div_euclid(86_400_000).to_string();
-        let marker = backup_dir(dir).join(".last-auto-day");
+        let marker = root.join(".last-auto-day");
         if importing || fs::read_to_string(&marker).ok().as_ref() != Some(&day) {
-            create_backup(dir)?;
+            create_backup_in(dir, app_data_dir)?;
+            fs::create_dir_all(&root).map_err(|e| e.to_string())?;
             fs::write(marker, day).map_err(|e| e.to_string())?;
         }
         if importing {
@@ -223,7 +235,78 @@ pub struct BackupInfo {
     pub created_at: i64,
 }
 
-fn backup_dir(app_data_dir: &Path) -> PathBuf { app_data_dir.join(BACKUP_DIR_NAME) }
+fn backup_dir(data_dir: &Path) -> PathBuf { data_dir.join(BACKUP_DIR_NAME) }
+
+/// 独立备份目录的偏好文件，写在应用数据目录，不随活动库位置变化。
+pub const BACKUP_DIR_FILE_NAME: &str = "backup-dir.json";
+
+fn backup_override_file(app_data_dir: &Path) -> PathBuf {
+    app_data_dir.join(BACKUP_DIR_FILE_NAME)
+}
+
+#[derive(Serialize, Deserialize)]
+struct BackupDirOverride {
+    dir: String,
+}
+
+/// 读取用户指定的独立备份目录；缺失或损坏时返回 None（使用默认目录）。
+pub fn read_backup_dir_override(app_data_dir: &Path) -> Option<PathBuf> {
+    let text = fs::read_to_string(backup_override_file(app_data_dir)).ok()?;
+    let parsed: BackupDirOverride = serde_json::from_str(&text).ok()?;
+    let dir = parsed.dir.trim();
+    if dir.is_empty() { None } else { Some(PathBuf::from(dir)) }
+}
+
+/// 设置独立备份目录（None 恢复默认）；先确认目标可写再保存偏好。
+pub fn set_backup_dir_override(app_data_dir: &Path, dir: Option<&Path>) -> Result<PathBuf, String> {
+    match dir {
+        None => {
+            match fs::remove_file(backup_override_file(app_data_dir)) {
+                Ok(()) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                Err(e) => return Err(format!("清除备份目录失败：{e}")),
+            }
+            Ok(backup_dir(app_data_dir))
+        }
+        Some(target) => {
+            fs::create_dir_all(target).map_err(|e| format!("创建备份目录失败：{e}"))?;
+            let probe = target.join(format!(".write_probe_{}", std::process::id()));
+            fs::write(&probe, b"").map_err(|e| format!("备份目录不可写：{e}"))?;
+            let _ = fs::remove_file(&probe);
+            fs::create_dir_all(app_data_dir).map_err(|e| format!("创建应用数据目录失败：{e}"))?;
+            let text = serde_json::to_string(&BackupDirOverride {
+                dir: target.to_string_lossy().to_string(),
+            }).map_err(|e| e.to_string())?;
+            fs::write(backup_override_file(app_data_dir), text).map_err(|e| format!("保存备份目录失败：{e}"))?;
+            Ok(target.to_path_buf())
+        }
+    }
+}
+
+/// 生效的备份目录：自定义独立目录优先，否则为活动数据目录下的 backups/。
+pub fn backup_root(data_dir: &Path, app_data_dir: &Path) -> PathBuf {
+    read_backup_dir_override(app_data_dir).unwrap_or_else(|| backup_dir(data_dir))
+}
+
+/// 递归统计目录占用（字节数、文件数）；目录不存在返回 0。
+pub fn dir_usage(dir: &Path) -> (u64, u64) {
+    let mut bytes = 0u64;
+    let mut files = 0u64;
+    let Ok(entries) = fs::read_dir(dir) else { return (0, 0); };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        let Ok(meta) = entry.metadata() else { continue; };
+        if meta.is_dir() {
+            let (b, f) = dir_usage(&path);
+            bytes += b;
+            files += f;
+        } else if meta.is_file() {
+            bytes += meta.len();
+            files += 1;
+        }
+    }
+    (bytes, files)
+}
 
 /// Howard Hinnant 的 civil↔days 换算，仅用 std，避免引入时间依赖。
 fn days_from_civil(y: i64, m: u32, d: u32) -> i64 {
@@ -385,14 +468,19 @@ fn sort_newest_first(list: &mut [BackupInfo]) {
 
 /// 列出备份目录中的备份，按创建时间倒序；目录不存在返回空数组。
 pub fn list_backups(app_data_dir: &Path) -> Vec<BackupInfo> {
-    let mut out = scan_backups(&backup_dir(app_data_dir));
+    list_backups_in(app_data_dir, app_data_dir)
+}
+
+pub fn list_backups_in(data_dir: &Path, app_data_dir: &Path) -> Vec<BackupInfo> {
+    let mut out = scan_backups(&backup_root(data_dir, app_data_dir));
     sort_newest_first(&mut out);
     out
 }
 
-fn prune_old_backups(dir: &Path) {
-    let keep = dir.parent().map(crate::settings::load_settings)
-        .map(|s| s.backup_limit.clamp(2, 100)).unwrap_or(MAX_BACKUPS);
+fn prune_old_backups(dir: &Path, settings_dir: &Path) {
+    let keep = crate::settings::load_settings(settings_dir)
+        .backup_limit
+        .clamp(2, 100);
     let mut all = scan_backups(dir);
     sort_newest_first(&mut all);
     for info in all.into_iter().skip(keep) {
@@ -400,22 +488,37 @@ fn prune_old_backups(dir: &Path) {
     }
 }
 
-/// 手动备份：把当前数据文件原子复制到 `<data_dir>/backups/`，并应用保留策略。
+/// 手动备份：把当前数据文件原子复制到生效备份目录，并应用保留策略。
 /// 当前数据文件不存在时报错，避免生成无意义的空备份。
 pub fn create_backup(app_data_dir: &Path) -> Result<BackupInfo, String> {
-    let src = data_file_path(app_data_dir);
-    if !src.exists() { return Err("当前数据文件不存在，无法备份".to_string()); }
-    let dir = backup_dir(app_data_dir);
+    create_backup_in(app_data_dir, app_data_dir)
+}
+
+pub fn create_backup_in(data_dir: &Path, app_data_dir: &Path) -> Result<BackupInfo, String> {
+    let src = data_file_path(data_dir);
+    if !src.exists() {
+        return Err("当前数据文件不存在，无法备份".to_string());
+    }
+    let dir = backup_root(data_dir, app_data_dir);
+    fs::create_dir_all(&dir).map_err(|e| format!("创建备份目录失败：{e}"))?;
     let target = unique_backup_path(&dir);
     copy_atomic(&src, &target)?;
-    prune_old_backups(&dir);
+    prune_old_backups(&dir, app_data_dir);
     backup_info(&target).ok_or_else(|| "备份已写入但读取信息失败".to_string())
 }
 
-/// 恢复备份：先校验目标真实位于 `backups/` 内（拒绝 `../` 穿越与目录外绝对路径），
+/// 恢复备份：先校验目标真实位于生效备份目录内（拒绝 `../` 穿越与目录外绝对路径），
 /// 再把当前数据快照进备份目录，最后用校验通过的备份内容原子覆盖当前数据文件。
 pub fn restore_backup(app_data_dir: &Path, target: &Path) -> Result<AppData, String> {
-    let dir = backup_dir(app_data_dir);
+    restore_backup_in(app_data_dir, app_data_dir, target)
+}
+
+pub fn restore_backup_in(
+    data_dir: &Path,
+    app_data_dir: &Path,
+    target: &Path,
+) -> Result<AppData, String> {
+    let dir = backup_root(data_dir, app_data_dir);
     let canonical_dir = fs::canonicalize(&dir).map_err(|e| format!("备份目录不可用：{}", e))?;
     let canonical_target = fs::canonicalize(target).map_err(|e| format!("备份文件不存在：{}", e))?;
     if !crate::favicon::path_is_within(&canonical_dir, &canonical_target) {
@@ -424,13 +527,13 @@ pub fn restore_backup(app_data_dir: &Path, target: &Path) -> Result<AppData, Str
     let text = fs::read_to_string(&canonical_target).map_err(|e| format!("读取备份失败：{}", e))?;
     let mut incoming: AppData = serde_json::from_str(&text).map_err(|e| format!("备份内容解析失败：{}", e))?;
     repair_ids(&mut incoming);
-    let current = data_file_path(app_data_dir);
+    let current = data_file_path(data_dir);
     if current.exists() {
         let snapshot = unique_backup_path(&dir);
         copy_atomic(&current, &snapshot)?;
-        prune_old_backups(&dir);
+        prune_old_backups(&dir, app_data_dir);
     }
-    save_data(app_data_dir, &incoming)?;
+    save_data(data_dir, &incoming)?;
     Ok(incoming)
 }
 
@@ -620,6 +723,56 @@ mod tests {
         let _ = fs::remove_dir_all(&d);
         fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    #[test]
+    fn custom_backup_dir_is_independent_and_used_end_to_end() {
+        let data = tmp_dir("bk_data");
+        let app = tmp_dir("bk_app");
+        let custom = tmp_dir("bk_custom");
+        let mut a = AppData::default();
+        merge_into(&mut a, &crate::md::import_from_md("# A\n- [A](https://a.dev)"));
+        save_data(&data, &a).unwrap();
+
+        set_backup_dir_override(&app, Some(&custom)).unwrap();
+        assert_eq!(backup_root(&data, &app), custom);
+        let info = create_backup_in(&data, &app).unwrap();
+        assert!(info.path.starts_with(&custom.to_string_lossy().to_string()));
+        assert!(data.join(BACKUP_DIR_NAME).exists() == false, "默认备份目录不应被写入");
+        assert_eq!(list_backups_in(&data, &app).len(), 1);
+
+        let restored = restore_backup_in(&data, &app, Path::new(&info.path)).unwrap();
+        assert_eq!(restored.sites.len(), 1);
+
+        set_backup_dir_override(&app, None).unwrap();
+        assert_eq!(backup_root(&data, &app), backup_dir(&data));
+        assert!(read_backup_dir_override(&app).is_none());
+        let _ = fs::remove_dir_all(&data);
+        let _ = fs::remove_dir_all(&app);
+        let _ = fs::remove_dir_all(&custom);
+    }
+
+    #[test]
+    fn custom_backup_dir_rejects_unwritable_target() {
+        let app = tmp_dir("bk_bad_app");
+        let file = app.join("not-a-dir");
+        fs::write(&file, b"x").unwrap();
+        assert!(set_backup_dir_override(&app, Some(&file)).is_err());
+        assert!(read_backup_dir_override(&app).is_none());
+        let _ = fs::remove_dir_all(&app);
+    }
+
+    #[test]
+    fn dir_usage_counts_nested_files() {
+        let d = tmp_dir("usage");
+        fs::create_dir_all(d.join("backups")).unwrap();
+        fs::write(d.join("websites.json"), b"12345").unwrap();
+        fs::write(d.join("backups/backup-1.json"), b"1234567").unwrap();
+        let (bytes, files) = dir_usage(&d);
+        assert_eq!(bytes, 12);
+        assert_eq!(files, 2);
+        assert_eq!(dir_usage(&d.join("missing")), (0, 0));
+        let _ = fs::remove_dir_all(&d);
     }
 
     #[test]

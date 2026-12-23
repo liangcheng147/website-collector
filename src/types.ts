@@ -180,3 +180,13 @@ export interface DataLocation {
   ambiguous: boolean
   candidates: DataCandidate[]
 }
+/** 数据占用：活动库、独立备份目录与合计 */
+export interface DataUsage {
+  dataBytes: number
+  backupBytes: number
+  totalBytes: number
+  dataFiles: number
+  backupFiles: number
+  backupDir: string
+  backupIsCustom: boolean
+}

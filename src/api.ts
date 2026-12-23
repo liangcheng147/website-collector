@@ -1,6 +1,6 @@
 import { invoke } from '@tauri-apps/api/core'
 import { openUrl, revealItemInDir } from '@tauri-apps/plugin-opener'
-import type { AppData, BackupInfo, CheckResult, Settings, Site, SiteCheckResult, DataStamp, ActionRequest, ActionResult, DataLocation, DataMode } from './types'
+import type { AppData, BackupInfo, CheckResult, Settings, Site, SiteCheckResult, DataStamp, ActionRequest, ActionResult, DataLocation, DataMode, DataUsage } from './types'
 
 export const loadData = () => invoke<AppData>('load_data')
 export const saveData = (data: AppData, importing = false) => invoke<void>('save_data', { data, importing })
@@ -68,6 +68,10 @@ export const exportBookmarksHtmlToFile = (path: string) => invoke<void>('export_
 export const listBackups = () => invoke<BackupInfo[]>('list_backups')
 export const createBackup = () => invoke<BackupInfo>('create_backup')
 export const restoreBackup = (path: string) => invoke<AppData>('restore_backup', { path })
+export const getDataUsage = () => invoke<DataUsage>('get_data_usage')
+/** 设置独立备份目录；dir 为 null 时恢复默认（活动数据目录下的 backups/） */
+export const setBackupDir = (dir: string | null) => invoke<DataUsage>('set_backup_dir', { dir })
+export const openBackupDir = () => invoke<void>('open_backup_dir')
 export const readTextFile = (path: string) => invoke<string>('read_text_file', { path })
 export const getSettings = () => invoke<Settings>('get_settings')
 export const setSettings = (settings: Settings) => invoke<void>('set_settings', { settings })

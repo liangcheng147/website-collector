@@ -229,7 +229,7 @@ pub fn save_data_checked(app: tauri::AppHandle, data: data::AppData, expected: D
     if !stamp_matches(&expected, &current) {
         return action_error("stale".into());
     }
-    match data::save_library(&dir, &data, false) {
+    match data::save_library_in(&dir, &app_data_dir(&app), &data, false) {
         Ok(()) => ActionResult { ok: true, reason: None, data: None, stamp: Some(data_stamp(&dir)) },
         Err(e) => action_error(e),
     }
@@ -253,7 +253,7 @@ pub fn submit_action(app: tauri::AppHandle, expected: DataStamp, action: ActionR
     if let Err(e) = apply_action(&mut library, action) {
         return action_error(e);
     }
-    match data::save_library(&dir, &library, false) {
+    match data::save_library_in(&dir, &app_data_dir(&app), &library, false) {
         Ok(()) => {
             let stamp = data_stamp(&dir);
             let _ = app.emit("data-changed", ());
@@ -267,7 +267,7 @@ pub fn submit_action(app: tauri::AppHandle, expected: DataStamp, action: ActionR
 pub fn save_data(app: tauri::AppHandle, data: data::AppData, importing: Option<bool>) -> Result<(), String> {
     let _guard = ACTION_LOCK.lock().map_err(|_| "写入锁不可用".to_string())?;
     let dir = ensure_data_ready(&app)?;
-    data::save_library(&dir, &data, importing.unwrap_or(false))
+    data::save_library_in(&dir, &app_data_dir(&app), &data, importing.unwrap_or(false))
 }
 
 #[tauri::command]
@@ -365,21 +365,78 @@ pub fn export_bookmarks_html_to_file(app: tauri::AppHandle, path: String) -> Res
 /// 列出本地备份（按时间倒序）；备份目录不存在时返回空数组。
 #[tauri::command]
 pub fn list_backups(app: tauri::AppHandle) -> Vec<data::BackupInfo> {
-    data::list_backups(&active_data_dir(&app))
+    data::list_backups_in(&active_data_dir(&app), &app_data_dir(&app))
 }
 
-/// 手动备份：复制当前数据文件到 backups/，并应用保留策略。
+/// 手动备份：复制当前数据文件到生效备份目录，并应用保留策略。
 #[tauri::command]
 pub fn create_backup(app: tauri::AppHandle) -> Result<data::BackupInfo, String> {
     let dir = ensure_data_ready(&app)?;
-    data::create_backup(&dir)
+    data::create_backup_in(&dir, &app_data_dir(&app))
 }
 
 /// 恢复指定备份：恢复前自动快照当前数据，返回恢复后的 AppData 供前端直接替换。
 #[tauri::command]
 pub fn restore_backup(app: tauri::AppHandle, path: String) -> Result<data::AppData, String> {
     let dir = ensure_data_ready(&app)?;
-    data::restore_backup(&dir, std::path::Path::new(&path))
+    data::restore_backup_in(&dir, &app_data_dir(&app), std::path::Path::new(&path))
+}
+
+/// 数据占用：活动库、图标、备份与合计；用于数据与备份页展示。
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DataUsage {
+    pub data_bytes: u64,
+    pub backup_bytes: u64,
+    pub total_bytes: u64,
+    pub data_files: u64,
+    pub backup_files: u64,
+    pub backup_dir: String,
+    pub backup_is_custom: bool,
+}
+
+#[tauri::command]
+pub fn get_data_usage(app: tauri::AppHandle) -> DataUsage {
+    let data_dir = active_data_dir(&app);
+    let app_dir = app_data_dir(&app);
+    let root = data::backup_root(&data_dir, &app_dir);
+    let (data_bytes, data_files) = data::dir_usage(&data_dir);
+    let (backup_bytes, backup_files) = if root == data_dir.join(data::BACKUP_DIR_NAME) {
+        // 默认备份目录在活动目录内，避免与 data_bytes 重复统计
+        (0, 0)
+    } else {
+        data::dir_usage(&root)
+    };
+    DataUsage {
+        data_bytes,
+        backup_bytes,
+        total_bytes: data_bytes + backup_bytes,
+        data_files,
+        backup_files,
+        backup_dir: root.to_string_lossy().to_string(),
+        backup_is_custom: data::read_backup_dir_override(&app_dir).is_some(),
+    }
+}
+
+/// 设置或恢复默认的独立备份目录；偏好写在应用数据目录。
+#[tauri::command]
+pub fn set_backup_dir(app: tauri::AppHandle, dir: Option<String>) -> Result<DataUsage, String> {
+    let app_dir = app_data_dir(&app);
+    let target = dir
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(std::path::PathBuf::from);
+    data::set_backup_dir_override(&app_dir, target.as_deref())?;
+    Ok(get_data_usage(app))
+}
+
+/// 打开生效的备份目录；目录不存在时先创建。
+#[tauri::command]
+pub fn open_backup_dir(app: tauri::AppHandle) -> Result<(), String> {
+    let root = data::backup_root(&active_data_dir(&app), &app_data_dir(&app));
+    std::fs::create_dir_all(&root).map_err(|e| e.to_string())?;
+    tauri_plugin_opener::open_path(root, None::<&str>).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
