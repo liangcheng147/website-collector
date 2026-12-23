@@ -72,6 +72,8 @@ export async function mockStage03(page: Page, opts: Stage03MockOptions = {}) {
         switch (cmd) {
           case 'load_data':
             return { version: 1, categories, sites, recycleBin: [], tags: tagNames }
+          case 'get_data_stamp': return { path: 'fixture/websites.json', mtimeMs: 1, size: 1 }
+          case 'save_data_checked': return { ok: true, stamp: { path: 'fixture/websites.json', mtimeMs: 2, size: 2 } }
           case 'save_data':
           case 'set_settings':
           case 'mark_boot_started':

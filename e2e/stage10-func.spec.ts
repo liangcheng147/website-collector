@@ -24,7 +24,7 @@ async function mock(page: Page, count: number) {
           case 'get_data_location': return { dir: 'fixture', isFallback: false }
           case 'get_data_stamp': return { path: 'fixture/websites.json', mtimeMs: 1, size: 1 }
           case 'is_maximized': return false
-          case 'mark_boot_started': case 'show_main_window': case 'save_data': case 'save_data_checked': case 'set_settings': case 'submit_action': return undefined
+          case 'mark_boot_started': case 'show_main_window': case 'save_data': case 'save_data_checked': case 'set_settings': case 'submit_action': return { ok: true }
           default: return undefined
         }
       },

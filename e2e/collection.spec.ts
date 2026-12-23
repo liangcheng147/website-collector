@@ -11,7 +11,7 @@ test.beforeEach(async ({page}) => {
     Object.assign(window, { __TAURI_INTERNALS__: { invoke: async (cmd: string, args: any) => {
       switch (cmd) {
         case 'load_data': return JSON.parse(localStorage.library ?? JSON.stringify(data))
-        case 'save_data': localStorage.library = JSON.stringify(args.data); return
+        case 'save_data': localStorage.library = JSON.stringify(args.data); return { ok: true }
         case 'plugin:dialog|open': return 'demo.md'
         case 'preview_import': {
           const rows = [

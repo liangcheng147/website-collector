@@ -47,6 +47,7 @@ vi.mock('../api', () => ({
   listBackups: () => listBackupsMock(),
   createBackup: () => createBackupMock(),
   restoreBackup: (...args: unknown[]) => restoreBackupMock(...args),
+  getDataStamp: vi.fn().mockResolvedValue({ path: 'fixture/websites.json', mtimeMs: 1, size: 1 }),
   saveData: () => saveDataMock(),
   isAutostartEnabled: () => isAutostartEnabledMock(),
   setAutostart: (...args: unknown[]) => setAutostartMock(...args),
@@ -982,9 +983,8 @@ describe('SettingsModal', () => {
     const positive = Array.from(document.body.querySelectorAll('.n-dialog button'))
       .find(el => el.textContent?.trim() === '恢复') as HTMLElement
     positive.click()
-    await nextTick()
-    await nextTick()
-    expect(restoreBackupMock).toHaveBeenCalledWith(target.path)
+    await flushPromises()
+    expect(restoreBackupMock).toHaveBeenCalledWith(target.path, expect.anything())
     expect(store.data.sites.map(s => s.id)).toEqual(['restored'])
     expect(document.body.textContent).toContain('已恢复备份：backup-20260101-000000.json')
     expect(listBackupsMock.mock.calls.length).toBeGreaterThanOrEqual(2)
@@ -1003,8 +1003,7 @@ describe('SettingsModal', () => {
     const positive = Array.from(document.body.querySelectorAll('.n-dialog button'))
       .find(el => el.textContent?.trim() === '恢复') as HTMLElement
     positive.click()
-    await nextTick()
-    await nextTick()
+    await flushPromises()
     expect(store.data.sites.map(s => s.id)).toEqual(['a'])
     expect(document.body.textContent).toContain('恢复失败')
   })
@@ -1034,9 +1033,8 @@ describe('SettingsModal', () => {
     const positive = Array.from(document.body.querySelectorAll('.n-dialog button'))
       .find(el => el.textContent?.trim() === '恢复') as HTMLElement
     positive.click()
-    await nextTick()
-    await nextTick()
-    expect(restoreBackupMock).toHaveBeenCalledWith(newest.path)
+    await flushPromises()
+    expect(restoreBackupMock).toHaveBeenCalledWith(newest.path, expect.anything())
     expect(store.data.sites.map(s => s.id)).toEqual(['restored'])
   })
 

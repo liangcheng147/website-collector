@@ -53,7 +53,9 @@ async function mockInvoke(page: Page, opts: { zoom?: number } = {}) {
         w.__calls.push(cmd)
         switch (cmd) {
           case 'load_data': return { version: 1, categories, sites, recycleBin, tags: ['前端', '后端', '工具'] }
-          case 'save_data': case 'set_settings': case 'mark_boot_started': case 'show_main_window': return undefined
+          case 'get_data_stamp': return { path: 'fixture/websites.json', mtimeMs: 1, size: 1 }
+          case 'save_data_checked': return { ok: true, stamp: { path: 'fixture/websites.json', mtimeMs: 2, size: 2 } }
+          case 'save_data': case 'set_settings': case 'mark_boot_started': case 'show_main_window': return { ok: true }
           case 'set_data_dir': case 'clear_data_dir': return undefined
           case 'get_settings':
             return { theme: 'system', palette: 'graphite', zoom: zoom ?? 100, sidebarCollapsed: [], collapsedCategories: [], autoCheckUpdate: false, autoFetchFavicon: false, autoCheck: false, checkInterval: 0, checkScope: 'all', retryCount: 0, concurrency: 1 }
@@ -348,7 +350,7 @@ test('empty library disables select all but keeps add entries', async ({ page })
           case 'get_settings': return { theme: 'system', palette: 'graphite', zoom: 100, sidebarCollapsed: [], collapsedCategories: [], autoCheckUpdate: false, autoFetchFavicon: false, autoCheck: false, checkInterval: 0, checkScope: 'all', retryCount: 0, concurrency: 1 }
           case 'get_data_location': return { dir: 'fixture', isFallback: false }
           case 'is_maximized': return false
-          case 'mark_boot_started': case 'show_main_window': case 'save_data': case 'set_settings': return undefined
+          case 'mark_boot_started': case 'show_main_window': case 'save_data': case 'set_settings': return { ok: true }
           default: return undefined
         }
       },

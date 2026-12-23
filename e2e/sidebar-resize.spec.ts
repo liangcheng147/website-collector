@@ -16,6 +16,8 @@ async function mockInvoke(page: Page) {
               autoCheckUpdate: false, autoFetchFavicon: true, autoCheck: false, checkInterval: 0,
               checkScope: 'all', retryCount: 1, concurrency: 3,
             }
+          case 'get_data_stamp': return { path: 'fixture/websites.json', mtimeMs: 1, size: 1 }
+          case 'save_data_checked': return { ok: true, stamp: { path: 'fixture/websites.json', mtimeMs: 2, size: 2 } }
           case 'save_data':
           case 'set_settings': return undefined
           case 'get_data_location': return { dir: '/tmp', isFallback: false }

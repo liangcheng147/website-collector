@@ -55,9 +55,11 @@ export async function mockStage04(page: Page) {
         switch (cmd) {
           case 'load_data':
             return JSON.parse(localStorage.library ?? JSON.stringify(initial))
+          case 'get_data_stamp': return { path: 'fixture/websites.json', mtimeMs: 1, size: 1 }
+          case 'save_data_checked': localStorage.library = JSON.stringify(args.data); return { ok: true, stamp: { path: 'fixture/websites.json', mtimeMs: 2, size: 2 } }
           case 'save_data':
             localStorage.library = JSON.stringify(args.data)
-            return undefined
+            return { ok: true }
           case 'get_settings':
             return {
               theme: 'system', palette: 'graphite', zoom: 100,

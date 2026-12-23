@@ -7,7 +7,7 @@ import { planCsvImport, type ImportPlan, type ImportStrategy } from '../services
 import { classifyUrlPair, urlKeys } from '../utils/url'
 import { CANCEL_FOCUS_DIALOG } from '../utils/confirm'
 import * as api from '../api'
-import type { AppData, Site } from '../types'
+import type { AppData, DataStamp, Site } from '../types'
 
 const store = useAppStore()
 const dialog = useDialog()
@@ -108,6 +108,8 @@ const csvMapping = computed(() => {
 const previewRows = computed(() => preview.value?.rows ?? [])
 const previewSearch = ref('')
 const previewSelected = ref<Set<string>>(new Set())
+/** 预览时的库指纹：确认前必须仍一致，否则要求重新预览。 */
+const previewStamp = ref<DataStamp | null>(null)
 const importStrategy = ref<ImportStrategy>('smart')
 const importTargetCategory = ref<string | null>(null)
 const importConfirmedSuspects = ref<Set<string>>(new Set())
@@ -218,6 +220,7 @@ function formatFromPath(path: string): 'json' | 'md' | 'html' | 'csv' | null {
 async function loadFile(path: string, format: 'json' | 'md' | 'html' | 'csv') {
   importStatus.value = { kind: 'idle', text: '' }
   revision.value = store.revision
+  previewStamp.value = await api.getDataStamp().catch(() => null)
   if (format === 'csv') {
     const result = await api.previewCsvImport(path)
     csvRows.value = result.rows
@@ -238,6 +241,20 @@ async function loadFile(path: string, format: 'json' | 'md' | 'html' | 'csv') {
   importStrategy.value = 'smart'
   importTargetCategory.value = null
   importConfirmedSuspects.value = new Set()
+}
+
+/** 确认前重新取指纹：路径/修改时间/大小任一变化都要求重新预览。 */
+async function confirmStamp(): Promise<DataStamp | null> {
+  const current = await api.getDataStamp().catch(() => null)
+  const expected = previewStamp.value
+  if (!current || !expected
+    || current.path !== expected.path
+    || current.mtimeMs !== expected.mtimeMs
+    || current.size !== expected.size) {
+    msg.value = '收藏已变化，请重新选择文件'
+    return null
+  }
+  return current
 }
 
 async function pick(format: 'json' | 'md' | 'html' | 'csv') {
@@ -322,12 +339,14 @@ async function applyCsvImport() {
 }
 
 async function runCsvImport(plan: ReturnType<typeof planCsvImport>) {
+  const stamp = await confirmStamp()
+  if (!stamp) return
   importStatus.value = { kind: 'busy', text: '正在备份并写入…' }
   busy.value = true
   store.saving = true
   try {
     await api.createBackup()
-    await api.saveData(plan.data, true)
+    await api.saveData(plan.data, stamp, true)
     store.replaceDataFromBackup(plan.data)
     store.clearSelection()
     store.setView({ kind: 'all' })
@@ -351,6 +370,8 @@ async function runImport(planOverride?: ImportPlan) {
     return
   }
   const payload = plan ? plan.data : result.data
+  const stamp = await confirmStamp()
+  if (!stamp) return
   importStatus.value = { kind: 'busy', text: '正在备份并写入…' }
   busy.value = true
   store.saving = true
@@ -359,7 +380,7 @@ async function runImport(planOverride?: ImportPlan) {
     const previous = new Set(store.data.sites.map(s => s.id))
     const now = new Date().toISOString()
     for (const site of payload.sites) if (!previous.has(site.id)) site.createdAt ??= now
-    await api.saveData(payload, true)
+    await api.saveData(payload, stamp, true)
     store.replaceDataFromBackup(payload)
     store.clearSelection()
     store.setView({ kind: 'all' })
@@ -426,6 +447,7 @@ async function pickFullJson() {
     if (!path || !canUseDisk()) return
     jsonPath.value = String(path)
     jsonConfirmed.value = false
+    previewStamp.value = await api.getDataStamp().catch(() => null)
     jsonPreview.value = await api.previewImport(jsonPath.value, 'json', true)
     jsonStatus.value = {
       kind: 'success',
@@ -448,7 +470,9 @@ async function runRestoreFullJson() {
   busy.value = true
   store.saving = true
   try {
-    const restored = await api.importJsonFromFile(jsonPath.value)
+    const stamp = await confirmStamp()
+    if (!stamp) return
+    const restored = await api.importJsonFromFile(jsonPath.value, stamp)
     store.replaceDataFromBackup(restored)
     store.clearSelection()
     store.setView({ kind: 'all' })

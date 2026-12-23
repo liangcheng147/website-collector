@@ -126,8 +126,10 @@ async function mockApp(page: Page, seed: Seed = {}) {
         switch (cmd) {
           case 'load_data':
             return { version: 1, categories, sites, recycleBin: [], tags: ['前端', '后端', '工具', '文档'] }
+          case 'get_data_stamp': return { path: 'fixture/websites.json', mtimeMs: 1, size: 1 }
+          case 'save_data_checked': return { ok: true, stamp: { path: 'fixture/websites.json', mtimeMs: 2, size: 2 } }
           case 'save_data':
-            return undefined
+            return { ok: true }
           case 'get_settings':
             return loadSettings()
           case 'set_settings':

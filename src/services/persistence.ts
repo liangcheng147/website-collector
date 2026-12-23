@@ -24,8 +24,9 @@ export function writeLatest(store: Library) {
       do {
         if (store.libraryId !== generation) return
         revision = store.revision
+        const hasStampApi = 'getDataStamp' in api
         let stamp = store.libraryStamp
-        if ('getDataStamp' in api && !stamp) {
+        if (hasStampApi && !stamp) {
           stamp = await api.getDataStamp().catch(() => null)
           if (store.libraryId !== generation) return
           store.libraryStamp = stamp
@@ -39,14 +40,13 @@ export function writeLatest(store: Library) {
               : (result.reason || '保存失败'))
           }
           if (result.stamp) store.libraryStamp = result.stamp
-        } else {
+        } else if (!hasStampApi) {
+          // 旧后端没有指纹接口：保留兼容写入；新后端取不到指纹时下面直接停写
           await api.saveData(store.data)
           if (store.libraryId !== generation) return
-          // 回写成功指纹，避免下一次保存再取一次
-          if ('getDataStamp' in api) {
-            const next = await api.getDataStamp().catch(() => null)
-            if (store.libraryId === generation && next) store.libraryStamp = next
-          }
+        } else {
+          // 新后端无法获得可靠指纹就停写，绝不退回无校验保存
+          throw new Error('无法获取可靠指纹，已停止写入')
         }
       } while (revision !== store.revision)
       store.saveError = ''

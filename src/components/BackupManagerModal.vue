@@ -112,10 +112,12 @@ async function applyRestore(mode: 'full' | 'missing') {
   try {
     busy.value = true
     let restored: AppData
+    const expected = await api.getDataStamp().catch(() => null)
+    if (!expected) { error.value = '无法获取可靠指纹，已停止恢复'; return }
     if (mode === 'full') {
-      restored = await api.restoreBackup(target.path)
+      restored = await api.restoreBackup(target.path, expected)
     } else {
-      restored = await api.restoreMissingFromBackup(target.path)
+      restored = await api.restoreMissingFromBackup(target.path, expected)
     }
     // 用命令返回的数据整体替换，并自增库代次/清空旧指纹
     store.replaceDataFromBackup(restored)

@@ -31,6 +31,7 @@ vi.mock('../api', () => ({
   revealBackup: mocks.revealBackup,
   previewRestore: mocks.previewRestore,
   restoreMissingFromBackup: mocks.restoreMissingFromBackup,
+  getDataStamp: vi.fn().mockResolvedValue({ path: 'fixture/websites.json', mtimeMs: 1, size: 1 }),
 }))
 vi.mock('../store/app', () => ({
   useAppStore: () => ({
@@ -149,7 +150,7 @@ describe('BackupManagerModal', () => {
     window.confirm = vi.fn(() => true)
     await wrapper.get('[data-testid="restore-missing-only"]').trigger('click')
     await flushPromises()
-    expect(mocks.restoreMissingFromBackup).toHaveBeenCalledWith('C:/data/backups/auto-1.json')
+    expect(mocks.restoreMissingFromBackup).toHaveBeenCalledWith('C:/data/backups/auto-1.json', expect.anything())
     expect(mocks.listBackups).toHaveBeenCalledTimes(2)
     expect(wrapper.get('[data-testid="bm-message"]').text()).toContain('已找回缺失项')
   })

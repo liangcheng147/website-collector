@@ -5,7 +5,7 @@ import { useAppStore, UNCATEGORIZED_ID, resolveScopeIds } from './app'
 import { useRiskConfirm } from '../composables/useRiskConfirm'
 vi.mock('../api', () => ({
   openLink: vi.fn().mockResolvedValue(undefined),
-  saveData: vi.fn().mockResolvedValue(undefined),
+  saveData: vi.fn().mockResolvedValue({ ok: true }),
   loadData: vi.fn().mockResolvedValue(undefined),
   createBackup: vi.fn().mockResolvedValue({ path: 'backup.json', fileName: 'backup.json', size: 1, createdAt: 1 }),
   checkConnectivity: vi.fn().mockResolvedValue(true),
@@ -74,7 +74,7 @@ describe('app store', () => {
     const s = useAppStore()
     s.data = baseData
     let finish!: () => void
-    const first = new Promise<void>(resolve => { finish = resolve })
+    const first = new Promise<{ ok: boolean }>(resolve => { finish = () => resolve({ ok: true }) })
     vi.mocked(api.saveData).mockImplementationOnce(() => first)
     const pending = s.persist()
     await Promise.resolve()

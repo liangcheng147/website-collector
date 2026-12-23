@@ -37,6 +37,8 @@ vi.mock('../api', () => ({
   revealPath: revealPathMock,
   importJsonFromFile: importJsonMock,
   exportJsonToFile: exportJsonFullMock,
+  getDataStamp: vi.fn().mockResolvedValue({ path: 'fixture/websites.json', mtimeMs: 1, size: 1 }),
+  saveDataChecked: vi.fn().mockResolvedValue({ ok: true, stamp: { path: 'fixture/websites.json', mtimeMs: 2, size: 2 } }),
 }))
 
 function actionButton(label: string): HTMLElement | undefined {
@@ -349,7 +351,7 @@ describe('ImportExportModal', () => {
       .find(el => el.textContent?.trim() === '恢复整库') as HTMLElement
     dialogPositive.click()
     await flushPromises()
-    expect(importJsonMock).toHaveBeenCalledWith('C:/backup.json')
+    expect(importJsonMock).toHaveBeenCalledWith('C:/backup.json', expect.anything())
     expect(store.data.sites).toHaveLength(1)
     expect(store.data.sites[0].name).toBe('A')
   })

@@ -20,7 +20,9 @@ async function mockInvoke(page: Page) {
         switch (cmd) {
           case 'load_data':
             return { version: 1, categories, sites, recycleBin, tags: [...new Set(sites.flatMap((s: any) => s.tags))] }
-          case 'save_data': return undefined
+          case 'get_data_stamp': return { path: 'fixture/websites.json', mtimeMs: 1, size: 1 }
+          case 'save_data_checked': return { ok: true, stamp: { path: 'fixture/websites.json', mtimeMs: 2, size: 2 } }
+          case 'save_data': return { ok: true }
           case 'check_connectivity_cmd': return true
           case 'check_site_once_cmd': return { status: 'ok', usedUrl: args.url }
           case 'verify_site_webview_cmd': return { status: 'ok', usedUrl: args.url }

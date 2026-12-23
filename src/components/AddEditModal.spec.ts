@@ -10,7 +10,7 @@ const { fetchSiteTitleMock, fetchFaviconMock, readFaviconMock, saveDataMock, set
   fetchSiteTitleMock: vi.fn(),
   fetchFaviconMock: vi.fn(),
   readFaviconMock: vi.fn(),
-  saveDataMock: vi.fn(),
+  saveDataMock: vi.fn().mockResolvedValue({ ok: true }),
   setSettingsMock: vi.fn(),
 }))
 vi.mock('../api', () => ({
@@ -19,6 +19,8 @@ vi.mock('../api', () => ({
   readFavicon: readFaviconMock,
   saveData: saveDataMock,
   setSettings: setSettingsMock,
+  getDataStamp: vi.fn().mockResolvedValue({ path: 'fixture/websites.json', mtimeMs: 1, size: 1 }),
+  saveDataChecked: vi.fn((...args: unknown[]) => saveDataMock(...args)),
 }))
 
 function input(testid: string): HTMLInputElement {
@@ -46,7 +48,7 @@ describe('AddEditModal', () => {
     fetchSiteTitleMock.mockReset().mockResolvedValue('Fetched Title')
     fetchFaviconMock.mockReset().mockResolvedValue({ faviconPath: 'C:/data/favicons/abc.png' })
     readFaviconMock.mockReset().mockResolvedValue('data:image/png;base64,AAAA')
-    saveDataMock.mockReset().mockResolvedValue(undefined)
+    saveDataMock.mockReset().mockResolvedValue({ ok: true })
     setSettingsMock.mockReset().mockResolvedValue(undefined)
   })
 

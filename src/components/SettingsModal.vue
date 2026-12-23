@@ -699,7 +699,9 @@ function askRestore(b: BackupInfo) {
       if (restoringPath.value) return false // 已有恢复在途，忽略重复确认
       restoringPath.value = b.path
       try {
-        const restored = await api.restoreBackup(b.path)
+        const expected = await api.getDataStamp().catch(() => null)
+        if (!expected) { backupMsg.value = '无法获取可靠指纹，已停止恢复'; return false }
+        const restored = await api.restoreBackup(b.path, expected)
         store.replaceDataFromBackup(restored)
         backupMsg.value = `已恢复备份：${b.fileName}`
         await refreshBackups()

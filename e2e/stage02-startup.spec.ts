@@ -39,7 +39,9 @@ async function mockInvoke(page: Page, opts: { slowMs?: number; fail?: boolean; z
           return { version: 1, categories, sites, recycleBin: [], tags: ['标签0', '标签1', '标签2'] }
         }
         switch (cmd) {
-          case 'save_data': case 'set_settings': case 'mark_boot_started': case 'show_main_window': return undefined
+          case 'get_data_stamp': return { path: 'fixture/websites.json', mtimeMs: 1, size: 1 }
+          case 'save_data_checked': return { ok: true, stamp: { path: 'fixture/websites.json', mtimeMs: 2, size: 2 } }
+          case 'save_data': case 'set_settings': case 'mark_boot_started': case 'show_main_window': return { ok: true }
           case 'set_data_dir': w.__dataDir = args.path; w.__failLoad = false; return undefined
           case 'clear_data_dir': return undefined
           case 'get_settings':

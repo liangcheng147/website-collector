@@ -24,7 +24,7 @@ describe('阶段 05 链接健康检测', () => {
     vi.useFakeTimers()
     vi.setSystemTime(new Date('2026-01-01T00:00:00.000Z'))
     vi.mocked(api.checkConnectivity).mockResolvedValue(true)
-    vi.mocked(api.saveData).mockResolvedValue(undefined)
+    vi.mocked(api.saveData).mockResolvedValue({ ok: true })
   })
   afterEach(() => { vi.useRealTimers() })
 

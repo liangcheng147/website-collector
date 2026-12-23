@@ -7,6 +7,7 @@ const mocks = vi.hoisted(() => ({
   getDataLocation: vi.fn(),
   getSettings: vi.fn(),
   saveData: vi.fn(),
+  saveDataChecked: vi.fn(),
   setSettings: vi.fn(),
   showMainWindow: vi.fn(),
   markBootStarted: vi.fn(),
@@ -18,6 +19,8 @@ const mocks = vi.hoisted(() => ({
 vi.mock('../api', () => ({
   openLink: vi.fn().mockResolvedValue(undefined),
   saveData: mocks.saveData,
+  getDataStamp: vi.fn().mockResolvedValue({ path: 'fixture/websites.json', mtimeMs: 1, size: 1 }),
+  saveDataChecked: mocks.saveDataChecked,
   loadData: mocks.loadData,
   checkConnectivity: vi.fn().mockResolvedValue(true),
   checkSite: vi.fn().mockResolvedValue({ status: 'ok', usedUrl: 'https://x.dev' }),
@@ -137,7 +140,7 @@ describe('stage 02 startup store', () => {
     expect(store.bootWarnings.join(' ')).toContain('目录不可读')
     expect(store.location).toMatchObject({ dir: '', isFallback: false, status: 'ok' })
     await store.persist()
-    expect(mocks.saveData).toHaveBeenCalledTimes(1)
+    expect(mocks.saveDataChecked).toHaveBeenCalledTimes(1)
   })
 
   it('caches zoom for the first frame and syncs it after settings load', async () => {
