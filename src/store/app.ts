@@ -506,7 +506,12 @@ export const useAppStore = defineStore('app', {
       this.data.tags = [...set]
       await this.persist()
     },
-
+    /** 重复链接为计算属性，重新扫描即触发一次重算并提示结果。 */
+    rescanDuplicates() {
+      this.revision++
+      const groups = this.duplicateGroups.length
+      this.flash(groups ? `已扫描到 ${groups} 组重复链接` : '未发现重复链接', 2000, groups ? 'warning' : 'success')
+    },
     id_gen() {
       if (typeof globalThis.crypto?.randomUUID === 'function') return 'id_' + crypto.randomUUID()
       return 'id_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 7)

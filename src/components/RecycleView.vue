@@ -3,6 +3,7 @@ import { computed } from 'vue'
 import { Trash2, Undo2, X } from 'lucide-vue-next'
 import { NButton, NCheckbox, useDialog } from 'naive-ui'
 import { useAppStore } from '../store/app'
+import EmptyState from './EmptyState.vue'
 import { useSelection } from '../composables/useSelection'
 import { CANCEL_FOCUS_DIALOG } from '../utils/confirm'
 import type { TrashedSite } from '../types'
@@ -94,9 +95,9 @@ function askEmpty() {
       </tbody>
     </table>
     <div v-if="store.trashedSites.length === 0" class="empty-state">
-      <Trash2 :size="48" :stroke-width="1.5" class="empty-icon" />
-      <b>回收站为空</b>
-      <span class="hint">已删除的网站会暂时存放在这里</span>
+      <EmptyState :icon="Trash2" title="回收站为空" hint="已删除的网站会暂时存放在这里，可以随时恢复">
+        <n-button size="small" data-testid="recycle-back" @click="store.setView({ kind: 'all' })">返回全部</n-button>
+      </EmptyState>
     </div>
   </div>
 </template>

@@ -6,6 +6,7 @@ import { useAppStore, UNCATEGORIZED_ID } from '../store/app'
 import type { Site } from '../types'
 import * as api from '../api'
 import SiteFavicon from './SiteFavicon.vue'
+import EmptyState from './EmptyState.vue'
 import SearchText from './SearchText.vue'
 import { useTableLayout } from '../composables/useTableLayout'
 import { TABLE_COLUMNS } from '../composables/tableColumns'
@@ -17,8 +18,29 @@ import { useRiskConfirm } from '../composables/useRiskConfirm'
 const store = useAppStore()
 const menuStore = useContextMenuStore()
 const { requestDelete, requestStar } = useRiskConfirm()
-const emit = defineEmits(['edit', 'check-site', 'move', 'tag', 'cleanup', 'import'])
+const emit = defineEmits(['edit', 'check-site', 'move', 'tag', 'cleanup', 'import', 'add'])
 const statusLabels = { ok:'正常', error:'页面异常', restricted:'访问受限', dead:'失效', unknown:'待检测', suspect:'疑似失效' }
+const emptyTitle = computed(() => {
+  if (!store.data.sites.length) return '还没有网站'
+  if (store.view.kind === 'category' && store.view.id === UNCATEGORIZED_ID) return '所有站点都已分类'
+  if (store.view.kind === 'category') return '该分类下暂无站点'
+  if (store.view.kind === 'stars') return '还没有星标收藏'
+  if (store.view.kind === 'recent' || store.view.kind === 'frequent') return '还没有访问记录'
+  return '当前筛选没有结果'
+})
+const emptyHint = computed(() => {
+  if (!store.data.sites.length) return '添加第一个网站，或导入已有书签开始归集'
+  if (store.view.kind === 'category' && store.view.id === UNCATEGORIZED_ID) return '未分类已清空，可以回到全部视图继续浏览'
+  if (store.view.kind === 'category') return '把新网站直接添加到这个分类'
+  if (store.view.kind === 'stars') return '在列表中点击星标即可收藏重要网站'
+  if (store.view.kind === 'recent' || store.view.kind === 'frequent') return '打开网站后，这里会显示最近的访问'
+  return '试着切换分类、标签，或清除搜索与筛选'
+})
+function clearEmptyFilters() {
+  store.resetFilters()
+  store.search = ''
+  store.setView({ kind: 'all' })
+}
 const columns = TABLE_COLUMNS
 const { layout, table, rowHeight, start, end, resize, reset } = useTableLayout()
 const comfortable = computed(() => rowHeight.value >= 56)
@@ -322,14 +344,14 @@ function onRowDragOver(e: DragEvent) {
       </div>
     </n-modal>
     <div v-if="store.filteredSites.length === 0" class="empty-state">
-      <FolderOpen :size="48" :stroke-width="1.5" class="empty-icon" />
-      <b v-if="store.data.sites.length === 0">还没有网站</b>
-      <b v-else-if="store.view.kind === 'category' && store.view.id === UNCATEGORIZED_ID">所有站点都已分类</b>
-      <b v-else-if="store.view.kind === 'category'">该分类下暂无站点</b>
-      <b v-else>当前筛选没有结果</b>
-      <span class="hint" v-if="store.data.sites.length === 0">点击右上角「添加」开始归集你的链接</span>
-      <span class="hint" v-else>试着切换分类、标签或清空搜索</span>
-      <n-button v-if="!store.data.sites.length" size="small" @click="emit('import')">导入现有书签</n-button>
+      <EmptyState :icon="FolderOpen" :title="emptyTitle" :hint="emptyHint">
+        <n-button v-if="store.data.sites.length === 0" size="small" type="primary" data-testid="empty-add" @click="emit('add')">添加网站</n-button>
+        <n-button v-if="store.data.sites.length === 0" size="small" data-testid="empty-import" @click="emit('import')">导入书签</n-button>
+        <n-button v-else-if="store.view.kind === 'category' && store.view.id === UNCATEGORIZED_ID" size="small" data-testid="empty-all" @click="store.setView({ kind: 'all' })">查看全部</n-button>
+        <n-button v-else-if="store.view.kind === 'category'" size="small" type="primary" data-testid="empty-add-category" @click="emit('add', { categoryId: store.view.id })">添加到此分类</n-button>
+        <n-button v-else-if="store.view.kind === 'stars' || store.view.kind === 'recent' || store.view.kind === 'frequent'" size="small" data-testid="empty-browse" @click="store.setView({ kind: 'all' })">浏览全部</n-button>
+        <n-button v-else size="small" data-testid="empty-clear" @click="clearEmptyFilters">清除筛选</n-button>
+      </EmptyState>
     </div>
   </div>
 </template>

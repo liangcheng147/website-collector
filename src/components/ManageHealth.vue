@@ -1,8 +1,10 @@
 <script setup lang="ts">
 import { computed } from 'vue'
+import { ShieldCheck } from 'lucide-vue-next'
 import { NButton, NDropdown, NInput, NPopover } from 'naive-ui'
 import type { DropdownOption } from 'naive-ui'
 import { useAppStore } from '../store/app'
+import EmptyState from './EmptyState.vue'
 import { formatCheckTime } from '../utils/siteFormat'
 import type { Site, SiteStatus } from '../types'
 
@@ -33,6 +35,7 @@ const abnormal = computed(() => store.data.sites.filter(s =>
   s.status === 'dead' || s.status === 'error' || s.status === 'restricted' || s.status === 'suspect' || s.checkIgnored,
 ))
 const abnormalCount = computed(() => abnormal.value.filter(s => !s.checkIgnored).length)
+const uncheckedCount = computed(() => store.data.sites.filter(s => s.status === 'unknown').length)
 const deadCount = computed(() => store.data.sites.filter(s => s.status === 'dead').length)
 
 const rows = computed(() => {
@@ -123,7 +126,17 @@ function onAction(key: string, s: Site) {
               </n-dropdown>
             </td>
           </tr>
-          <tr v-if="!rows.length"><td colspan="7" class="empty">没有异常站点</td></tr>
+          <tr v-if="!rows.length"><td colspan="7" class="empty">
+            <EmptyState
+              :icon="ShieldCheck"
+              :title="uncheckedCount > 0 ? '还有站点未检测' : '没有异常站点'"
+              :hint="uncheckedCount > 0 ? `有 ${uncheckedCount} 个站点尚未检测，结果可能不完整` : '最近一次检测未发现失效、异常或访问受限'"
+            >
+              <n-button size="small" data-testid="health-check-empty" :disabled="store.checking" @click="checkAll">
+                {{ uncheckedCount > 0 ? '检测未检测站点' : '重新检测' }}
+              </n-button>
+            </EmptyState>
+          </td></tr>
         </tbody>
       </table>
     </div>

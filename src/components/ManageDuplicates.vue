@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
+import { CopyCheck } from 'lucide-vue-next'
 import { NButton, NInput, NModal, NRadio, NRadioGroup, NSelect, NText, useDialog } from 'naive-ui'
 import { useAppStore, DUPLICATE_TAG } from '../store/app'
+import EmptyState from './EmptyState.vue'
 import { CANCEL_FOCUS_DIALOG } from '../utils/confirm'
 import { formatCheckTime } from '../utils/siteFormat'
 import type { DuplicateGroup, Site, SiteStatus } from '../types'
@@ -38,6 +40,9 @@ const summary = computed(() => {
   const reducible = all.reduce((n, g) => n + g.sites.length - 1, 0)
   return `共 ${all.length} 组 · ${sites} 条 · 可减少 ${reducible}`
 })
+function rescan() {
+  store.rescanDuplicates()
+}
 
 const categoryOptions = computed(() => [
   { label: '（未分类）', value: '' },
@@ -143,7 +148,11 @@ function markExact() {
       <span class="manage-summary">{{ summary }}</span>
     </div>
     <div class="manage-table-wrap">
-      <div v-if="!groups.length" class="empty">暂无重复链接</div>
+      <div v-if="!groups.length" class="empty">
+        <EmptyState :icon="CopyCheck" title="暂无重复链接" hint="系统按规范化网址与疑似规则自动分组，可重新扫描">
+          <n-button size="small" data-testid="dup-rescan" @click="rescan">重新扫描</n-button>
+        </EmptyState>
+      </div>
       <section v-for="g in groups" :key="g.key" class="dup-group" :data-group-key="g.key">
         <div class="dup-head">
           <button class="chev" :aria-label="collapsed.has(g.key) ? '展开' : '折叠'" @click="toggleCollapse(g.key)">{{ collapsed.has(g.key) ? '▸' : '▾' }}</button>

@@ -698,7 +698,7 @@ onUnmounted(() => {
                   @exit="exitAfterDataError"
                 />
                 <RecycleView v-if="store.view.kind === 'recycle'" />
-                <SiteTable v-else @import="modal = 'import'" @edit="openEdit" @check-site="(ids: string[]) => ids.length === 1 ? store.checkOne(ids[0]) : store.checkSelected(ids)" @move="pickIds = $event" @tag="tagIds = $event" @cleanup="deadCleanup = true" />
+                <SiteTable v-else @import="modal = 'import'" @add="openAdd" @edit="openEdit" @check-site="(ids: string[]) => ids.length === 1 ? store.checkOne(ids[0]) : store.checkSelected(ids)" @move="pickIds = $event" @tag="tagIds = $event" @cleanup="deadCleanup = true" />
               </main>
               <div
                 v-if="!store.sidebarFolded"

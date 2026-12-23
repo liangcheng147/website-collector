@@ -47,7 +47,7 @@ describe('SiteTable', () => {
     expect(w.find('.empty-state').exists()).toBe(true)
     expect(w.find('.empty-state .empty-icon').exists()).toBe(true)
     expect(w.text()).toContain('还没有网站')
-    expect(w.text()).toContain('点击右上角「添加」开始归集你的链接')
+    expect(w.text()).toContain('添加第一个网站，或导入已有书签开始归集')
   })
   it('有站点但筛选无结果时提示调整筛选', () => {
     const store = useAppStore()
@@ -57,7 +57,7 @@ describe('SiteTable', () => {
     const w = mount(SiteTable)
     expect(w.find('.empty-state').exists()).toBe(true)
     expect(w.text()).toContain('当前筛选没有结果')
-    expect(w.text()).toContain('试着切换分类、标签或清空搜索')
+    expect(w.text()).toContain('试着切换分类、标签，或清除搜索与筛选')
   })
   it('未分类视图为空时提示所有站点都已分类', () => {
     const store = useAppStore()
