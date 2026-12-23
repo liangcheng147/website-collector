@@ -7,6 +7,7 @@ mod csv;
 mod data;
 mod favicon;
 mod md;
+mod migrate;
 mod settings;
 mod verify;
 mod window_state;
@@ -108,6 +109,7 @@ pub fn run() {
             commands::create_backup,
             commands::restore_backup,
             commands::get_data_usage,
+            commands::preview_migration,
             commands::set_backup_dir,
             commands::open_backup_dir,
             commands::set_backup_lock,

@@ -15,6 +15,7 @@ import { useAppStore } from '../store/app'
 import { CANCEL_FOCUS_DIALOG } from '../utils/confirm'
 import { resetTableLayout } from '../composables/useTableLayout'
 import { resetSidebarWidth } from '../composables/useSidebarResize'
+import MigrationModal from './MigrationModal.vue'
 import { SEARCH_HISTORY_CLEARED_EVENT } from '../store/settings'
 import appIcon from '../../src-tauri/icons/128x128.png'
 import type { BackupInfo, CheckScope, Settings, DataUsage } from '../types'
@@ -401,6 +402,7 @@ async function openDir() {
 }
 const dataDirBusy = ref(false)
 const backupDirBusy = ref(false)
+const migrationOpen = ref(false)
 const usage = ref<DataUsage | null>(null)
 const MODE_LABEL: Record<'standard' | 'portable' | 'custom', string> = {
   standard: '标准目录（系统用户目录）',
@@ -1302,7 +1304,9 @@ function askRestore(b: BackupInfo) {
               </n-radio-group>
               <n-button size="small" data-testid="data-dir-pick" :disabled="dataDirBusy" @click="chooseCustomDir">选择文件夹</n-button>
               <n-button size="small" data-testid="data-dir-reconnect" :disabled="dataDirBusy" @click="reconnectDataDir">重连检测</n-button>
+              <n-button size="small" quaternary data-testid="migration-open" @click="migrationOpen = true">迁移数据位置…</n-button>
             </div>
+            <MigrationModal v-if="migrationOpen" @close="migrationOpen = false" />
             <n-alert v-if="store.location.status !== 'ok'" type="error" :bordered="false" data-testid="data-dir-alert">
               {{ store.location.message }}
             </n-alert>

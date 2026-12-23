@@ -396,6 +396,18 @@ pub fn delete_backup(app: tauri::AppHandle, path: String) -> Result<(), String> 
     data::delete_backup_in(&dir, &app_data_dir(&app), std::path::Path::new(&path))
 }
 
+/// 生成迁移计划：只检查与预览，不写任何文件。
+#[tauri::command]
+pub fn preview_migration(app: tauri::AppHandle, target: String) -> Result<crate::migrate::MigrationPlan, String> {
+    let source = active_data_dir(&app);
+    let app_dir = app_data_dir(&app);
+    Ok(crate::migrate::inspect_migration(
+        &source,
+        std::path::Path::new(&target),
+        &app_dir,
+    ))
+}
+
 /// 数据占用：活动库、图标、备份与合计；用于数据与备份页展示。
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]

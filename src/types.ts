@@ -199,3 +199,31 @@ export interface DataUsage {
   backupDir: string
   backupIsCustom: boolean
 }
+/** 迁移预检：只读计划，不包含执行 */
+export interface MigrationItem {
+  key: 'library' | 'settings' | 'icons' | 'backups' | string
+  label: string
+  sourcePresent: boolean
+  targetPresent: boolean
+  bytes: number
+}
+export interface TargetSummary {
+  siteCount: number
+  categoryCount: number
+  tagCount: number
+  backupCount: number
+  modifiedMs: number
+  readable: boolean
+}
+export interface MigrationPlan {
+  sourceDir: string
+  targetDir: string
+  sourceBytes: number
+  targetBytes: number
+  freeBytes: number | null
+  items: MigrationItem[]
+  targetSummary: TargetSummary | null
+  blocking: string[]
+  warnings: string[]
+  status: 'blocked' | 'needs-choice' | 'ready'
+}
