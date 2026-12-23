@@ -1,11 +1,12 @@
 # 下一步只执行下一张卡
 
-当前任务：[10-D](10-D.md) 待执行
+当前任务：[10-E](10-E.md) 待执行
 
-上轮已知：`codex/desktop-ui @ 42a9e8c`（10-C Rust 回归完成；10-B 全量 Playwright 101 通过 0 失败；06-A 至 06-R、06-S.1、07-A 至 07-H 已提交，07-I、08-A 至 08-J、09-A 至 09-H、10-A、10-B、10-B.1 已记录）。
+上轮已知：`codex/desktop-ui @ c4540ee`（10-D 视觉矩阵完成，无代码改动；10-C Rust 回归 180 通过；10-B 全量 Playwright 101 通过）。
 
-验证：`cargo test --locked` 退出码 0，180 通过 0 失败 0 忽略，9.20s；清理后仅剩 1 条既有警告（`parse_csv` 未使用）。
-缺口：无 Rust 回归失败；`parse_csv` 警告待后续清理。
+验证：Playwright 视觉矩阵 19 通过 0 失败；20 张截图生成于 `output/visual/10-D/`；四主题浅深、管理/设置/弹窗/菜单、900×600/1200×800/1920×1080/最大化/100-150% 模拟均无横向溢出，表格可滚、状态栏与添加按钮可见。
+未测：真实 Windows DPI 缩放、真实窗口控件/透明圆角/拖动、真实最大化事件、逐像素颜色比对。
+缺口：无视觉回归失败；真实系统缩放与窗口控件待 10-E/人工验收。
 阻塞：无。
-下一步：执行 10-D，先读 AGENTS.md、RULES.md、NEXT.md、10-D.md。
-结果文件：docs/ui-tasks/10-C.result.md
+下一步：执行 10-E，先读 AGENTS.md、RULES.md、NEXT.md、10-E.md。
+结果文件：docs/ui-tasks/10-D.result.md
