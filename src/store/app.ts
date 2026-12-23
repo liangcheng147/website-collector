@@ -540,7 +540,14 @@ export const useAppStore = defineStore('app', {
       this.selectedTag = null
     },
     /** 切换主视图（命令面板用）：只改 view，不动关键词/筛选/排序。 */
-    setView(view: View) { this.view = view },
+    setView(view: View) {
+      this.view = view
+      // 切换视图后，隐藏项不应继续留在批量选择里
+      const visible = new Set(this.filteredSites.map(s => s.id))
+      this.selectedIds = this.selectedIds.filter(id => visible.has(id))
+      if (this.activeId && !visible.has(this.activeId)) this.activeId = null
+      if (this.lastSelectedId && !visible.has(this.lastSelectedId)) this.lastSelectedId = null
+    },
     /** 侧栏折叠/展开；折叠不改动宽度偏好，展开后恢复先前宽度。 */
     toggleSidebarFold(force?: boolean) {
       const next = force ?? !this.sidebarFolded

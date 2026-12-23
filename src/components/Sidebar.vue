@@ -20,7 +20,7 @@ const folded = computed(() => store.sidebarFolded)
 const flyout = ref<'categories' | 'tags' | null>(null)
 
 function setView(kind: View['kind'], id?: string) {
-  store.view = { kind, id }
+  store.setView({ kind, id })
 }
 function toggleFold() { store.toggleSidebarFold() }
 function toggleFlyout(kind: 'categories' | 'tags') {
