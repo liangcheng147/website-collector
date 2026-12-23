@@ -3,7 +3,7 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { h, nextTick, type Component } from 'vue'
 import { mount, flushPromises } from '@vue/test-utils'
-import { NDialogProvider, NSlider } from 'naive-ui'
+import { NDialogProvider, NSlider, NSelect } from 'naive-ui'
 import { useAppStore } from '../store/app'
 import { PALETTES } from '../theme'
 import { THEME_CACHE_KEY, PALETTE_CACHE_KEY } from '../store/settings'
@@ -449,6 +449,7 @@ describe('SettingsModal', () => {
     await store.updateSettings({
       zoom: 160, autoCheck: true, checkInterval: 30, checkScope: 'tag', retryCount: 4, concurrency: 6,
       checkHistoryLimit: 12, backupLimit: 30, recordVisits: false, autoCheckUpdate: false, restoreLastView: false,
+      closeAction: 'ask',
       showSiteIcons: false, simplifyUrl: false, showStarColumn: false, starFirst: false,
       showCategoryCounts: false, hideZeroCounts: false,
       autoTitle: false, clipboardPrompt: false, inheritCategory: false, duplicateWarning: false,
@@ -474,7 +475,7 @@ describe('SettingsModal', () => {
     await openTab('settings-tab-general')
     byTestId('btn-reset-general').click()
     await confirmReset()
-    expect(store.settings).toMatchObject({ autoCheckUpdate: true, restoreLastView: true })
+    expect(store.settings).toMatchObject({ autoCheckUpdate: true, restoreLastView: true, closeAction: 'exit' })
     expect(store.data.sites.map(s => s.id)).toEqual(['keep-a', 'keep-b'])
 
     await openTab('settings-tab-display')
@@ -557,6 +558,12 @@ describe('SettingsModal', () => {
     updateLabel.click()
     await nextTick()
     expect(store.settings.autoCheckUpdate).toBe(false)
+    const wrapper = mounted[mounted.length - 1]
+    const closeSelect = wrapper.findAllComponents(NSelect).find(s => s.attributes('data-testid') === 'settings-close-action')
+    expect(closeSelect).toBeTruthy()
+    closeSelect!.vm.$emit('update:value', 'ask')
+    await nextTick()
+    expect(store.settings.closeAction).toBe('ask')
   })
 
   it('renders list preferences and resets columns, sort and sidebar layout', async () => {

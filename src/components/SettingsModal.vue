@@ -124,7 +124,7 @@ function resetAppearance() {
 }
 function applySectionDefaults(key: Exclude<SectionKey, 'theme'>) {
   if (key === 'general') {
-    void store.updateSettings({ autoCheckUpdate: true, restoreLastView: true })
+    void store.updateSettings({ autoCheckUpdate: true, restoreLastView: true, closeAction: 'exit' })
   } else if (key === 'display') {
     clearSliderDraft('zoom')
     store.clearZoomPreview()
@@ -231,6 +231,10 @@ const restoreLastView = computed({
 })
 function toggleRestoreLastView() {
   store.updateSettings({ restoreLastView: !restoreLastView.value })
+}
+function setCloseAction(value: string | number | null) {
+  if (value === null || value === undefined) return
+  void store.updateSettings({ closeAction: String(value) as 'exit' | 'ask' })
 }
 function toggleAutoFetchFavicon() {
   store.updateSettings({ autoFetchFavicon: !store.settings.autoFetchFavicon })
@@ -513,6 +517,23 @@ function askRestore(b: BackupInfo) {
                     <n-switch v-model:value="autoCheckUpdate" aria-labelledby="auto-update-label" />
                     <span id="auto-update-label" @click="toggleAutoCheck">启动时自动检查更新</span>
                   </div>
+                </div>
+              </div>
+            </div>
+            <div class="settings-group">
+              <n-text class="group-title" depth="1">关闭主窗</n-text>
+              <div class="setting-row">
+                <div class="setting-copy">
+                  <n-text class="group-title" depth="1">关闭行为</n-text>
+                  <n-text class="group-hint" depth="3">尚无托盘时不隐藏窗口；关闭按钮、Alt+F4 和原生关闭共用此行为。</n-text>
+                </div>
+                <div class="setting-control">
+                  <n-select
+                    :value="store.settings.closeAction ?? 'exit'"
+                    :options="[{ label: '退出应用', value: 'exit' }, { label: '每次询问', value: 'ask' }]"
+                    data-testid="settings-close-action"
+                    @update:value="setCloseAction"
+                  />
                 </div>
               </div>
             </div>

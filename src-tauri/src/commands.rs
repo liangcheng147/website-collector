@@ -193,8 +193,9 @@ pub fn toggle_maximize_window(app: tauri::AppHandle) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub fn close_window(app: tauri::AppHandle) -> Result<(), String> {
+pub fn close_window(app: tauri::AppHandle, state: tauri::State<'_, CloseState>) -> Result<(), String> {
     save_window_state_now(&app);
+    state.force.store(true, Ordering::SeqCst);
     main_window(&app)?.close().map_err(|e| e.to_string())
 }
 
@@ -266,6 +267,19 @@ pub struct BootState {
     pub shown: AtomicBool,
 }
 
+/// 关闭分派：原生关闭事件先交给前端确认，确认后才允许真正关闭。
+#[derive(Default)]
+pub struct CloseState {
+    pub force: AtomicBool,
+}
+
+pub fn focus_main_window(app: &tauri::AppHandle) -> Result<(), String> {
+    let win = main_window(app)?;
+    let _ = win.unminimize();
+    win.show().map_err(|e| e.to_string())?;
+    win.set_focus().map_err(|e| e.to_string())
+}
+
 pub fn reveal_main_window(app: &tauri::AppHandle, state: &BootState) -> Result<(), String> {
     // 幂等：前端首帧、原生 5 秒看门狗和用户重试都可能调用。
     if state.shown.swap(true, Ordering::SeqCst) {
@@ -294,8 +308,9 @@ pub fn show_main_window(app: tauri::AppHandle, state: tauri::State<'_, BootState
 }
 
 #[tauri::command]
-pub fn exit_app(app: tauri::AppHandle) {
+pub fn exit_app(app: tauri::AppHandle, state: tauri::State<'_, CloseState>) {
     save_window_state_now(&app);
+    state.force.store(true, Ordering::SeqCst);
     app.exit(0);
 }
 

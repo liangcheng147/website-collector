@@ -39,6 +39,7 @@ pub struct Settings {
     #[serde(default = "default_history_limit")] pub check_history_limit: u32,
     #[serde(default)] pub quick_add_enabled: bool,
     #[serde(default = "default_quick_add_shortcut")] pub quick_add_shortcut: String,
+    #[serde(default = "default_close_action")] pub close_action: String,
     #[serde(default = "backup_limit")] pub backup_limit: usize,
     #[serde(default = "default_true")] pub record_visits: bool,
     #[serde(default)] pub stale_only: bool,
@@ -62,6 +63,7 @@ fn default_retry_count() -> u32 { 1 }
 fn default_concurrency() -> u32 { 3 }
 fn default_history_limit() -> u32 { 5 }
 fn default_quick_add_shortcut() -> String { "Ctrl+Alt+N".into() }
+fn default_close_action() -> String { "exit".into() }
 
 impl Settings {
     pub fn defaults() -> Self {
@@ -91,6 +93,7 @@ impl Settings {
             check_history_limit: default_history_limit(),
             quick_add_enabled: false,
             quick_add_shortcut: default_quick_add_shortcut(),
+            close_action: default_close_action(),
             backup_limit: backup_limit(), record_visits: true, stale_only: false,
             auto_check: false,
             check_interval: 0,
@@ -152,6 +155,13 @@ fn normalize_quick_add_shortcut(value: &str) -> String {
     if trimmed.is_empty() { default_quick_add_shortcut() } else { trimmed.to_string() }
 }
 
+fn normalize_close_action(value: &str) -> String {
+    match value.trim() {
+        "exit" | "ask" => value.trim().to_string(),
+        _ => default_close_action(),
+    }
+}
+
 pub fn load_settings(data_dir: &Path) -> Settings {
     let path = settings_file_path(data_dir);
     if !path.exists() { return Settings::defaults(); }
@@ -162,6 +172,7 @@ pub fn load_settings(data_dir: &Path) -> Settings {
                 parsed.check_scope = normalize_check_scope(&parsed.check_scope);
                 parsed.check_history_limit = normalize_history_limit(parsed.check_history_limit);
                 parsed.quick_add_shortcut = normalize_quick_add_shortcut(&parsed.quick_add_shortcut);
+                parsed.close_action = normalize_close_action(&parsed.close_action);
                 normalize_view(&mut parsed.last_view);
                 parsed
             }
@@ -182,6 +193,7 @@ pub fn save_settings(data_dir: &Path, s: &Settings) -> Result<(), String> {
     normalized.check_scope = normalize_check_scope(&normalized.check_scope);
     normalized.check_history_limit = normalize_history_limit(normalized.check_history_limit);
     normalized.quick_add_shortcut = normalize_quick_add_shortcut(&normalized.quick_add_shortcut);
+    normalized.close_action = normalize_close_action(&normalized.close_action);
     normalize_view(&mut normalized.last_view);
     let json = serde_json::to_string_pretty(&normalized).map_err(|e| e.to_string())?;
     fs::write(&path, json).map_err(|e| e.to_string())
@@ -514,6 +526,27 @@ mod tests {
         let loaded = load_settings(&d);
         assert!(loaded.quick_add_enabled);
         assert_eq!(loaded.quick_add_shortcut, "Ctrl+Alt+Q");
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn missing_close_action_defaults_exit() {
+        let d = tmp_dir("close_action_missing");
+        fs::write(settings_file_path(&d), r#"{"theme":"dark","zoom":110}"#).unwrap();
+        assert_eq!(load_settings(&d).close_action, "exit");
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn close_action_roundtrip_and_unknown_fallback() {
+        let d = tmp_dir("close_action_roundtrip");
+        let mut s = Settings::defaults();
+        s.close_action = "ask".into();
+        save_settings(&d, &s).unwrap();
+        assert_eq!(load_settings(&d).close_action, "ask");
+        s.close_action = "minimize".into();
+        save_settings(&d, &s).unwrap();
+        assert_eq!(load_settings(&d).close_action, "exit");
         let _ = fs::remove_dir_all(&d);
     }
 

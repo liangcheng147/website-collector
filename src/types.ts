@@ -91,6 +91,8 @@ export interface Settings {
   /** 全局快速收藏快捷键；桌面功能启用后生效。 */
   quickAddEnabled?: boolean
   quickAddShortcut?: string
+  /** 关闭主窗行为；尚无托盘时只提供退出或每次询问。 */
+  closeAction?: 'exit' | 'ask'
   backupLimit?: number
   recordVisits?: boolean
   staleOnly?: boolean

@@ -66,7 +66,7 @@ export const initialState = () => ({
     showCategoryCounts: true, hideZeroCounts: true,
     autoTitle: true, clipboardPrompt: true, inheritCategory: true, duplicateWarning: true,
     recentSearch: true, singleDeleteUndo: true, batchConfirm: true, checkHistoryLimit: 5,
-    quickAddEnabled: false, quickAddShortcut: 'Ctrl+Alt+N',
+    quickAddEnabled: false, quickAddShortcut: 'Ctrl+Alt+N', closeAction: 'exit',
     autoCheck: false, checkInterval: 0, checkScope: 'all', retryCount: 1, concurrency: 3,
   } as Settings,
   sortKey: null as 'name' | 'url' | 'status' | 'category' | 'note' | 'lastCheck' | null,

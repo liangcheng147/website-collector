@@ -11,7 +11,7 @@ mod settings;
 mod verify;
 mod window_state;
 
-use tauri::Manager;
+use tauri::{Emitter, Manager};
 
 #[tauri::command]
 fn greet(name: &str) -> String {
@@ -21,11 +21,15 @@ fn greet(name: &str) -> String {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
+            let _ = commands::focus_main_window(app);
+        }))
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
         .manage(commands::BootState::default())
+        .manage(commands::CloseState::default())
         .setup(|app| {
             // 原生看门狗：前端脚本失败或卡住时，5 秒后仍要保证窗口可见，
             // 让用户看到首帧/骨架/错误态，而不是永久停在隐藏窗口。
@@ -36,9 +40,15 @@ pub fn run() {
                     tauri::WindowEvent::Moved(_) | tauri::WindowEvent::Resized(_) => {
                         commands::save_window_state_snapshot(&event_handle);
                     }
-                    tauri::WindowEvent::CloseRequested { .. } => {
+                    tauri::WindowEvent::CloseRequested { api, .. } => {
+                    let close_state = event_handle.state::<commands::CloseState>();
+                    if close_state.force.load(std::sync::atomic::Ordering::SeqCst) {
                         commands::save_window_state_now(&event_handle);
+                    } else {
+                        api.prevent_close();
+                        let _ = event_handle.emit("app-close-requested", ());
                     }
+                }
                     _ => {}
                 });
             }

@@ -35,6 +35,8 @@ import type { Category, Site, View } from './types'
 import { checkForUpdate } from './updater'
 import { CANCEL_FOCUS_DIALOG } from './utils/confirm'
 import { useRiskConfirm } from './composables/useRiskConfirm'
+import { useAppClose } from './composables/useAppClose'
+import { listen } from '@tauri-apps/api/event'
 import {
   useSidebarResize,
   SIDEBAR_MIN_WIDTH,
@@ -44,6 +46,7 @@ import {
 const store = useAppStore()
 const dialogProvider = ref<DialogProviderInst | null>(null)
 const { requestDelete, requestStar } = useRiskConfirm(dialog)
+const { requestClose } = useAppClose(dialog)
 useSchedule()
 // 与 store.applyAppearance 读同一个 resolveTheme 与系统偏好，保证 data-theme 与 Naive 主题一致
 const theme = computed(() => resolveTheme(store.appearanceSettings, store.systemDark))
@@ -53,6 +56,7 @@ const skeleton = ref(false)
 const slowBoot = ref(false)
 let skeletonTimer: number | undefined
 let slowTimer: number | undefined
+let unlistenClose: (() => void) | undefined
 const bootStart = typeof performance !== 'undefined' ? performance.now() : Date.now()
 let viewSaveTimer: number | undefined
 watch(() => [store.view.kind, store.view.id] as const, () => {
@@ -508,6 +512,9 @@ function onGlobalKey(e: KeyboardEvent) {
 }
 onMounted(async () => {
   document.addEventListener('keydown', onGlobalKey)
+  try {
+    unlistenClose = await listen('app-close-requested', () => { requestClose() })
+  } catch { /* 浏览器或旧后端没有原生关闭事件 */ }
   store.startSystemThemeWatch()
   const elapsed = typeof performance !== 'undefined' ? performance.now() - bootStart : 0
   skeletonTimer = window.setTimeout(() => { skeleton.value = true }, Math.max(0, 300 - elapsed))
@@ -541,6 +548,7 @@ onMounted(async () => {
 })
 onUnmounted(() => {
   document.removeEventListener('keydown', onGlobalKey)
+  unlistenClose?.()
   store.stopSystemThemeWatch()
   if (viewSaveTimer !== undefined) window.clearTimeout(viewSaveTimer)
   if (skeletonTimer !== undefined) window.clearTimeout(skeletonTimer)
