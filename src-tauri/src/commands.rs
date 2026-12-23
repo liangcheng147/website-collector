@@ -476,6 +476,24 @@ pub fn execute_migration(
     Ok(report)
 }
 
+/// 隔离解包并校验迁移包（不改动现有库）。
+#[tauri::command]
+pub fn inspect_migration_package_cmd(path: String) -> Result<crate::migrate::MigrationPackagePreview, String> {
+    crate::migrate::inspect_migration_package(std::path::Path::new(&path))
+}
+
+/// 应用已校验的迁移包：合并到当前库，迁移图标与备份。
+#[tauri::command]
+pub fn apply_migration_package(app: tauri::AppHandle, temp_dir: String) -> Result<crate::migrate::MigrationReport, String> {
+    let report = crate::migrate::apply_migration_package(
+        &active_data_dir(&app),
+        &app_data_dir(&app),
+        std::path::Path::new(&temp_dir),
+    )?;
+    let _ = app.emit("data-changed", ());
+    Ok(report)
+}
+
 /// 导出迁移包 ZIP：库 + 设置 + 可选图标/备份 + 清单。
 #[tauri::command]
 pub fn export_migration_package(

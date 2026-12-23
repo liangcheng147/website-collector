@@ -5,9 +5,9 @@ use std::fs::File;
 use std::io::{BufWriter, Write};
 use std::path::Path;
 
-const LOCAL_SIG: u32 = 0x0403_4b50;
-const CENTRAL_SIG: u32 = 0x0201_4b50;
-const EOCD_SIG: u32 = 0x0605_4b50;
+pub const LOCAL_SIG: u32 = 0x0403_4b50;
+pub const CENTRAL_SIG: u32 = 0x0201_4b50;
+pub const EOCD_SIG: u32 = 0x0605_4b50;
 
 fn crc32(data: &[u8]) -> u32 {
     let mut crc = 0xffff_ffffu32;

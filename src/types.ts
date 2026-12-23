@@ -241,3 +241,15 @@ export interface MigrationReport {
   backupCount: number
   keptSource: boolean
 }
+export interface MigrationPackagePreview {
+  appVersion: string
+  dataVersion: number
+  siteCount: number
+  categoryCount: number
+  tagCount: number
+  backupCount: number
+  includesIcons: boolean
+  includesBackups: boolean
+  tempDir: string
+  warnings: string[]
+}

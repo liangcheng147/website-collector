@@ -36,6 +36,8 @@ const openBackupDirMock = vi.fn()
 const setBackupLockMock = vi.fn()
 const deleteBackupMock = vi.fn()
 const exportMigrationPackageMock = vi.fn()
+const inspectMigrationPackageMock = vi.fn()
+const applyMigrationPackageMock = vi.fn()
 
 vi.mock('../api', () => ({
   getDataFilePath: () => getDataFilePathMock(),
@@ -58,6 +60,8 @@ vi.mock('../api', () => ({
   setBackupLock: (...args: unknown[]) => setBackupLockMock(...args),
   deleteBackup: (...args: unknown[]) => deleteBackupMock(...args),
   exportMigrationPackage: (...args: unknown[]) => exportMigrationPackageMock(...args),
+  inspectMigrationPackage: (...args: unknown[]) => inspectMigrationPackageMock(...args),
+  applyMigrationPackage: (...args: unknown[]) => applyMigrationPackageMock(...args),
 }))
 vi.mock('../updater', () => ({
   checkForUpdate: () => checkForUpdateMock(),
@@ -134,6 +138,15 @@ describe('SettingsModal', () => {
     exportMigrationPackageMock.mockReset().mockResolvedValue({
       sourceDir: 'C:/data', targetDir: 'D:/pkg.zip', mode: 'export', movedItems: [],
       siteCount: 2, categoryCount: 0, tagCount: 0, backupCount: 0, keptSource: true,
+    })
+    inspectMigrationPackageMock.mockReset().mockResolvedValue({
+      appVersion: '0.5.0', dataVersion: 1, siteCount: 3, categoryCount: 1, tagCount: 2,
+      backupCount: 1, includesIcons: true, includesBackups: true,
+      tempDir: 'C:/tmp/pkg', warnings: [],
+    })
+    applyMigrationPackageMock.mockReset().mockResolvedValue({
+      sourceDir: 'C:/tmp/pkg', targetDir: 'C:/data', mode: 'package', movedItems: [],
+      siteCount: 5, categoryCount: 1, tagCount: 2, backupCount: 1, keptSource: true,
     })
     saveDataMock.mockReset().mockResolvedValue(undefined)
   })

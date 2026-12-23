@@ -19,7 +19,7 @@ import MigrationModal from './MigrationModal.vue'
 import BackupManagerModal from './BackupManagerModal.vue'
 import { SEARCH_HISTORY_CLEARED_EVENT } from '../store/settings'
 import appIcon from '../../src-tauri/icons/128x128.png'
-import type { BackupInfo, CheckScope, Settings, DataUsage } from '../types'
+import type { BackupInfo, CheckScope, Settings, DataUsage, MigrationPackagePreview } from '../types'
 const emit = defineEmits(['close'])
 const store = useAppStore()
 const dialog = useDialog()
@@ -409,6 +409,40 @@ const exportBusy = ref(false)
 const exportIcons = ref(true)
 const exportBackups = ref(true)
 const exportMsg = ref('')
+const packagePreview = ref<MigrationPackagePreview | null>(null)
+const packageBusy = ref(false)
+async function importMigrationPackage() {
+  try {
+    const { open } = await import('@tauri-apps/plugin-dialog')
+    const path = await open({ multiple: false, filters: [{ name: '迁移包', extensions: ['zip'] }] })
+    if (!path) return
+    packageBusy.value = true
+    packagePreview.value = await api.inspectMigrationPackage(String(path))
+    exportMsg.value = '迁移包校验通过，尚未写入'
+  } catch (e) {
+    packagePreview.value = null
+    exportMsg.value = '迁移包校验失败：' + e
+  } finally {
+    packageBusy.value = false
+  }
+}
+async function applyMigrationPackage() {
+  const preview = packagePreview.value
+  if (!preview) return
+  if (!window.confirm('应用迁移包会先备份当前库，再合并收藏并导入图标与备份。继续？')) return
+  try {
+    packageBusy.value = true
+    const report = await api.applyMigrationPackage(preview.tempDir)
+    await store.init()
+    await store.refreshLocation()
+    packagePreview.value = null
+    exportMsg.value = `已应用迁移包，当前 ${report.siteCount} 条收藏`
+  } catch (e) {
+    exportMsg.value = '应用迁移包失败，已保留当前库：' + e
+  } finally {
+    packageBusy.value = false
+  }
+}
 async function exportMigrationPackage() {
   try {
     const { save } = await import('@tauri-apps/plugin-dialog')
@@ -1332,6 +1366,13 @@ function askRestore(b: BackupInfo) {
               <label><input v-model="exportBackups" type="checkbox" data-testid="export-backups" /> 包含历史备份</label>
             </div>
             <n-text v-if="exportMsg" class="group-hint" depth="3" data-testid="export-message">{{ exportMsg }}</n-text>
+            <div class="mode-row">
+              <n-button size="small" quaternary data-testid="migration-import" :disabled="packageBusy" @click="importMigrationPackage">导入迁移包…</n-button>
+              <n-button v-if="packagePreview" size="small" type="primary" data-testid="migration-apply" :disabled="packageBusy" @click="applyMigrationPackage">应用迁移包</n-button>
+            </div>
+            <n-text v-if="packagePreview" class="group-hint" depth="3" data-testid="migration-package-preview">
+              迁移包 v{{ packagePreview.appVersion }} / 数据版本 {{ packagePreview.dataVersion }}：{{ packagePreview.siteCount }} 条收藏、{{ packagePreview.categoryCount }} 个分类、{{ packagePreview.tagCount }} 个标签、{{ packagePreview.backupCount }} 份备份
+            </n-text>
             <MigrationModal v-if="migrationOpen" @close="migrationOpen = false" />
             <n-alert v-if="store.location.status !== 'ok'" type="error" :bordered="false" data-testid="data-dir-alert">
               {{ store.location.message }}

@@ -113,6 +113,8 @@ pub fn run() {
             commands::preview_migration,
             commands::execute_migration,
             commands::export_migration_package,
+            commands::inspect_migration_package_cmd,
+            commands::apply_migration_package,
             commands::set_backup_dir,
             commands::open_backup_dir,
             commands::set_backup_lock,

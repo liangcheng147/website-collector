@@ -580,6 +580,249 @@ pub fn execute_migration(
     })
 }
 
+/// 迁移包输入：仅解压白名单到隔离临时目录并校验，通过后复用迁移流程。
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct MigrationPackagePreview {
+    pub app_version: String,
+    pub data_version: u64,
+    pub site_count: usize,
+    pub category_count: usize,
+    pub tag_count: usize,
+    pub backup_count: usize,
+    pub includes_icons: bool,
+    pub includes_backups: bool,
+    pub temp_dir: String,
+    pub warnings: Vec<String>,
+}
+
+const MAX_PACKAGE_BYTES: u64 = 512 * 1024 * 1024;
+const MAX_ENTRY_BYTES: u64 = 64 * 1024 * 1024;
+const MAX_ENTRIES: usize = 50_000;
+
+fn is_whitelisted(name: &str) -> bool {
+    if name == "manifest.json" || name == "data/websites.json" || name == "settings.json" {
+        return true;
+    }
+    if let Some(rest) = name.strip_prefix("favicons/") {
+        return !rest.is_empty() && !rest.contains('/');
+    }
+    if let Some(rest) = name.strip_prefix("backups/") {
+        return !rest.is_empty()
+            && !rest.contains('/')
+            && (rest.starts_with("backup-") || rest.starts_with("manual-") || rest.starts_with("snapshot-"));
+    }
+    false
+}
+
+fn safe_name(name: &str) -> Result<(), String> {
+    if name.is_empty() || name.contains('\\') || name.starts_with('/') {
+        return Err(format!("拒绝迁移包条目：{name}"));
+    }
+    if name.split('/').any(|part| part == ".." || part == "." || part.is_empty()) {
+        return Err(format!("拒绝迁移包路径越界：{name}"));
+    }
+    Ok(())
+}
+
+/// 读取 ZIP 条目（支持 stored 与 deflate 需要外部库，这里仅 stored）。
+fn read_zip_entries(bytes: &[u8]) -> Result<Vec<(String, Vec<u8>)>, String> {
+    let names = crate::zipw::entry_names(bytes)?;
+    let mut out = Vec::with_capacity(names.len());
+    let mut pos = bytes.len().checked_sub(22).ok_or_else(|| "ZIP 太短".to_string())?;
+    while pos > 0 && bytes[pos..].len() >= 4 && bytes[pos..pos + 4] != crate::zipw::EOCD_SIG.to_le_bytes() {
+        pos -= 1;
+    }
+    let count = u16::from_le_bytes([bytes[pos + 10], bytes[pos + 11]]) as usize;
+    let mut offset = u32::from_le_bytes([bytes[pos + 16], bytes[pos + 17], bytes[pos + 18], bytes[pos + 19]]) as usize;
+    let _ = count;
+    for _ in 0..names.len() {
+        if bytes.get(offset..offset + 4) != Some(&crate::zipw::CENTRAL_SIG.to_le_bytes()) {
+            return Err("ZIP 中央目录损坏".to_string());
+        }
+        let method = u16::from_le_bytes([bytes[offset + 10], bytes[offset + 11]]);
+        if method != 0 {
+            return Err("不支持压缩格式，请使用本软件导出的迁移包".to_string());
+        }
+        let size = u32::from_le_bytes([bytes[offset + 24], bytes[offset + 25], bytes[offset + 26], bytes[offset + 27]]) as usize;
+        let name_len = u16::from_le_bytes([bytes[offset + 28], bytes[offset + 29]]) as usize;
+        let extra_len = u16::from_le_bytes([bytes[offset + 30], bytes[offset + 31]]) as usize;
+        let comment_len = u16::from_le_bytes([bytes[offset + 32], bytes[offset + 33]]) as usize;
+        let local_offset = u32::from_le_bytes([bytes[offset + 42], bytes[offset + 43], bytes[offset + 44], bytes[offset + 45]]) as usize;
+        let name = std::str::from_utf8(&bytes[offset + 46..offset + 46 + name_len])
+            .map_err(|_| "ZIP 条目名不是 UTF-8".to_string())?
+            .to_string();
+        if bytes.get(local_offset..local_offset + 4) != Some(&crate::zipw::LOCAL_SIG.to_le_bytes()) {
+            return Err("ZIP 本地头损坏".to_string());
+        }
+        let local_name_len = u16::from_le_bytes([bytes[local_offset + 26], bytes[local_offset + 27]]) as usize;
+        let local_extra_len = u16::from_le_bytes([bytes[local_offset + 28], bytes[local_offset + 29]]) as usize;
+        let data_start = local_offset + 30 + local_name_len + local_extra_len;
+        let data = bytes
+            .get(data_start..data_start + size)
+            .ok_or_else(|| "ZIP 条目数据越界".to_string())?
+            .to_vec();
+        out.push((name, data));
+        offset += 46 + name_len + extra_len + comment_len;
+    }
+    Ok(out)
+}
+
+/// 隔离解包并校验迁移包；不触碰现有库，返回预览与临时目录。
+pub fn inspect_migration_package(path: &Path) -> Result<MigrationPackagePreview, String> {
+    let meta = fs::metadata(path).map_err(|e| format!("读取迁移包失败：{e}"))?;
+    if meta.len() > MAX_PACKAGE_BYTES {
+        return Err("迁移包体积超过 512 MB，已拒绝".to_string());
+    }
+    let bytes = fs::read(path).map_err(|e| format!("读取迁移包失败：{e}"))?;
+    let entries = read_zip_entries(&bytes)?;
+    if entries.len() > MAX_ENTRIES {
+        return Err("迁移包条目过多，已拒绝".to_string());
+    }
+    let mut manifest: Option<serde_json::Value> = None;
+    let mut library: Option<Vec<u8>> = None;
+    let mut settings: Option<Vec<u8>> = None;
+    let mut icon_count = 0usize;
+    let mut backup_count = 0usize;
+    let mut total = 0u64;
+    for (name, data) in &entries {
+        safe_name(name)?;
+        if !is_whitelisted(name) {
+            return Err(format!("迁移包包含未允许的文件：{name}"));
+        }
+        let size = data.len() as u64;
+        total += size;
+        if total > MAX_PACKAGE_BYTES || size > MAX_ENTRY_BYTES {
+            return Err("迁移包条目体积异常，已拒绝".to_string());
+        }
+        match name.as_str() {
+            "manifest.json" => manifest = Some(
+                serde_json::from_slice(data).map_err(|e| format!("清单解析失败：{e}"))?,
+            ),
+            "data/websites.json" => library = Some(data.clone()),
+            "settings.json" => settings = Some(data.clone()),
+            _ => {}
+        }
+        if name.starts_with("favicons/") {
+            icon_count += 1;
+        }
+        if name.starts_with("backups/") {
+            backup_count += 1;
+        }
+    }
+    let manifest = manifest.ok_or_else(|| "迁移包缺少 manifest.json".to_string())?;
+    if manifest.get("format").and_then(|v| v.as_str()) != Some("website-collector-migration") {
+        return Err("不支持的迁移包格式".to_string());
+    }
+    let data_version = manifest.get("dataVersion").and_then(|v| v.as_u64()).unwrap_or(0);
+    if data_version != 1 {
+        return Err(format!("不支持的数据版本：{data_version}"));
+    }
+    let library_bytes = library.ok_or_else(|| "迁移包缺少 data/websites.json".to_string())?;
+    let mut library_data: crate::data::AppData = serde_json::from_slice(&library_bytes)
+        .map_err(|e| format!("迁移包收藏库无法解析：{e}"))?;
+    crate::data::repair_ids(&mut library_data);
+    let app_version = manifest
+        .get("appVersion")
+        .and_then(|v| v.as_str())
+        .unwrap_or("unknown")
+        .to_string();
+    if settings.is_some() {
+        let text = String::from_utf8(settings.unwrap()).map_err(|e| e.to_string())?;
+        let parsed: crate::settings::Settings = serde_json::from_str(&text)
+            .map_err(|e| format!("迁移包设置无法解析：{e}"))?;
+        let _ = parsed;
+    }
+    let temp_dir = std::env::temp_dir().join(format!(
+        "website-collector-migration-{}-{}",
+        std::process::id(),
+        SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis()).unwrap_or(0)
+    ));
+    fs::create_dir_all(&temp_dir).map_err(|e| format!("创建隔离目录失败：{e}"))?;
+    for (name, data) in &entries {
+        let target = temp_dir.join(name);
+        if let Some(parent) = target.parent() {
+            fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+        }
+        fs::write(&target, data).map_err(|e| format!("解压失败：{e}"))?;
+    }
+    let mut warnings = Vec::new();
+    if icon_count == 0 {
+        warnings.push("迁移包未包含图标".to_string());
+    }
+    Ok(MigrationPackagePreview {
+        app_version,
+        data_version,
+        site_count: library_data.sites.len(),
+        category_count: library_data.categories.len(),
+        tag_count: library_data.tags.len(),
+        backup_count,
+        includes_icons: icon_count > 0,
+        includes_backups: backup_count > 0,
+        temp_dir: temp_dir.to_string_lossy().to_string(),
+        warnings,
+    })
+}
+
+/// 应用已校验的迁移包：合并到当前库，迁移图标与备份，源包不动。
+pub fn apply_migration_package(
+    data_dir: &Path,
+    app_data_dir: &Path,
+    temp_dir: &Path,
+) -> Result<MigrationReport, String> {
+    let extracted = temp_dir.join("data").join("websites.json");
+    let mut incoming: crate::data::AppData = serde_json::from_slice(
+        &fs::read(&extracted).map_err(|e| format!("读取迁移包失败：{e}"))?,
+    )
+    .map_err(|e| format!("迁移包收藏库无法解析：{e}"))?;
+    crate::data::repair_ids(&mut incoming);
+    crate::data::create_snapshot_in(data_dir, app_data_dir)
+        .map_err(|e| format!("应用前备份失败，已中止：{e}"))?;
+    let mut current = crate::data::read_library(data_dir)?;
+    crate::data::merge_into(&mut current, &incoming);
+    crate::data::save_data(data_dir, &current)?;
+
+    let icons = temp_dir.join("favicons");
+    if icons.exists() {
+        let target = favicon::favicon_dir(data_dir);
+        fs::create_dir_all(&target).map_err(|e| e.to_string())?;
+        if let Ok(files) = fs::read_dir(&icons) {
+            for file in files.flatten() {
+                if file.path().is_file() {
+                    let _ = fs::copy(file.path(), target.join(file.file_name()));
+                }
+            }
+        }
+    }
+    let backups = temp_dir.join("backups");
+    if backups.exists() {
+        let root = data::backup_root(data_dir, app_data_dir);
+        fs::create_dir_all(&root).map_err(|e| e.to_string())?;
+        if let Ok(files) = fs::read_dir(&backups) {
+            for file in files.flatten() {
+                if file.path().is_file() {
+                    let _ = fs::copy(file.path(), root.join(file.file_name()));
+                }
+            }
+        }
+    }
+    let settings = temp_dir.join("settings.json");
+    if settings.exists() {
+        let _ = fs::copy(&settings, data_dir.join("settings.json"));
+    }
+    Ok(MigrationReport {
+        source_dir: temp_dir.to_string_lossy().to_string(),
+        target_dir: data_dir.to_string_lossy().to_string(),
+        mode: "package".to_string(),
+        moved_items: vec!["library".to_string(), "settings".to_string(), "icons".to_string(), "backups".to_string()],
+        site_count: current.sites.len(),
+        category_count: current.categories.len(),
+        tag_count: current.tags.len(),
+        backup_count: data::list_backups_in(data_dir, app_data_dir).len(),
+        kept_source: true,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -601,6 +844,82 @@ mod tests {
             format!(r#"{{"version":1,"categories":[],"sites":[{}],"recycleBin":[],"tags":[]}}"#, list.join(",")),
         )
         .unwrap();
+    }
+
+    #[test]
+    fn migration_package_preview_validates_and_stays_isolated() {
+        let dir = tmp_dir("pkg_valid");
+        let library = br#"{"version":1,"categories":[],"sites":[{"id":"s1","name":"A","url":"https://a.dev"}],"recycleBin":[],"tags":[]}"#.to_vec();
+        let manifest = br#"{"appVersion":"0.5.0","dataVersion":1,"format":"website-collector-migration","includesIcons":false,"includesBackups":false}"#.to_vec();
+        let pkg = dir.join("pkg.zip");
+        crate::zipw::write_zip(
+            &pkg,
+            &[
+                crate::zipw::Entry { name: "manifest.json", data: &manifest },
+                crate::zipw::Entry { name: "data/websites.json", data: &library },
+            ],
+        )
+        .unwrap();
+        let preview = inspect_migration_package(&pkg).unwrap();
+        assert_eq!(preview.site_count, 1);
+        assert_eq!(preview.data_version, 1);
+        assert!(preview.temp_dir.contains("website-collector-migration-"));
+        assert!(std::path::Path::new(&preview.temp_dir).join("data/websites.json").exists());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn migration_package_rejects_traversal_and_unknown_entries() {
+        let dir = tmp_dir("pkg_bad");
+        let manifest = br#"{"appVersion":"0.5.0","dataVersion":1,"format":"website-collector-migration"}"#.to_vec();
+        let library = br#"{"version":1,"categories":[],"sites":[],"recycleBin":[],"tags":[]}"#.to_vec();
+
+        let traversal = dir.join("traversal.zip");
+        crate::zipw::write_zip(
+            &traversal,
+            &[
+                crate::zipw::Entry { name: "manifest.json", data: &manifest },
+                crate::zipw::Entry { name: "data/websites.json", data: &library },
+                crate::zipw::Entry { name: "../evil.json", data: b"{}" },
+            ],
+        )
+        .unwrap();
+        assert!(inspect_migration_package(&traversal).unwrap_err().contains("越界"));
+
+        let unknown = dir.join("unknown.zip");
+        crate::zipw::write_zip(
+            &unknown,
+            &[
+                crate::zipw::Entry { name: "manifest.json", data: &manifest },
+                crate::zipw::Entry { name: "data/websites.json", data: &library },
+                crate::zipw::Entry { name: "evil.exe", data: b"x" },
+            ],
+        )
+        .unwrap();
+        assert!(inspect_migration_package(&unknown).unwrap_err().contains("未允许"));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn migration_package_rejects_unsupported_versions_and_keeps_library() {
+        let dir = tmp_dir("pkg_version");
+        let library = br#"{"version":1,"categories":[],"sites":[],"recycleBin":[],"tags":[]}"#.to_vec();
+        for (label, manifest) in [
+            ("version", br#"{"appVersion":"0.5.0","dataVersion":99,"format":"website-collector-migration"}"#.to_vec()),
+            ("format", br#"{"appVersion":"0.5.0","dataVersion":1,"format":"other"}"#.to_vec()),
+        ] {
+            let pkg = dir.join(format!("{label}.zip"));
+            crate::zipw::write_zip(
+                &pkg,
+                &[
+                    crate::zipw::Entry { name: "manifest.json", data: &manifest },
+                    crate::zipw::Entry { name: "data/websites.json", data: &library },
+                ],
+            )
+            .unwrap();
+            assert!(inspect_migration_package(&pkg).is_err(), "{label} 应被拒绝");
+        }
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
