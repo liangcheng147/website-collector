@@ -1,9 +1,20 @@
 import type { AppData, Category, Site } from '../types'
-import type { CsvRow } from '../api'
 import { classifyUrlPair, urlKeys } from '../utils/url'
 
 export type ImportStrategy = 'skip' | 'smart' | 'incoming' | 'keep-both'
 export type ConflictKind = 'none' | 'exact' | 'suspect'
+
+/** CSV 行与 MD/HTML 预览行共用的最小结构，保证两种来源走同一份计划。 */
+export interface ImportPlanRow {
+  id: string
+  name: string
+  url: string
+  category: string
+  tags: string[]
+  note: string
+  starred: boolean
+  valid: boolean
+}
 
 export interface ImportPlanEntry {
   rowId: string
@@ -40,7 +51,7 @@ function ensureCategoryPath(data: AppData, path: string, idGen: () => string): s
   return parent?.id ?? null
 }
 
-function rowToSite(row: CsvRow, categoryId: string | null, now: string, idGen: () => string): Site {
+function rowToSite(row: ImportPlanRow, categoryId: string | null, now: string, idGen: () => string): Site {
   return {
     id: idGen(), name: row.name, url: row.url, categoryId,
     tags: [...row.tags], note: row.note, starred: row.starred,
@@ -48,7 +59,7 @@ function rowToSite(row: CsvRow, categoryId: string | null, now: string, idGen: (
   }
 }
 
-function smartPatch(existing: Site, row: CsvRow, data: AppData, target: string | null, idGen: () => string): Partial<Site> {
+function smartPatch(existing: Site, row: ImportPlanRow, data: AppData, target: string | null, idGen: () => string): Partial<Site> {
   const patch: Partial<Site> = {}
   if (!existing.name && row.name) patch.name = row.name
   if (!existing.categoryId) patch.categoryId = target ?? ensureCategoryPath(data, row.category, idGen)
@@ -60,7 +71,7 @@ function smartPatch(existing: Site, row: CsvRow, data: AppData, target: string |
   return patch
 }
 
-function incomingPatch(existing: Site, row: CsvRow, data: AppData, target: string | null, idGen: () => string): Partial<Site> {
+function incomingPatch(existing: Site, row: ImportPlanRow, data: AppData, target: string | null, idGen: () => string): Partial<Site> {
   const patch: Partial<Site> = {}
   if (row.name) patch.name = row.name
   if (row.category || target) patch.categoryId = target ?? ensureCategoryPath(data, row.category, idGen) ?? existing.categoryId
@@ -76,7 +87,7 @@ function incomingPatch(existing: Site, row: CsvRow, data: AppData, target: strin
  */
 export function planCsvImport(
   current: AppData,
-  rows: CsvRow[],
+  rows: ImportPlanRow[],
   selected: ReadonlySet<string>,
   strategy: ImportStrategy,
   targetCategory: string | null,

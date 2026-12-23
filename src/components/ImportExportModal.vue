@@ -3,7 +3,7 @@ import { computed, ref } from 'vue'
 import { NAlert, NButton, NCheckbox, NGrid, NGi, NInput, NModal, NRadio, NRadioGroup, NSelect, NSpace, NText, useDialog } from 'naive-ui'
 import { useAppStore } from '../store/app'
 import { collectCategoryIds } from '../store/tree'
-import { planCsvImport } from '../services/importPlan'
+import { planCsvImport, type ImportPlan, type ImportStrategy } from '../services/importPlan'
 import { classifyUrlPair, urlKeys } from '../utils/url'
 import { CANCEL_FOCUS_DIALOG } from '../utils/confirm'
 import * as api from '../api'
@@ -108,6 +108,21 @@ const csvMapping = computed(() => {
 const previewRows = computed(() => preview.value?.rows ?? [])
 const previewSearch = ref('')
 const previewSelected = ref<Set<string>>(new Set())
+const importStrategy = ref<ImportStrategy>('smart')
+const importTargetCategory = ref<string | null>(null)
+const importConfirmedSuspects = ref<Set<string>>(new Set())
+const IMPORT_STRATEGY_OPTIONS = [
+  { label: '跳过已存在', value: 'skip' },
+  { label: '智能补缺', value: 'smart' },
+  { label: '采用导入记录', value: 'incoming' },
+  { label: '两者保留', value: 'keep-both' },
+]
+function toggleSuspect(id: string, checked: boolean) {
+  const next = new Set(importConfirmedSuspects.value)
+  if (checked) next.add(id)
+  else next.delete(id)
+  importConfirmedSuspects.value = next
+}
 const previewFiltered = computed(() => {
   const q = previewSearch.value.trim().toLowerCase()
   return previewRows.value.filter(r => !q || r.name.toLowerCase().includes(q) || r.url.toLowerCase().includes(q) || r.category.toLowerCase().includes(q))
@@ -122,12 +137,34 @@ const previewCounts = computed(() => ({
 }))
 const previewAllSelected = computed(() => previewFiltered.value.length > 0 && previewFiltered.value.every(r => previewSelected.value.has(r.id)))
 const previewSomeSelected = computed(() => previewSelected.value.size > 0 && !previewAllSelected.value)
+/** 疑似重复：与当前库同主机但协议/www/尾斜杠/跟踪参数不同，需人工确认。 */
+const previewSuspectIds = computed(() => {
+  const ids = new Set<string>()
+  for (const row of previewRows.value) {
+    if (!row.valid || row.duplicate || row.conflict) continue
+    if (store.data.sites.some(site => classifyUrlPair(site.url, row.url) === 'suspect')) ids.add(row.id)
+  }
+  return ids
+})
+/** 预览与写入共用同一份计划：按勾选、策略、目标分类与疑似确认重算。 */
+function buildImportPlan() {
+  if (!preview.value || replace.value) return null
+  return planCsvImport(
+    store.data,
+    preview.value.rows,
+    previewSelected.value,
+    importStrategy.value,
+    importTargetCategory.value,
+    () => store.id_gen(),
+    importConfirmedSuspects.value,
+  )
+}
 const previewAfterCount = computed(() => {
   if (!preview.value) return store.data.sites.length
-  const selected = previewRows.value.filter(r => previewSelected.value.has(r.id) && r.valid)
-  if (replace.value) return selected.length
-  const existing = new Set(store.data.sites.map(s => s.url))
-  return store.data.sites.length + selected.filter(r => !r.conflict && !existing.has(r.url)).length
+  if (replace.value) {
+    return previewRows.value.filter(r => previewSelected.value.has(r.id) && r.valid).length
+  }
+  return buildImportPlan()?.data.sites.length ?? store.data.sites.length
 })
 const csvAfterCount = computed(() => csvRows.value.length ? buildCsvData().sites.length : store.data.sites.length)
 
@@ -198,6 +235,9 @@ async function loadFile(path: string, format: 'json' | 'md' | 'html' | 'csv') {
     .filter(r => r.valid && (replace.value || (!r.duplicate && !r.conflict)))
     .map(r => r.id))
   previewSearch.value = ''
+  importStrategy.value = 'smart'
+  importTargetCategory.value = null
+  importConfirmedSuspects.value = new Set()
 }
 
 async function pick(format: 'json' | 'md' | 'html' | 'csv') {
@@ -302,9 +342,15 @@ async function runCsvImport(plan: ReturnType<typeof planCsvImport>) {
   } finally { busy.value = false; store.saving = false }
 }
 
-async function runImport() {
+async function runImport(planOverride?: ImportPlan) {
   const result = preview.value
   if (!result) return
+  const plan = replace.value ? null : (planOverride ?? buildImportPlan())
+  if (!replace.value && (!plan || plan.added + plan.updated + plan.keptBoth === 0)) {
+    msg.value = '没有可导入的站点'
+    return
+  }
+  const payload = plan ? plan.data : result.data
   importStatus.value = { kind: 'busy', text: '正在备份并写入…' }
   busy.value = true
   store.saving = true
@@ -312,14 +358,16 @@ async function runImport() {
     await api.createBackup()
     const previous = new Set(store.data.sites.map(s => s.id))
     const now = new Date().toISOString()
-    for (const site of result.data.sites) if (!previous.has(site.id)) site.createdAt ??= now
-    await api.saveData(result.data, true)
-    store.replaceDataFromBackup(result.data)
+    for (const site of payload.sites) if (!previous.has(site.id)) site.createdAt ??= now
+    await api.saveData(payload, true)
+    store.replaceDataFromBackup(payload)
     store.clearSelection()
     store.setView({ kind: 'all' })
-    const text = `导入完成：新增 ${result.added} · 合并 ${result.conflicts} · 跳过 ${result.duplicates} · 无效 ${result.invalid}`
+    const text = plan
+      ? `导入完成：新增 ${plan.added} · 合并 ${plan.updated} · 两者保留 ${plan.keptBoth} · 跳过 ${plan.skipped} · 无效 ${plan.invalid}${plan.suspect ? ` · 疑似跳过 ${plan.suspect}` : ''}`
+      : `导入完成：新增 ${result.added} · 合并 ${result.conflicts} · 跳过 ${result.duplicates} · 无效 ${result.invalid}`
     importStatus.value = { kind: 'success', text }
-    store.flash(text + '，当前共 ' + result.data.sites.length + ' 条')
+    store.flash(text + '，当前共 ' + payload.sites.length + ' 条')
     emit('close')
   } catch (e) {
     importStatus.value = { kind: 'error', text: '导入失败，原库未替换：' + e }
@@ -337,15 +385,34 @@ async function applyImport() {
     preview.value = null
     return
   }
-  if (!replace.value) { await runImport(); return }
-  dialog.warning({
-    ...CANCEL_FOCUS_DIALOG,
-    title: '确认覆盖导入',
-    content: `将用导入文件替换当前 ${store.data.sites.length} 条站点和回收站中的 ${store.data.recycleBin.length} 条记录。保存前会自动备份。`,
-    positiveText: '覆盖导入',
-    negativeText: '取消',
-    onPositiveClick: () => { void runImport() },
-  })
+  if (replace.value) {
+    dialog.warning({
+      ...CANCEL_FOCUS_DIALOG,
+      title: '确认覆盖导入',
+      content: `将用导入文件替换当前 ${store.data.sites.length} 条站点和回收站中的 ${store.data.recycleBin.length} 条记录。保存前会自动备份。`,
+      positiveText: '覆盖导入',
+      negativeText: '取消',
+      onPositiveClick: () => { void runImport() },
+    })
+    return
+  }
+  const plan = buildImportPlan()
+  if (!plan || plan.added + plan.updated + plan.keptBoth === 0) {
+    msg.value = '没有可导入的站点'
+    return
+  }
+  if (importStrategy.value === 'incoming' && plan.updated > 0) {
+    dialog.warning({
+      ...CANCEL_FOCUS_DIALOG,
+      title: '确认覆盖已有记录',
+      content: `将用导入记录覆盖 ${plan.updated} 个已有网站的信息（当前共 ${store.data.sites.length} 条站点）。保存前会自动备份。`,
+      positiveText: '覆盖导入',
+      negativeText: '取消',
+      onPositiveClick: () => { void runImport(plan) },
+    })
+    return
+  }
+  await runImport(plan)
 }
 
 async function pickFullJson() {
@@ -545,6 +612,12 @@ function revealExportFolder() { if (lastExportPath.value) void api.revealPath(la
             <span>共 {{ previewCounts.total }} 条 · 可导入 {{ previewCounts.valid }} · 文件内重复 {{ previewCounts.duplicate }} · 库内冲突 {{ previewCounts.conflict }} · 无效 {{ previewCounts.invalid }} · 已选 {{ previewCounts.selected }}</span>
           </div>
           <n-input v-model:value="previewSearch" size="small" placeholder="搜索名称、网址或分类" data-testid="preview-search" />
+          <div v-if="!replace" class="csv-controls">
+            <label>冲突策略</label>
+            <n-select v-model:value="importStrategy" size="small" :options="IMPORT_STRATEGY_OPTIONS" data-testid="import-strategy" />
+            <label>目标分类</label>
+            <n-select v-model:value="importTargetCategory" size="small" :options="categoryOptions" data-testid="import-target-category" />
+          </div>
           <div class="csv-table-wrap">
             <table class="csv-table" data-testid="preview-table">
               <thead><tr>
@@ -557,7 +630,15 @@ function revealExportFolder() { if (lastExportPath.value) void api.revealPath(la
                   <td>{{ row.name }}</td>
                   <td class="mono">{{ row.url }}</td>
                   <td>{{ row.category || '—' }}</td>
-                  <td>{{ !row.valid ? '无效' : row.duplicate ? '文件内重复' : row.conflict ? '库内冲突' : '可导入' }}</td>
+                  <td>
+                    {{ !row.valid ? '无效' : row.duplicate ? '文件内重复' : row.conflict ? '库内冲突' : '可导入' }}
+                    <n-checkbox
+                      v-if="previewSuspectIds.has(row.id)"
+                      :checked="importConfirmedSuspects.has(row.id)"
+                      data-testid="preview-suspect-confirm"
+                      @update:checked="v => toggleSuspect(row.id, v)"
+                    >疑似重复，确认导入</n-checkbox>
+                  </td>
                 </tr>
               </tbody>
             </table>
@@ -677,6 +758,8 @@ function revealExportFolder() { if (lastExportPath.value) void api.revealPath(la
 .help code { display: block; background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius-md); padding: 8px 10px; margin: 6px 0; font-size: 12px; font-family: var(--mono); color: var(--text); }
 .import-grid .n-button { width: 100%; }
 .csv-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+.csv-controls { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; font-size: 12px; color: var(--text-2); }
+.csv-controls .n-select { width: 150px; }
 .csv-table-wrap { max-height: 300px; overflow: auto; border: 1px solid var(--border); border-radius: var(--radius-md); }
 .csv-table { width: 100%; border-collapse: collapse; font-size: 12px; }
 .csv-table th, .csv-table td { padding: 5px 8px; border-bottom: 1px solid var(--border); text-align: left; white-space: nowrap; }

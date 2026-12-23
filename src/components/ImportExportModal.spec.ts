@@ -5,6 +5,7 @@ import { nextTick, h } from 'vue'
 import { NDialogProvider } from 'naive-ui'
 import { mount, flushPromises } from '@vue/test-utils'
 import { useAppStore } from '../store/app'
+import type { AppData } from '../types'
 import ImportExportModal from './ImportExportModal.vue'
 
 const { openMock, saveMock, previewImportMock, previewCsvMock, createBackupMock, saveDataMock, exportCsvMock, exportSelectedMock, exportJsonMock, exportHtmlMock, revealPathMock, importJsonMock, exportJsonFullMock } = vi.hoisted(() => ({
@@ -440,5 +441,73 @@ describe('ImportExportModal', () => {
     const boxes = document.body.querySelectorAll<HTMLElement>('[data-testid="preview-table"] .n-checkbox')
     expect(boxes[1].classList.contains('n-checkbox--checked')).toBe(true)
     expect(boxes[2].classList.contains('n-checkbox--checked')).toBe(false)
+  })
+
+  it('imports only checked MD rows and keeps original records and categories', async () => {
+    const store = useAppStore()
+    await mountModal()
+    store.data = {
+      version: 1,
+      categories: [{ id: 'keep', name: '保留分类', children: [] }],
+      sites: [{ id: 'old', name: 'Old', url: 'https://old.dev', categoryId: 'keep', tags: [], status: 'ok', lastCheck: null, note: '' }],
+      recycleBin: [], tags: [], tagColors: {}, ignoredDuplicateKeys: [],
+    }
+    previewImportMock.mockResolvedValue({
+      data: { version: 1, categories: [], sites: [], recycleBin: [], tags: [] },
+      added: 2, conflicts: 0, duplicates: 0, invalid: 0,
+      source: 'md', targetVersion: 1,
+      rows: [
+        { id: 'm1', source: 'md', sourceLine: 1, name: 'A', url: 'https://a.dev', category: '仅A分类', tags: [], note: '', starred: false, valid: true, duplicate: false, conflict: false, error: null },
+        { id: 'm2', source: 'md', sourceLine: 2, name: 'B', url: 'https://b.dev', category: '仅B分类', tags: [], note: '', starred: true, valid: true, duplicate: false, conflict: false, error: null },
+      ],
+    })
+    openMock.mockResolvedValue('C:/test.md')
+    actionButton('导入 MD')!.click()
+    await flushPromises()
+    expect(document.body.querySelector('[data-testid="preview-table"]')).not.toBeNull()
+
+    // 搜索 B 后取消勾选，再清空搜索
+    const search = document.body.querySelector('[data-testid="preview-search"] input') as HTMLInputElement
+    search.value = 'B'
+    search.dispatchEvent(new Event('input'))
+    await nextTick()
+    const rowCheckbox = document.body.querySelector('[data-testid="preview-table"] tbody .n-checkbox') as HTMLElement
+    rowCheckbox.click()
+    await nextTick()
+    search.value = ''
+    search.dispatchEvent(new Event('input'))
+    await nextTick()
+
+    actionButton('确认合并')!.click()
+    await flushPromises()
+    expect(saveDataMock).toHaveBeenCalledTimes(1)
+    const saved = saveDataMock.mock.calls[0][0] as AppData
+    expect(saved.sites.map(s => s.name)).toEqual(['Old', 'A'])
+    expect(saved.categories.some(c => c.name === '保留分类')).toBe(true)
+    expect(saved.categories.some(c => c.name === '仅A分类')).toBe(true)
+    expect(saved.categories.some(c => c.name === '仅B分类')).toBe(false)
+    expect(store.data.sites.map(s => s.name)).toEqual(['Old', 'A'])
+  })
+
+  it('refuses to import when nothing is checked', async () => {
+    await mountModal()
+    previewImportMock.mockResolvedValue({
+      data: { version: 1, categories: [], sites: [], recycleBin: [], tags: [] },
+      added: 1, conflicts: 0, duplicates: 0, invalid: 0,
+      source: 'md', targetVersion: 1,
+      rows: [
+        { id: 'm1', source: 'md', sourceLine: 1, name: 'A', url: 'https://a.dev', category: '', tags: [], note: '', starred: false, valid: true, duplicate: false, conflict: false, error: null },
+      ],
+    })
+    openMock.mockResolvedValue('C:/test.md')
+    actionButton('导入 MD')!.click()
+    await flushPromises()
+    const rowCheckbox = document.body.querySelector('[data-testid="preview-table"] tbody .n-checkbox') as HTMLElement
+    rowCheckbox.click()
+    await nextTick()
+    actionButton('确认合并')!.click()
+    await flushPromises()
+    expect(saveDataMock).not.toHaveBeenCalled()
+    expect(document.body.textContent).toContain('没有可导入的站点')
   })
 })
