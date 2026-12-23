@@ -68,7 +68,7 @@ export const initialState = () => ({
     recentSearch: true, singleDeleteUndo: true, batchConfirm: true, checkHistoryLimit: 5,
     quickAddEnabled: false, quickAddShortcut: 'Ctrl+Alt+N', closeAction: 'exit',
     autoStart: false, startHidden: false, trayEnabled: false,
-    backupLimit: 30, backupFrequency: 'daily',
+    backupLimit: 30, backupFrequency: 'daily', motion: 'system',
     autoCheck: false, checkInterval: 0, checkScope: 'all', retryCount: 1, concurrency: 3,
   } as Settings,
   /** 迁移执行中：暂停检测调度与新写入。 */

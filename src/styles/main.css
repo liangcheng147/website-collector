@@ -557,6 +557,23 @@ html[data-palette="iris"] .site-table .name-text { font-weight:500; }
   }
 }
 
+/* ---- 用户动效偏好：关闭 / 轻量 ---- */
+html[data-motion='off'] *, html[data-motion='off'] *::before, html[data-motion='off'] *::after {
+  animation-duration:0ms !important;
+  animation-iteration-count:1 !important;
+  transition-duration:0ms !important;
+  scroll-behavior:auto !important;
+}
+html[data-motion='reduce'] *, html[data-motion='reduce'] *::before, html[data-motion='reduce'] *::after {
+  animation-duration:.001ms !important;
+  animation-iteration-count:1 !important;
+  transition-duration:.001ms !important;
+  scroll-behavior:auto !important;
+}
+html[data-motion='light'] .toast { animation:none; }
+html[data-motion='light'] .n-modal { transition:none; }
+html[data-motion='light'] .site-table tr { transition:background .1s var(--ease); }
+
 .site-table th.sortable { cursor: pointer; user-select: none; }
 .site-table th.sortable:hover { color: var(--primary); }
 

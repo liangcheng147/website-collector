@@ -41,6 +41,19 @@ function clearEmptyFilters() {
   store.search = ''
   store.setView({ kind: 'all' })
 }
+
+const draggingIds = ref<string[]>([])
+function onRowDragEnd() {
+  draggingIds.value = []
+}
+function onTableDragOver(event: DragEvent) {
+  const wrap = table.value?.parentElement
+  if (!wrap || !event.dataTransfer?.types.includes('application/x-site-id')) return
+  const rect = wrap.getBoundingClientRect()
+  const edge = 40
+  if (event.clientY < rect.top + edge) wrap.scrollTop -= 12
+  else if (event.clientY > rect.bottom - edge) wrap.scrollTop += 12
+}
 const columns = TABLE_COLUMNS
 const { layout, table, rowHeight, start, end, resize, reset } = useTableLayout()
 const comfortable = computed(() => rowHeight.value >= 56)
@@ -197,6 +210,7 @@ function onSiteDragStart(e: DragEvent, id: string) {
   const ids = store.selectedIds.includes(id) && store.selectedIds.length > 1
     ? store.selectedIds.join(',')
     : id
+  draggingIds.value = ids.split(',')
   e.dataTransfer.setData('application/x-site-id', ids)
   e.dataTransfer.effectAllowed = 'move'
 }
@@ -213,7 +227,7 @@ function onRowDragOver(e: DragEvent) {
 </script>
 
 <template>
-  <div class="table-wrap" data-ctx="site-blank">
+  <div class="table-wrap" data-ctx="site-blank" @dragover="onTableDragOver">
     <div v-if="showBatchRow" class="batchbar header-batchbar" role="toolbar" aria-label="批量操作">
       <template v-if="hasSelection">
         <b>已选 {{ store.selectedIds.length }} 项</b>
@@ -266,8 +280,9 @@ function onRowDragOver(e: DragEvent) {
       </thead>
       <tbody>
         <tr v-if="start" aria-hidden="true"><td class="spacer" :colspan="visible.length+2" :style="{height:start*rowHeight+'px'}" /></tr>
-        <tr v-for="s in rows" :key="s.id" :class="{ 'row-selected': selected.has(s.id), 'is-active': store.activeId === s.id }"
+        <tr v-for="s in rows" :key="s.id" :class="{ 'row-selected': selected.has(s.id), 'is-active': store.activeId === s.id, 'is-dragging': draggingIds.includes(s.id) }"
           data-ctx="site" :data-site-id="s.id"
+          @dragend="onRowDragEnd"
           @click="onRowClick($event, s)" @dblclick="open([s])"
           @dragover="onRowDragOver" @drop="onRowDrop($event, s)">
           <td class="controls" @dblclick.stop>
@@ -343,6 +358,9 @@ function onRowDragOver(e: DragEvent) {
         <p>检测结果 {{ statusLabels[detail.status] }} {{ detail.checkReason }} {{ detail.responseMs != null ? detail.responseMs+' ms' : '' }}</p>
       </div>
     </n-modal>
+    <div v-if="draggingIds.length" class="drag-count" data-testid="drag-count">
+      拖动 {{ draggingIds.length }} 项到分类
+    </div>
     <div v-if="store.filteredSites.length === 0" class="empty-state">
       <EmptyState :icon="FolderOpen" :title="emptyTitle" :hint="emptyHint">
         <n-button v-if="store.data.sites.length === 0" size="small" type="primary" data-testid="empty-add" @click="emit('add')">添加网站</n-button>
@@ -405,4 +423,20 @@ function onRowDragOver(e: DragEvent) {
 .row-more:focus-visible { opacity:1; }
 [data-density="compact"] .status-detail { display:none; }
 [data-density="compact"] .note-icon { display:none; }
+.drag-count {
+  position: fixed;
+  left: 50%;
+  bottom: 88px;
+  transform: translateX(-50%);
+  z-index: 2500;
+  padding: 6px 12px;
+  border: 1px solid var(--primary);
+  border-radius: 999px;
+  background: var(--card-bg);
+  color: var(--primary);
+  font-size: 12px;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, .18);
+  pointer-events: none;
+}
+.is-dragging { opacity: .55; }
 </style>

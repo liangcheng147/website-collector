@@ -100,6 +100,8 @@ export interface Settings {
   backupLimit?: number
   /** 自动备份频率：daily / weekly / monthly，默认每日 */
   backupFrequency?: 'daily' | 'weekly' | 'monthly'
+  /** 界面动效：跟随系统 / 轻量 / 关闭 */
+  motion?: 'system' | 'light' | 'off'
   recordVisits?: boolean
   staleOnly?: boolean
   autoCheck: boolean

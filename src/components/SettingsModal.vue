@@ -589,6 +589,11 @@ const BACKUP_FREQUENCY_OPTIONS = [
   { label: '每周', value: 'weekly' },
   { label: '每月', value: 'monthly' },
 ]
+const MOTION_OPTIONS = [
+  { label: '跟随系统', value: 'system' },
+  { label: '轻量动效', value: 'light' },
+  { label: '关闭动效', value: 'off' },
+]
 function clearVisits() {
   dialog.warning({
     ...CANCEL_FOCUS_DIALOG,
@@ -765,6 +770,23 @@ function askRestore(b: BackupInfo) {
                     <n-switch v-model:value="restoreLastView" aria-labelledby="restore-last-view-label" />
                     <span id="restore-last-view-label" @click="toggleRestoreLastView">恢复上次浏览位置</span>
                   </div>
+                </div>
+              </div>
+            </div>
+            <div class="settings-group">
+              <n-text class="group-title" depth="1">动效</n-text>
+              <div class="setting-row">
+                <div class="setting-copy">
+                  <n-text class="group-title" depth="1">界面动效</n-text>
+                  <n-text class="group-hint" depth="3">默认跟随系统「减少动效」；关闭后进度与状态变化仍然可见，但不做装饰动画。</n-text>
+                </div>
+                <div class="setting-control">
+                  <n-select
+                    :value="store.settings.motion ?? 'system'"
+                    :options="MOTION_OPTIONS"
+                    data-testid="motion-setting"
+                    @update:value="v => store.updateSettings({ motion: v as 'system' | 'light' | 'off' })"
+                  />
                 </div>
               </div>
             </div>

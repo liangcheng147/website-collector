@@ -85,6 +85,13 @@ watch(() => store.revision, () => {
     void api.refreshTrayMenu().catch(() => {})
   }, 500)
 })
+/** 动效偏好：跟随系统 / 轻量 / 关闭，映射到 html[data-motion] */
+function applyMotion() {
+  const setting = store.settings.motion ?? 'system'
+  const systemReduced = typeof matchMedia === 'function' && matchMedia('(prefers-reduced-motion: reduce)').matches
+  document.documentElement.dataset.motion = setting === 'system' ? (systemReduced ? 'reduce' : 'full') : setting
+}
+watch(() => store.settings.motion, applyMotion, { immediate: true })
 const modal = ref<'' | 'add' | 'import' | 'settings'>('')
 const importExportTab = ref<'import' | 'export'>('import')
 function openImportExport(tab: 'import' | 'export' = 'import') {
