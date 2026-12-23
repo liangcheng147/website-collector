@@ -976,6 +976,67 @@ mod tests {
     }
 
     #[test]
+    fn ambiguous_choice_switches_and_keeps_both_sources() {
+        let source = tmp_dir("amb_source");
+        let app = tmp_dir("amb_app");
+        let target = tmp_dir("amb_target");
+        write_library(&source, 2);
+        write_library(&target, 4);
+        assert_eq!(inspect_migration(&source, &target, &app).status, "needs-choice");
+        // 选择目标库后，源与目标都保留，偏好指向目标
+        let report = execute_migration(&source, &target, &app, "use-target").unwrap();
+        assert_eq!(report.site_count, 4);
+        assert_eq!(crate::data::read_library(&source).unwrap().sites.len(), 2);
+        assert_eq!(crate::data::read_library(&target).unwrap().sites.len(), 4);
+        let resolved = crate::config::resolve_location(&source, &app);
+        assert_eq!(resolved.dir, normalize_path(&target));
+        let _ = fs::remove_dir_all(&source);
+        let _ = fs::remove_dir_all(&app);
+        let _ = fs::remove_dir_all(&target);
+    }
+
+    #[test]
+    fn migration_target_is_file_is_blocked_without_writes() {
+        let source = tmp_dir("file_source");
+        let app = tmp_dir("file_app");
+        let parent = tmp_dir("file_parent");
+        let target = parent.join("not-a-dir");
+        fs::write(&target, b"x").unwrap();
+        write_library(&source, 1);
+        let plan = inspect_migration(&source, &target, &app);
+        assert_eq!(plan.status, "blocked");
+        assert!(plan.blocking.iter().any(|b| b.contains("写入权限")));
+        let err = execute_migration(&source, &target, &app, "merge").unwrap_err();
+        assert!(err.contains("写入权限"));
+        assert_eq!(fs::read(&target).unwrap(), b"x", "目标文件不得被覆盖");
+        assert_eq!(crate::data::read_library(&source).unwrap().sites.len(), 1);
+        assert!(crate::config::read_data_preference(&app).is_none());
+        let _ = fs::remove_dir_all(&source);
+        let _ = fs::remove_dir_all(&app);
+        let _ = fs::remove_dir_all(&parent);
+    }
+
+    #[test]
+    fn failed_migration_leaves_no_stage_leftovers() {
+        let source = tmp_dir("stage_source");
+        let app = tmp_dir("stage_app");
+        let parent = tmp_dir("stage_parent");
+        let target = parent.join("no-parent").join("data");
+        write_library(&source, 1);
+        let _ = execute_migration(&source, &target, &app, "merge");
+        let leftovers = fs::read_dir(&parent)
+            .unwrap()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().starts_with(".migrate-stage-"))
+            .count();
+        assert_eq!(leftovers, 0, "失败不得留下暂存目录");
+        assert!(!target.exists());
+        let _ = fs::remove_dir_all(&source);
+        let _ = fs::remove_dir_all(&app);
+        let _ = fs::remove_dir_all(&parent);
+    }
+
+    #[test]
     fn execute_merge_copies_and_switches_without_touching_source() {
         let source = tmp_dir("exec_source");
         let app = tmp_dir("exec_app");

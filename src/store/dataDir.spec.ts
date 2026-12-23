@@ -75,6 +75,32 @@ describe('data dir location', () => {
     expect(api.loadData).toHaveBeenCalledTimes(2)
   })
 
+  it('chooseDataDir 选择后刷新位置并重新读取数据', async () => {
+    const store = useAppStore()
+    await store.init()
+    vi.mocked(api.resolveDataDir).mockResolvedValue(location({ mode: 'custom', dir: 'D:/chosen' }))
+    vi.mocked(api.getDataLocation).mockResolvedValue(location({ mode: 'custom', dir: 'D:/chosen' }))
+    await store.chooseDataDir('custom', 'D:/chosen')
+    expect(api.resolveDataDir).toHaveBeenCalledWith('custom', 'D:/chosen')
+    expect(store.location.dir).toBe('D:/chosen')
+    expect(store.dataBlocked).toBe(false)
+  })
+
+  it('dataBlocked 在 ambiguous 时阻止写入', async () => {
+    vi.mocked(api.getDataLocation).mockResolvedValue(location({
+      status: 'ambiguous',
+      ambiguous: true,
+      candidates: [
+        { path: 'E:/a', mode: 'portable', hasLibrary: true, siteCount: 1, modifiedMs: 1 },
+        { path: 'C:/b', mode: 'standard', hasLibrary: true, siteCount: 2, modifiedMs: 2 },
+      ],
+    }))
+    const store = useAppStore()
+    await store.init()
+    expect(store.dataBlocked).toBe(true)
+    expect(store.location.candidates).toHaveLength(2)
+  })
+
   it('重连失败时保留错误态，不覆盖原库', async () => {
     const store = useAppStore()
     await store.init()

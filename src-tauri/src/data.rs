@@ -1693,6 +1693,29 @@ assert_eq!(loaded.sites[0].name, "React");
     }
 
     #[test]
+    fn save_library_refuses_when_library_is_corrupt() {
+        let d = tmp_dir("corrupt_save");
+        std::fs::write(data_file_path(&d), b"{broken").unwrap();
+        let err = save_library(&d, &AppData::default(), false).unwrap_err();
+        assert!(err.contains("无法解析"));
+        assert_eq!(std::fs::read(data_file_path(&d)).unwrap(), b"{broken", "损坏原文件必须保留");
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn save_library_refuses_when_dir_is_missing() {
+        let d = tmp_dir("missing_dir");
+        let gone = d.join("gone");
+        let data = AppData::default();
+        // 父目录存在时可创建；父目录不存在时必须拒绝，避免在错误位置新建空库
+        assert!(save_library(&gone, &data, false).is_ok());
+        let deeper = gone.join("a").join("b");
+        let err = save_library(&deeper, &data, false).unwrap_err();
+        assert!(err.contains("不可用"));
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
     fn restore_preview_and_missing_only_keep_current_additions() {
         let current = AppData {
             version: 1,
