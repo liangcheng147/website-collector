@@ -84,14 +84,16 @@ for (const size of [{ width: 1200, height: 800 }, { width: 900, height: 600 }]) 
     expect(box!.height).toBeLessThanOrEqual(Math.min(620, size.height * 0.9) + 1)
 
     const content = page.locator('[data-testid="settings-content"]')
-    const footer = page.locator('[data-testid="modal-settings"] .modal-footer')
-    await expect(footer).toBeVisible()
+    const footer = page.locator('[data-testid="settings-footer"]')
 
     for (const [key, label, paneId] of SECTIONS) {
       await page.click(`[data-testid="settings-tab-${key}"]`)
       await expect(page.locator(`[data-testid="${paneId}-pane"]`)).toBeVisible()
       await expect(page.locator('.settings-pane-title')).toHaveText(label)
       await expect(page.locator('.settings-pane-desc')).not.toHaveText('')
+      // 外观页没有底栏（取消/应用在正文内），其他分区只有一处底栏关闭
+      if (key === 'theme') await expect(footer).toHaveCount(0)
+      else await expect(footer).toHaveCount(1)
 
       const metrics = await content.evaluate(el => ({
         overflowY: getComputedStyle(el).overflowY,
@@ -113,8 +115,14 @@ for (const size of [{ width: 1200, height: 800 }, { width: 900, height: 600 }]) 
           scrollTop: el.scrollTop,
         }
       })
-      const footerTop = (await footer.boundingBox())!.y
-      expect(bottom.contentBottom).toBeLessThanOrEqual(footerTop + 1)
+      const footerBox = (await footer.count()) ? await footer.boundingBox() : null
+      if (footerBox) {
+        expect(bottom.contentBottom).toBeLessThanOrEqual(footerBox.y + 1)
+      } else {
+        // 外观页无底栏：正文底边不越过弹窗底边
+        const modalBox = await modal.boundingBox()
+        expect(bottom.contentBottom).toBeLessThanOrEqual(modalBox!.y + modalBox!.height + 1)
+      }
       expect(bottom.lastBottom).toBeLessThanOrEqual(bottom.contentBottom + 1)
       expect(bottom.scrollTop).toBeGreaterThanOrEqual(0)
     }

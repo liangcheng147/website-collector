@@ -529,6 +529,8 @@ function onTrayAction(payload: unknown) {
 }
 function onKey(e: KeyboardEvent) {
   if (e.key !== 'Escape' || paletteOpen.value) return
+  // 顶层对话框或设置内嵌面板打开时，Esc 只由它们自己处理
+  if (document.querySelector('.n-dialog, [data-testid="backup-manager"], [data-testid="migration-panel"]')) return
   modal.value = ''
   pickIds.value = []
   tagIds.value = []

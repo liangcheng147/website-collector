@@ -587,11 +587,11 @@ test.describe('Stage 01 themes', () => {
     await expect(page.locator('html')).toHaveAttribute('data-palette', 'graphite')
     expect(await readSettings(page)).toEqual(savedBefore)
 
-    // 关闭按钮（底部「关闭」）也走取消预览并恢复原外观
+    // 右上关闭（外观页已无重复的底部关闭）也走取消预览并恢复原外观
     await openSettings(page)
     await page.click('[data-testid="theme-card-paper"]')
     await expect(page.locator('html')).toHaveAttribute('data-palette', 'paper')
-    await page.locator('[data-testid="modal-settings"] .modal-footer button').click()
+    await page.locator('[data-testid="modal-settings"] .n-card-header__close').click()
     await expect(page.locator('[data-testid="modal-settings"]')).toBeHidden()
     await expect(page.locator('html')).toHaveAttribute('data-palette', 'graphite')
     expect(await readSettings(page)).toEqual(savedBefore)

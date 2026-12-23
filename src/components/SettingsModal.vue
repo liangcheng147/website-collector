@@ -28,6 +28,8 @@ const filePath = ref('')
 const msg = ref('')
 const section = ref('theme')
 const navEl = ref<HTMLElement | null>(null)
+/** 顶层对话框（恢复默认/重置等确认）打开时，Esc 只关对话框，不关设置弹窗。 */
+const dialogOpen = ref(false)
 const SECTIONS = [
   { key: 'general', label: '常规', desc: '窗口记忆、浏览位置与更新', icon: Settings2 },
   { key: 'theme', label: '外观与主题', desc: '主题、显示模式与预览', icon: PaletteIcon },
@@ -75,11 +77,12 @@ onMounted(async () => {
   void api.isTrayAvailable().then(v => { trayAvailable.value = v }).catch(() => {})
   void api.isGlobalShortcutRegistered().then(v => { globalShortcutRegistered.value = v }).catch(() => {})
 })
-onMounted(() => { store.startSystemThemeWatch() })
+onMounted(() => { store.startSystemThemeWatch(); window.addEventListener('keydown', onWindowKeydown) })
 onBeforeUnmount(() => {
   store.cancelAppearancePreview()
   store.clearZoomPreview()
   store.stopSystemThemeWatch()
+  window.removeEventListener('keydown', onWindowKeydown)
 })
 const appVersion = ref('')
 const updateState = ref<'idle' | 'checking' | 'available' | 'none' | 'downloading' | 'ready' | 'error'>('idle')
@@ -111,6 +114,22 @@ function clearAppearanceMessage() {
   appearanceMessage.value = ''
   appearanceError.value = false
 }
+type WarnOptions = Parameters<typeof dialog.warning>[0]
+/** 统一包装确认对话框：打开期间禁用设置弹窗自身的 Esc 关闭，关闭后恢复。 */
+function warn(options: WarnOptions) {
+  dialogOpen.value = true
+  const done = () => { dialogOpen.value = false }
+  dialog.warning({
+    ...options,
+    // Esc 关闭时不能立刻复位：设置弹窗的 Esc 监听在同一事件里仍会读到该标志
+    onAfterLeave: () => { done(); void options.onAfterLeave?.() },
+    onClose: () => { done(); void options.onClose?.() },
+    onEsc: () => { options.onEsc?.() },
+    onMaskClick: (e: MouseEvent) => { done(); options.onMaskClick?.(e) },
+    onPositiveClick: (e: MouseEvent) => { done(); return options.onPositiveClick?.(e) },
+    onNegativeClick: (e: MouseEvent) => { done(); return options.onNegativeClick?.(e) },
+  })
+}
 function previewAppearance(patch: Partial<Pick<Settings, 'theme' | 'palette'>>) {
   clearAppearanceMessage()
   store.previewAppearance(patch)
@@ -121,8 +140,27 @@ function previewThemeMode(mode: Settings['theme']) {
 function previewPalette(id: string) {
   previewAppearance({ palette: id })
 }
+/** 切换分区：外观页有未应用预览时，先让用户选择放弃预览或留在本页。 */
+function selectSection(key: SectionKey) {
+  if (key === section.value) return
+  if (section.value === 'theme' && store.appearancePreview) {
+    warn({
+      ...CANCEL_FOCUS_DIALOG,
+      title: '放弃未应用的外观预览？',
+      content: '切换分区会放弃尚未应用的外观预览；已保存的设置、收藏和其他页面不受影响。',
+      positiveText: '放弃预览并切换',
+      negativeText: '留在本页',
+      onPositiveClick: () => {
+        store.cancelAppearancePreview()
+        section.value = key
+      },
+    })
+    return
+  }
+  section.value = key
+}
 function resetAppearance() {
-  dialog.warning({
+  warn({
     ...CANCEL_FOCUS_DIALOG,
     title: '恢复默认外观',
     content: '仅将本页主题与显示模式恢复为默认值（应用前仍可预览）。不会修改收藏、分类、标签、访问记录、备份或其他设置。',
@@ -181,7 +219,7 @@ function resetSection() {
   if (section.value === 'theme') { resetAppearance(); return }
   const key = section.value as Exclude<SectionKey, 'theme'>
   const name = SECTIONS.find(s => s.key === key)?.label ?? ''
-  dialog.warning({
+  warn({
     ...CANCEL_FOCUS_DIALOG,
     title: `恢复「${name}」默认值`,
     content: '仅恢复本页的设置项，不会删除收藏、分类、标签、访问记录或备份，也不会改动其他分区的设置。',
@@ -210,6 +248,21 @@ function closeModal() {
   store.cancelAppearancePreview()
   store.clearZoomPreview()
   emit('close')
+}
+/** 顶层对话框或设置内嵌面板打开时，Esc 只关闭顶层，不关设置弹窗。 */
+function onWindowKeydown(e: KeyboardEvent) {
+  if (e.key !== 'Escape') return
+  // 对话框自己处理 Esc；dialogOpen 在离场动画结束后才复位
+  if (dialogOpen.value) return
+  if (backupManagerOpen.value) {
+    e.preventDefault()
+    backupManagerOpen.value = false
+  } else if (migrationOpen.value) {
+    e.preventDefault()
+    migrationOpen.value = false
+  } else {
+    closeModal()
+  }
 }
 function cardVars(p: Palette) {
   const t = p[isDark.value ? 'dark' : 'light']
@@ -603,7 +656,7 @@ const MOTION_OPTIONS = [
   { label: '关闭动效', value: 'off' },
 ]
 function clearVisits() {
-  dialog.warning({
+  warn({
     ...CANCEL_FOCUS_DIALOG,
     title: '清除访问记录',
     content: '将清除所有站点的访问次数和最近访问时间。已有备份不受影响。',
@@ -639,7 +692,7 @@ function removeBackup(b: BackupInfo) {
     backupMsg.value = '该备份已锁定，请先解锁再删除'
     return
   }
-  dialog.warning({
+  warn({
     title: '删除备份',
     content: `删除 ${b.fileName}？删除后无法恢复。`,
     positiveText: '删除',
@@ -697,7 +750,7 @@ function askRestore(b: BackupInfo) {
   if (restoreBusy.value) return
   restoreBusy.value = true
   restoringPath.value = ''
-  dialog.warning({
+  warn({
     ...CANCEL_FOCUS_DIALOG,
     title: '恢复备份',
     content: `确定用 ${b.fileName}（${formatBackupTime(b.createdAt)}）覆盖当前数据？恢复前会自动为当前数据创建一份快照。`,
@@ -731,7 +784,7 @@ function askRestore(b: BackupInfo) {
     title="设置"
     to="body"
     :mask-closable="true"
-    :close-on-esc="true"
+    :close-on-esc="false"
     :trap-focus="true"
     :auto-focus="true"
     :style="{ width: 'min(860px, 92vw)', height: 'min(620px, 90vh)' }"
@@ -750,7 +803,7 @@ function askRestore(b: BackupInfo) {
           :aria-current="section === item.key ? 'page' : undefined"
           :data-testid="'settings-tab-' + item.key"
           :title="item.label"
-          @click="section = item.key"
+          @click="selectSection(item.key)"
         >
           <component :is="item.icon" :size="17" aria-hidden="true" />
           <span class="settings-nav-name">{{ item.label }}</span>
@@ -1686,10 +1739,11 @@ function askRestore(b: BackupInfo) {
         </n-space>
       </div>
       </div>
+      <!-- 外观页的取消/应用在正文内；其余分区统一使用这一处底栏关闭 -->
+      <div v-if="section !== 'theme'" class="modal-footer settings-footer" data-testid="settings-footer">
+        <n-button @click="closeModal">关闭</n-button>
+      </div>
     </div>
-    <template #footer>
-      <div class="modal-footer"><n-button @click="closeModal">关闭</n-button></div>
-    </template>
   </n-modal>
 </template>
 
@@ -1697,10 +1751,12 @@ function askRestore(b: BackupInfo) {
 .settings-shell {
   display: grid;
   grid-template-columns: 168px minmax(0, 1fr);
+  grid-template-rows: minmax(0, 1fr) auto;
   height: 100%;
   min-height: 0;
 }
 .settings-nav {
+  grid-row: 1 / -1;
   display: flex;
   flex-direction: column;
   gap: 4px;
@@ -1752,6 +1808,12 @@ function askRestore(b: BackupInfo) {
   min-height: 0;
   overflow-y: auto;
   padding: 20px 24px 24px;
+}
+.settings-footer {
+  grid-column: 2;
+  padding: 12px 24px;
+  border-top: 1px solid var(--border);
+  background: var(--panel);
 }
 .settings-pane { width: 100%; }
 .setting-row {

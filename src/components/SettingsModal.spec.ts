@@ -366,8 +366,57 @@ describe('SettingsModal', () => {
     byTestId('theme-card-harbor').click()
     await nextTick()
     expect(document.documentElement.dataset.palette).toBe('harbor')
-    clickButton('关闭')
+    // 外观页没有重复的底部关闭，使用右上角关闭
+    const close = document.body.querySelector('.n-card-header__close') as HTMLElement | null
+    expect(close).not.toBeNull()
+    close!.click()
     await nextTick()
+    expect(store.appearancePreview).toBeNull()
+    expect(document.documentElement.dataset.palette).toBe('graphite')
+  })
+
+  it('外观页只保留正文内取消/应用，底栏关闭在其他分区可用', async () => {
+    await mountModal()
+    expect(byTestId('btn-cancel-appearance')).toBeTruthy()
+    expect(byTestId('btn-apply-appearance')).toBeTruthy()
+    expect(document.body.querySelector('[data-testid="settings-footer"]')).toBeNull()
+    byTestId('settings-tab-general').click()
+    await nextTick()
+    expect(document.body.querySelector('[data-testid="settings-footer"]')).not.toBeNull()
+    expect(document.body.querySelector('[data-testid="btn-cancel-appearance"]')).toBeNull()
+  })
+
+  it('切换分区遇到未应用预览时先询问，取消则留在本页', async () => {
+    const store = await mountModal()
+    store.applyAppearance()
+    byTestId('theme-card-harbor').click()
+    await nextTick()
+    byTestId('settings-tab-general').click()
+    await nextTick()
+    expect(document.body.querySelector('.n-dialog')).not.toBeNull()
+    expect(document.body.querySelector('[data-testid="general-pane"]')).toBeNull()
+    const stay = Array.from(document.body.querySelectorAll('.n-dialog button'))
+      .find(b => b.textContent?.includes('留在本页')) as HTMLElement
+    expect(stay).toBeTruthy()
+    stay.click()
+    await nextTick()
+    expect(byTestId('appearance-pane')).toBeTruthy()
+    expect(store.appearancePreview).not.toBeNull()
+  })
+
+  it('切换分区确认放弃预览后切页并恢复原外观', async () => {
+    const store = await mountModal()
+    store.applyAppearance()
+    byTestId('theme-card-harbor').click()
+    await nextTick()
+    byTestId('settings-tab-general').click()
+    await nextTick()
+    const discard = Array.from(document.body.querySelectorAll('.n-dialog button'))
+      .find(b => b.textContent?.includes('放弃预览并切换')) as HTMLElement
+    expect(discard).toBeTruthy()
+    discard.click()
+    await nextTick()
+    expect(byTestId('general-pane')).toBeTruthy()
     expect(store.appearancePreview).toBeNull()
     expect(document.documentElement.dataset.palette).toBe('graphite')
   })
