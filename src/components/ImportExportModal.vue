@@ -290,7 +290,13 @@ async function onDrop(event: DragEvent) {
   if (busy.value || !canUseDisk()) return
   const file = event.dataTransfer?.files?.[0] as (File & { path?: string }) | undefined
   if (!file) return
-  const path = file.path ?? file.name
+  // 只接受可信绝对路径；没有 path 时不得按工作目录猜同名文件
+  const path = typeof file.path === 'string' ? file.path.trim() : ''
+  if (!path) { msg.value = '无法获取拖入文件路径，请改用「选择文件」'; return }
+  if (!/^[a-zA-Z]:[\\/]/.test(path) && !path.startsWith('/')) {
+    msg.value = '拖入文件路径不可信，请改用「选择文件」'
+    return
+  }
   const format = formatFromPath(path)
   if (!format) { msg.value = '不支持的文件格式'; return }
   busy.value = true

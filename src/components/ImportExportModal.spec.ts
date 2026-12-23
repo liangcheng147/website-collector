@@ -207,6 +207,32 @@ describe('ImportExportModal', () => {
     expect(document.body.textContent).toContain('网址 ← 网址')
   })
 
+  it('refuses a dropped file without a trusted path', async () => {
+    await mountModal()
+    const file = { name: 'drop.csv' } as unknown as File
+    const dataTransfer = { files: [file] } as unknown as DataTransfer
+    const zone = document.body.querySelector('[data-testid="import-drop-zone"]') as HTMLElement
+    const drop = new Event('drop', { bubbles: true }) as Event & { dataTransfer: DataTransfer }
+    drop.dataTransfer = dataTransfer
+    zone.dispatchEvent(drop)
+    await flushPromises()
+    expect(previewCsvMock).not.toHaveBeenCalled()
+    expect(document.body.textContent).toContain('无法获取拖入文件路径')
+  })
+
+  it('refuses a dropped file with a relative path', async () => {
+    await mountModal()
+    const file = { path: 'drop.csv', name: 'drop.csv' } as unknown as File
+    const dataTransfer = { files: [file] } as unknown as DataTransfer
+    const zone = document.body.querySelector('[data-testid="import-drop-zone"]') as HTMLElement
+    const drop = new Event('drop', { bubbles: true }) as Event & { dataTransfer: DataTransfer }
+    drop.dataTransfer = dataTransfer
+    zone.dispatchEvent(drop)
+    await flushPromises()
+    expect(previewCsvMock).not.toHaveBeenCalled()
+    expect(document.body.textContent).toContain('路径不可信')
+  })
+
   it('refuses to import when the preview target version changed', async () => {
     const store = useAppStore()
     await mountModal()
