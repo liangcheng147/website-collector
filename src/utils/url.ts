@@ -2,7 +2,8 @@ const DEFAULT_PORTS: Record<string, string> = { http: '80', https: '443', ws: '8
 
 /** 国际化域名转 punycode；ASCII 主机仅小写，IPv6 原样。 */
 function normalizeHost(host: string): string {
-  if (!host || host.startsWith('[') || /^[\x00-\x7F]*$/.test(host)) return host.toLowerCase()
+  const ascii = Array.from(host).every((ch) => ch.charCodeAt(0) <= 0x7f)
+  if (!host || host.startsWith('[') || ascii) return host.toLowerCase()
   try {
     return new URL(`http://${host}/`).hostname.toLowerCase()
   } catch {
