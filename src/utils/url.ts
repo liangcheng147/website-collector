@@ -1,5 +1,15 @@
 const DEFAULT_PORTS: Record<string, string> = { http: '80', https: '443', ws: '80', wss: '443', ftp: '21' }
 
+/** 国际化域名转 punycode；ASCII 主机仅小写，IPv6 原样。 */
+function normalizeHost(host: string): string {
+  if (!host || host.startsWith('[') || /^[\x00-\x7F]*$/.test(host)) return host.toLowerCase()
+  try {
+    return new URL(`http://${host}/`).hostname.toLowerCase()
+  } catch {
+    return host.toLowerCase()
+  }
+}
+
 /** 旧版破坏性归一化仅用于历史调用；重复判定请用 urlKeys/classifyUrlPair。 */
 export function normalizeUrl(raw: string): string {
   const trimmed = (raw ?? '').trim()
@@ -34,7 +44,7 @@ export function normalizeUrl(raw: string): string {
     const colonIdx = authority.lastIndexOf(':')
     if (colonIdx >= 0) { host = authority.slice(0, colonIdx); port = authority.slice(colonIdx + 1) }
   }
-  host = host.toLowerCase()
+  host = normalizeHost(host)
   if (DEFAULT_PORTS[scheme] === port) port = ''
   const path = pathRaw.replace(/\/{2,}/g, '/').replace(/\/+$/, '')
   return `${scheme}://${host}${port ? ':' + port : ''}${path}${query}`

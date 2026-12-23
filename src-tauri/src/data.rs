@@ -1095,6 +1095,21 @@ fn split_scheme(before_hash: &str) -> Option<(&str, &str)> {
 
 /// 统一 URL 归一化：scheme/host 小写、空端口视为无端口、去默认端口、折叠多余斜杠并去尾斜杠、丢弃 fragment。
 /// 与前端 `src/store/app.ts` 的 `normalizeUrl` 保持同语义。
+/// 主机归一化：ASCII 仅小写；国际化域名转 punycode，避免「例子.测试」与「xn--...」被判为两站。
+fn normalize_host(host: &str) -> String {
+    if host.starts_with('[') || host.is_ascii() {
+        return host.to_lowercase();
+    }
+    let probe = format!("http://{}/", host);
+    match url::Url::parse(&probe) {
+        Ok(parsed) => parsed
+            .host_str()
+            .map(|h| h.to_lowercase())
+            .unwrap_or_else(|| host.to_lowercase()),
+        Err(_) => host.to_lowercase(),
+    }
+}
+
 pub fn normalize_url(url: &str) -> String {
     let trimmed = url.trim();
     let before_hash = match trimmed.find('#') {
@@ -1115,7 +1130,7 @@ pub fn normalize_url(url: &str) -> String {
         None => authority,
     };
     let (host, port) = split_host_port(authority);
-    let host = host.to_lowercase();
+    let host = normalize_host(host);
     // `host:` 等价于 `host`：空端口按无端口处理（与前端一致）。
     let port = port.filter(|p| !p.is_empty());
     let port_str = match port {
@@ -1431,6 +1446,8 @@ assert_eq!(loaded.sites[0].name, "React");
         assert_eq!(normalize_url("http://example.com:80"), "http://example.com");
         assert_eq!(normalize_url("https://example.com:443/a//b/"), "https://example.com/a/b");
         assert_eq!(normalize_url("https://example.com:8443"), "https://example.com:8443");
+        // 国际化域名与 punycode 归一化为同一主机
+        assert_eq!(normalize_url("https://例子.测试/路径"), normalize_url("https://xn--fsqu00a.xn--0zwm56d/路径"));
     }
 
     #[test]

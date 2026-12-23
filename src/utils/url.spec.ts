@@ -1,7 +1,12 @@
 import { describe, it, expect } from 'vitest'
-import { classifyUrlPair, urlKeys } from './url'
+import { classifyUrlPair, normalizeUrl, urlKeys } from './url'
 
 describe('保守重复判定', () => {
+  it('跨语言域名：Unicode 主机与 punycode 视为同一站点', () => {
+    expect(classifyUrlPair('https://例子.测试', 'https://xn--fsqu00a.xn--0zwm56d')).toBe('exact')
+    expect(normalizeUrl('https://例子.测试/路径')).toBe(normalizeUrl('https://xn--fsqu00a.xn--0zwm56d/路径'))
+    expect(urlKeys('https://例子.测试').exact).toBe(urlKeys('https://xn--fsqu00a.xn--0zwm56d').exact)
+  })
   it('确定重复：域名大小写、默认端口、根路径空与 /', () => {
     expect(classifyUrlPair('https://Example.com', 'https://example.com/')).toBe('exact')
     expect(classifyUrlPair('https://example.com:443/', 'https://example.com')).toBe('exact')
