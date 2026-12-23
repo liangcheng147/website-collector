@@ -12,6 +12,7 @@ import { collectAllIds } from './tree'
 export const THEME_CACHE_KEY = 'site-collector-theme'
 export const PALETTE_CACHE_KEY = 'site-collector-palette'
 export const ZOOM_CACHE_KEY = 'site-collector-zoom'
+export const SEARCH_HISTORY_CLEARED_EVENT = 'site-collector-search-history-cleared'
 
 export type AppearancePreview = Pick<Settings, 'theme' | 'palette'>
 export type SaveAppearanceResult = { ok: true } | { ok: false; error: string }

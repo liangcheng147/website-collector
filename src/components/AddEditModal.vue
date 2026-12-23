@@ -26,7 +26,7 @@ const tags = ref<string[]>((props.editing?.tags ?? []).slice())
 const note = ref(props.editing?.note ?? '')
 const starred = ref(!!props.editing?.starred)
 const validationMsg = ref('')
-const categoryId = ref<string | null>(props.editing?.categoryId ?? props.defaultCategoryId ?? null)
+const categoryId = ref<string | null>(props.editing?.categoryId ?? (store.settings.inheritCategory !== false ? props.defaultCategoryId ?? null : null))
 const dup = ref(false)
 const allowDuplicate = ref(false)
 // 改网址后人工例外失效；仅归一化差异（如补 https://）不重置。
@@ -40,8 +40,11 @@ const fetchingTitle = ref(false)
 const fetchingFavicon = ref(false)
 const faviconPath = ref<string | null>(props.editing?.faviconPath ?? null)
 const faviconUrl = ref<string | null>(props.editing?.url ?? null)
-const autoName = ref(true)
-const autoIcon = ref(true)
+const autoName = ref(store.settings.autoTitle !== false)
+const autoIcon = computed({
+  get: () => store.settings.autoFetchFavicon !== false,
+  set: (v: boolean) => { void store.updateSettings({ autoFetchFavicon: v }) },
+})
 const urlTouched = ref(false)
 const batch = ref(props.initialBatch ?? false)
 const batchInput = ref(props.initialBatch ? initialClipboard : '')
@@ -103,7 +106,7 @@ function discardClose() { emit('close') }
 onMounted(async () => {
   await nextTick()
   urlInput.value?.focus()
-  if (props.editing || initialClipboard || !navigator.clipboard?.readText) return
+  if (props.editing || initialClipboard || store.settings.clipboardPrompt === false || !navigator.clipboard?.readText) return
   try {
     const value = (await navigator.clipboard.readText()).trim()
     if (value) clipboardPrompt.value = value
@@ -452,7 +455,9 @@ async function save() {
   if (err) { validationMsg.value = err; return }
   url.value = normalized
   if (duplicate.value && !allowDuplicate.value) {
-    validationMsg.value = '链接已存在，请查看已有记录或选择仍然添加'
+    validationMsg.value = store.settings.duplicateWarning === false
+      ? '链接已存在'
+      : '链接已存在，请查看已有记录或选择仍然添加'
     return
   }
   if (props.editing && store.isDuplicateUrl(url.value, props.editing.id)) {
@@ -571,7 +576,7 @@ function editDuplicate() { if (duplicate.value) emit('edit-existing', duplicate.
           <n-input v-model:value="name" data-testid="input-name" placeholder="网站名称" @keydown.enter="onEnterSave" />
         </n-form-item>
 
-        <div v-if="duplicate" class="duplicate-panel" data-testid="duplicate-panel">
+        <div v-if="duplicate && store.settings.duplicateWarning !== false" class="duplicate-panel" data-testid="duplicate-panel">
           <b>链接已存在</b>
           <span>已有：{{ duplicate.name }} · {{ categoryPaths.get(duplicate.categoryId ?? '') ?? '未分类' }} · {{ duplicate.createdAt ? duplicate.createdAt.slice(0, 10) : '未知添加时间' }}</span>
           <n-button size="tiny" @click="openDuplicate">查看</n-button>

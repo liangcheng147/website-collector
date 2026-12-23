@@ -31,7 +31,7 @@ it('keeps the first interval across restarts and skips busy periods', () => {
   expect(check).not.toHaveBeenCalled()
   store.saving = false
   vi.advanceTimersByTime(60_000)
-  expect(check).toHaveBeenCalledWith('all', undefined, true)
+  expect(check).toHaveBeenCalledWith('stale', undefined, true)
   second.unmount()
   vi.advanceTimersByTime(240_000)
   expect(check).toHaveBeenCalledTimes(1)

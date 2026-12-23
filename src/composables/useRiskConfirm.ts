@@ -36,11 +36,13 @@ export function useRiskConfirm(providedDialog?: () => DialogLike | null | undefi
   function requestDelete(ids: string[], after?: () => void) {
     const targets = store.data.sites.filter(s => ids.includes(s.id))
     if (!targets.length) return
+    const undo = targets.length > 1 || store.settings.singleDeleteUndo !== false
     const run = () => {
-      store.deleteSites(targets.map(s => s.id))
+      store.deleteSites(targets.map(s => s.id), { undo })
       after?.()
     }
     if (targets.length <= 1) { run(); return }
+    // 删除是强制保护：批量确认开关只影响批量星标，删除始终确认。
     const starred = targets.filter(s => s.starred).length
     guard({
       title: '移入回收站',
@@ -55,7 +57,7 @@ export function useRiskConfirm(providedDialog?: () => DialogLike | null | undefi
     if (!targets.length) return
     const starred = !targets.every(s => s.starred)
     const run = () => store.setStarredSites(targets.map(s => s.id), starred)
-    if (targets.length <= 1) { run(); return }
+    if (targets.length <= 1 || store.settings.batchConfirm === false) { run(); return }
     guard({
       title: '批量修改星标',
       content: `确定将选中的 ${targets.length} 个网站${starred ? '添加' : '取消'}星标？可按 Ctrl+Z 撤销。`,

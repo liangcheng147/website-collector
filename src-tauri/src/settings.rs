@@ -29,6 +29,14 @@ pub struct Settings {
     #[serde(default = "default_true")] pub star_first: bool,
     #[serde(default = "default_true")] pub show_category_counts: bool,
     #[serde(default = "default_true")] pub hide_zero_counts: bool,
+    #[serde(default = "default_true")] pub auto_title: bool,
+    #[serde(default = "default_true")] pub clipboard_prompt: bool,
+    #[serde(default = "default_true")] pub inherit_category: bool,
+    #[serde(default = "default_true")] pub duplicate_warning: bool,
+    #[serde(default = "default_true")] pub recent_search: bool,
+    #[serde(default = "default_true")] pub single_delete_undo: bool,
+    #[serde(default = "default_true")] pub batch_confirm: bool,
+    #[serde(default = "default_history_limit")] pub check_history_limit: u32,
     #[serde(default = "backup_limit")] pub backup_limit: usize,
     #[serde(default = "default_true")] pub record_visits: bool,
     #[serde(default)] pub stale_only: bool,
@@ -50,6 +58,7 @@ fn default_true() -> bool { true }
 fn default_check_scope() -> String { "all".into() }
 fn default_retry_count() -> u32 { 1 }
 fn default_concurrency() -> u32 { 3 }
+fn default_history_limit() -> u32 { 5 }
 
 impl Settings {
     pub fn defaults() -> Self {
@@ -69,6 +78,14 @@ impl Settings {
             star_first: true,
             show_category_counts: true,
             hide_zero_counts: true,
+            auto_title: true,
+            clipboard_prompt: true,
+            inherit_category: true,
+            duplicate_warning: true,
+            recent_search: true,
+            single_delete_undo: true,
+            batch_confirm: true,
+            check_history_limit: default_history_limit(),
             backup_limit: backup_limit(), record_visits: true, stale_only: false,
             auto_check: false,
             check_interval: 0,
@@ -121,6 +138,10 @@ fn normalize_view(view: &mut ViewState) {
     }
 }
 
+fn normalize_history_limit(value: u32) -> u32 {
+    value.clamp(1, 20)
+}
+
 pub fn load_settings(data_dir: &Path) -> Settings {
     let path = settings_file_path(data_dir);
     if !path.exists() { return Settings::defaults(); }
@@ -129,6 +150,7 @@ pub fn load_settings(data_dir: &Path) -> Settings {
             Ok(mut parsed) => {
                 parsed.palette = normalize_palette(&parsed.palette);
                 parsed.check_scope = normalize_check_scope(&parsed.check_scope);
+                parsed.check_history_limit = normalize_history_limit(parsed.check_history_limit);
                 normalize_view(&mut parsed.last_view);
                 parsed
             }
@@ -147,6 +169,7 @@ pub fn save_settings(data_dir: &Path, s: &Settings) -> Result<(), String> {
     let mut normalized = s.clone();
     normalized.palette = normalize_palette(&normalized.palette);
     normalized.check_scope = normalize_check_scope(&normalized.check_scope);
+    normalized.check_history_limit = normalize_history_limit(normalized.check_history_limit);
     normalize_view(&mut normalized.last_view);
     let json = serde_json::to_string_pretty(&normalized).map_err(|e| e.to_string())?;
     fs::write(&path, json).map_err(|e| e.to_string())
@@ -415,6 +438,47 @@ mod tests {
         fs::write(settings_file_path(&d), r#"{"theme":"dark","lastView":{"kind":"bogus","id":"x"}}"#).unwrap();
         let loaded = load_settings(&d);
         assert_eq!(loaded.last_view.kind, "all");
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn missing_favorite_and_history_prefs_use_defaults() {
+        let d = tmp_dir("favorite_prefs_missing");
+        fs::write(settings_file_path(&d), r#"{"theme":"dark","zoom":110}"#).unwrap();
+        let s = load_settings(&d);
+        assert!(s.auto_title);
+        assert!(s.clipboard_prompt);
+        assert!(s.inherit_category);
+        assert!(s.duplicate_warning);
+        assert!(s.recent_search);
+        assert!(s.single_delete_undo);
+        assert!(s.batch_confirm);
+        assert_eq!(s.check_history_limit, 5);
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn favorite_and_history_prefs_roundtrip_and_clamp() {
+        let d = tmp_dir("favorite_prefs_roundtrip");
+        let mut s = Settings::defaults();
+        s.auto_title = false;
+        s.clipboard_prompt = false;
+        s.inherit_category = false;
+        s.duplicate_warning = false;
+        s.recent_search = false;
+        s.single_delete_undo = false;
+        s.batch_confirm = false;
+        s.check_history_limit = 99;
+        save_settings(&d, &s).unwrap();
+        let loaded = load_settings(&d);
+        assert!(!loaded.auto_title);
+        assert!(!loaded.clipboard_prompt);
+        assert!(!loaded.inherit_category);
+        assert!(!loaded.duplicate_warning);
+        assert!(!loaded.recent_search);
+        assert!(!loaded.single_delete_undo);
+        assert!(!loaded.batch_confirm);
+        assert_eq!(loaded.check_history_limit, 20);
         let _ = fs::remove_dir_all(&d);
     }
 

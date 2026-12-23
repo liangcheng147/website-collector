@@ -2,6 +2,7 @@
 import { setActivePinia, createPinia } from 'pinia'
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { useAppStore, UNCATEGORIZED_ID, resolveScopeIds } from './app'
+import { useRiskConfirm } from '../composables/useRiskConfirm'
 vi.mock('../api', () => ({
   openLink: vi.fn().mockResolvedValue(undefined),
   saveData: vi.fn().mockResolvedValue(undefined),
@@ -268,7 +269,7 @@ describe('app store', () => {
     const s = useAppStore()
     await s.updateSettings({ zoom: 150 })
     expect(s.settings.zoom).toBe(150)
-    expect(api.setSettings).toHaveBeenCalledWith({ theme: 'system', palette: 'graphite', zoom: 150, sidebarCollapsed: [], collapsedCategories: [], autoCheckUpdate: true, autoFetchFavicon: true, restoreLastView: true, lastView: { kind: 'all' }, showSiteIcons: true, simplifyUrl: true, showStarColumn: true, starFirst: true, showCategoryCounts: true, hideZeroCounts: true, autoCheck: false, checkInterval: 0, checkScope: 'all', retryCount: 1, concurrency: 3 })
+    expect(api.setSettings).toHaveBeenCalledWith({ theme: 'system', palette: 'graphite', zoom: 150, sidebarCollapsed: [], collapsedCategories: [], autoCheckUpdate: true, autoFetchFavicon: true, restoreLastView: true, lastView: { kind: 'all' }, showSiteIcons: true, simplifyUrl: true, showStarColumn: true, starFirst: true, showCategoryCounts: true, hideZeroCounts: true, autoTitle: true, clipboardPrompt: true, inheritCategory: true, duplicateWarning: true, recentSearch: true, singleDeleteUndo: true, batchConfirm: true, checkHistoryLimit: 5, autoCheck: false, checkInterval: 0, checkScope: 'all', retryCount: 1, concurrency: 3 })
   })
 
   it('starFirst controls the default starred priority and rememberView persists the current view', async () => {
@@ -290,7 +291,7 @@ describe('app store', () => {
     const s = useAppStore()
     await s.init()
     // 旧色板 ID 在加载时映射到当前主题
-    expect(s.settings).toEqual({ theme: 'dark', palette: 'graphite', zoom: 130, sidebarCollapsed: [], collapsedCategories: [], autoCheckUpdate: true, autoFetchFavicon: false, restoreLastView: true, lastView: { kind: 'all' }, showSiteIcons: true, simplifyUrl: true, showStarColumn: true, starFirst: true, showCategoryCounts: true, hideZeroCounts: true, autoCheck: true, checkInterval: 15, checkScope: 'category', retryCount: 2, concurrency: 6 })
+    expect(s.settings).toEqual({ theme: 'dark', palette: 'graphite', zoom: 130, sidebarCollapsed: [], collapsedCategories: [], autoCheckUpdate: true, autoFetchFavicon: false, restoreLastView: true, lastView: { kind: 'all' }, showSiteIcons: true, simplifyUrl: true, showStarColumn: true, starFirst: true, showCategoryCounts: true, hideZeroCounts: true, autoTitle: true, clipboardPrompt: true, inheritCategory: true, duplicateWarning: true, recentSearch: true, singleDeleteUndo: true, batchConfirm: true, checkHistoryLimit: 5, autoCheck: true, checkInterval: 15, checkScope: 'category', retryCount: 2, concurrency: 6 })
   })
 
   it('init keeps defaults when getSettings omits collapsedCategories', async () => {
@@ -340,6 +341,33 @@ describe('app store', () => {
     expect(s.data.sites.map(x => x.id)).toEqual(['b', 'c'])
     expect(s.trashedSites).toHaveLength(1)
     expect(s.trashedSites[0].site.id).toBe('a')
+  })
+
+  it('deleteSites can skip undo for single delete when the preference is off', () => {
+    const s = useAppStore()
+    s.data = baseData
+    s.deleteSites(['a'], { undo: false })
+    expect(s.undo).toBeNull()
+    expect(s.trashedSites).toHaveLength(1)
+  })
+
+  it('risk confirm respects single-delete undo and batch-star confirmation settings', () => {
+    const s = useAppStore()
+    s.data = makeData()
+    const warnings: Record<string, unknown>[] = []
+    const { requestDelete, requestStar } = useRiskConfirm(() => ({
+      warning: (options: Record<string, unknown>) => { warnings.push(options) },
+    }))
+    s.settings.singleDeleteUndo = false
+    requestDelete(['a'])
+    expect(s.undo).toBeNull()
+    expect(s.trashedSites).toHaveLength(1)
+
+    s.data = makeData()
+    s.settings.batchConfirm = false
+    requestStar(['a', 'b'])
+    expect(warnings).toHaveLength(0)
+    expect(s.data.sites.filter(x => x.starred).map(x => x.id)).toEqual(['a', 'b'])
   })
 
   it('restoreSite returns to sites', () => {

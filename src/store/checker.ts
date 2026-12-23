@@ -16,8 +16,8 @@ function isRestrictedCode(code: number): boolean {
 function isErrorCode(code: number): boolean {
   return code >= 400 && code < 600
 }
-function pushHistory(s: Site, entry: CheckHistoryEntry) {
-  s.checkHistory = [entry, ...(s.checkHistory ?? [])].slice(0, HISTORY_LIMIT)
+function pushHistory(s: Site, entry: CheckHistoryEntry, limit = HISTORY_LIMIT) {
+  s.checkHistory = [entry, ...(s.checkHistory ?? [])].slice(0, Math.max(1, limit))
 }
 
 /**
@@ -71,6 +71,9 @@ export const checkerActions = actionsFor({
     const concurrency = Math.max(1, Math.min(10, Number(this.settings.concurrency) || 1))
     const retryCount = Math.max(0, Math.min(5, Number(this.settings.retryCount) || 0))
     return { concurrency, retryCount }
+  },
+  historyLimit(): number {
+    return Math.max(1, Math.min(20, Math.round(Number(this.settings.checkHistoryLimit) || HISTORY_LIMIT)))
   },
 
   /**
@@ -169,7 +172,7 @@ export const checkerActions = actionsFor({
         s.consecutiveFailures = 0
         s.failures = 0
       }
-      pushHistory(s, { at: s.lastCheck, status, reason, httpStatus: code, responseMs })
+      pushHistory(s, { at: s.lastCheck, status, reason, httpStatus: code, responseMs }, this.historyLimit())
     }
     try {
       let r = await api.checkSiteOnce(url)
@@ -229,20 +232,20 @@ export const checkerActions = actionsFor({
         s.checkReason = v.reason ?? r.reason ?? '连接失败，复核未通过'
         s.responseMs = v.responseMs ?? r.responseMs ?? first.responseMs ?? null
         s.lastCheck = now()
-        pushHistory(s, { at: s.lastCheck, status: s.status, reason: s.checkReason, httpStatus: null, responseMs: s.responseMs })
+        pushHistory(s, { at: s.lastCheck, status: s.status, reason: s.checkReason, httpStatus: null, responseMs: s.responseMs }, this.historyLimit())
       } else {
         // 短间隔不推进计数，也不顺延有效计数时间。
         s.status = 'suspect'
         s.checkReason = v.reason ?? r.reason ?? '连接失败，复核未通过'
         s.responseMs = v.responseMs ?? r.responseMs ?? first.responseMs ?? null
-        pushHistory(s, { at: now(), status: 'suspect', reason: s.checkReason, httpStatus: null, responseMs: s.responseMs })
+        pushHistory(s, { at: now(), status: 'suspect', reason: s.checkReason, httpStatus: null, responseMs: s.responseMs }, this.historyLimit())
       }
     } catch (e) {
       if (valid()) {
         // 无法判断、取消、断网不追加失败，也不推进有效计数时间。
         s.status = 'unknown'
         s.checkReason = '检测未完成：' + e
-        pushHistory(s, { at: now(), status: 'unknown', reason: s.checkReason, httpStatus: null, responseMs: null })
+        pushHistory(s, { at: now(), status: 'unknown', reason: s.checkReason, httpStatus: null, responseMs: null }, this.historyLimit())
       }
     }
   },
@@ -275,7 +278,7 @@ export const checkerActions = actionsFor({
     s.consecutiveFailures = 0
     s.failures = 0
     s.lastCheck = new Date().toISOString()
-    pushHistory(s, { at: s.lastCheck, status: 'ok', reason: '手动确认可访问', httpStatus: null, responseMs: null })
+    pushHistory(s, { at: s.lastCheck, status: 'ok', reason: '手动确认可访问', httpStatus: null, responseMs: null }, this.historyLimit())
     void this.persist()
   },
 })

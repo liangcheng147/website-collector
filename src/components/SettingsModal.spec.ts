@@ -10,7 +10,7 @@ import { THEME_CACHE_KEY, PALETTE_CACHE_KEY } from '../store/settings'
 import { resetTableLayout, tableLayout } from '../composables/useTableLayout'
 import { SIDEBAR_WIDTH_STORAGE_KEY } from '../composables/useSidebarResize'
 import SettingsModal from './SettingsModal.vue'
-import type { AppData, BackupInfo } from '../types'
+import type { AppData, BackupInfo, Site } from '../types'
 
 const getDataFilePathMock = vi.fn()
 const openDataDirMock = vi.fn()
@@ -448,9 +448,11 @@ describe('SettingsModal', () => {
     store.data = seedData(['keep-a', 'keep-b'])
     await store.updateSettings({
       zoom: 160, autoCheck: true, checkInterval: 30, checkScope: 'tag', retryCount: 4, concurrency: 6,
-      backupLimit: 30, recordVisits: false, autoCheckUpdate: false, restoreLastView: false,
+      checkHistoryLimit: 12, backupLimit: 30, recordVisits: false, autoCheckUpdate: false, restoreLastView: false,
       showSiteIcons: false, simplifyUrl: false, showStarColumn: false, starFirst: false,
       showCategoryCounts: false, hideZeroCounts: false,
+      autoTitle: false, clipboardPrompt: false, inheritCategory: false, duplicateWarning: false,
+      recentSearch: false, singleDeleteUndo: false, batchConfirm: false,
     })
     localStorage.setItem(SIDEBAR_WIDTH_STORAGE_KEY, '300')
     tableLayout.hidden = ['note']
@@ -493,27 +495,40 @@ describe('SettingsModal', () => {
     expect(localStorage.getItem(SIDEBAR_WIDTH_STORAGE_KEY)).toBe('190')
     expect(store.data.sites.map(s => s.id)).toEqual(['keep-a', 'keep-b'])
 
+    await openTab('settings-tab-favorites')
+    byTestId('btn-reset-favorites').click()
+    await confirmReset()
+    expect(store.settings).toMatchObject({
+      autoTitle: true, autoFetchFavicon: true, clipboardPrompt: true, inheritCategory: true,
+      duplicateWarning: true, recordVisits: true, recentSearch: true, singleDeleteUndo: true, batchConfirm: true,
+    })
+    expect(store.data.sites.map(s => s.id)).toEqual(['keep-a', 'keep-b'])
+
     await openTab('settings-tab-check')
     byTestId('btn-reset-check').click()
     await confirmReset()
-    expect(store.settings).toMatchObject({ autoCheck: false, checkInterval: 0, checkScope: 'all', retryCount: 1, concurrency: 3 })
+    expect(store.settings).toMatchObject({
+      autoCheck: false, checkInterval: 0, checkScope: 'all', retryCount: 1, concurrency: 3,
+      staleOnly: false, checkHistoryLimit: 5,
+    })
     expect(store.data.sites.map(s => s.id)).toEqual(['keep-a', 'keep-b'])
 
     await openTab('settings-tab-storage')
     byTestId('btn-reset-storage').click()
     await confirmReset()
-    expect(store.settings).toMatchObject({ backupLimit: 10, recordVisits: true })
+    expect(store.settings).toMatchObject({ backupLimit: 10 })
     expect(store.data.sites.map(s => s.id)).toEqual(['keep-a', 'keep-b'])
   })
 
   it('renders the settings framework with a left nav and independent content area', async () => {
     await mountModal()
     expect(document.body.querySelector('.settings-shell')).not.toBeNull()
-    expect(document.body.querySelectorAll('.settings-nav .settings-nav-btn')).toHaveLength(7)
+    expect(document.body.querySelectorAll('.settings-nav .settings-nav-btn')).toHaveLength(8)
     expect(byTestId('settings-tab-general').textContent).toContain('常规')
     expect(byTestId('settings-tab-theme').textContent).toContain('外观与主题')
     expect(byTestId('settings-tab-display').textContent).toContain('界面缩放')
     expect(byTestId('settings-tab-list').textContent).toContain('列表与显示')
+    expect(byTestId('settings-tab-favorites').textContent).toContain('收藏与行为')
     await byTestId('settings-tab-display').click()
     await nextTick()
     expect(document.body.querySelector('[data-testid="settings-content"] .settings-pane')).not.toBeNull()
@@ -557,6 +572,42 @@ describe('SettingsModal', () => {
     expect(store.sortKey).toBeNull()
     expect(store.sortDir).toBe('asc')
     expect(localStorage.getItem(SIDEBAR_WIDTH_STORAGE_KEY)).toBe('190')
+  })
+
+  it('renders favorite behavior switches and clears local search history', async () => {
+    const store = await mountModal()
+    await openTab('settings-tab-favorites')
+    for (const id of ['settings-auto-title', 'settings-auto-icon', 'settings-clipboard-prompt', 'settings-inherit-category', 'settings-duplicate-warning', 'settings-record-visits', 'settings-recent-search', 'settings-single-delete-undo', 'settings-batch-confirm']) {
+      expect(byTestId(id)).not.toBeNull()
+    }
+    expect(store.settings.autoTitle).toBe(true)
+    byTestId('settings-auto-title').click()
+    await nextTick()
+    expect(store.settings.autoTitle).toBe(false)
+    localStorage.setItem('collector-search-history', JSON.stringify(['old']))
+    byTestId('settings-recent-search').click()
+    await nextTick()
+    expect(store.settings.recentSearch).toBe(false)
+    const clear = Array.from(document.body.querySelectorAll('button')).find(b => b.textContent?.trim() === '清除最近搜索') as HTMLElement
+    clear.click()
+    await nextTick()
+    expect(localStorage.getItem('collector-search-history')).toBeNull()
+  })
+
+  it('renders check advanced settings and manages the ignored list', async () => {
+    const store = await mountModal()
+    store.data.sites = [
+      { id: 'i1', name: '忽略站点', url: 'https://ignored.dev', categoryId: null, tags: [], status: 'ok', note: '', checkIgnored: true },
+    ] as unknown as Site[]
+    await openTab('settings-tab-check')
+    expect(byTestId('check-advanced')).not.toBeNull()
+    expect(document.body.textContent).toContain('判定规则')
+    expect(document.body.textContent).toContain('历史上限')
+    expect(byTestId('ignored-list').textContent).toContain('忽略站点')
+    const unignore = Array.from(document.body.querySelectorAll('button')).find(b => b.textContent?.trim() === '取消忽略') as HTMLElement
+    unignore.click()
+    await nextTick()
+    expect(store.data.sites[0].checkIgnored).toBe(false)
   })
 
   it('renders display zoom as n-slider with the current value', async () => {
@@ -714,8 +765,9 @@ describe('SettingsModal', () => {
     autoCheckLabel.click()
     await nextTick()
     expect(store.settings.autoCheck).toBe(true)
+    expect(store.settings.checkInterval).toBe(10080)
     expect(setSettingsMock).toHaveBeenCalledWith(
-      expect.objectContaining({ autoCheck: true, checkInterval: 0, checkScope: 'all', retryCount: 1, concurrency: 3 }),
+      expect.objectContaining({ autoCheck: true, checkInterval: 10080, checkScope: 'all', retryCount: 1, concurrency: 3 }),
     )
   })
 

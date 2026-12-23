@@ -78,6 +78,16 @@ export interface Settings {
   starFirst?: boolean
   showCategoryCounts?: boolean
   hideZeroCounts?: boolean
+  /** 收藏与行为偏好；旧设置缺失时使用默认值。 */
+  autoTitle?: boolean
+  clipboardPrompt?: boolean
+  inheritCategory?: boolean
+  duplicateWarning?: boolean
+  recentSearch?: boolean
+  singleDeleteUndo?: boolean
+  batchConfirm?: boolean
+  /** 每站保留的最近检测轮数（默认 5）。 */
+  checkHistoryLimit?: number
   backupLimit?: number
   recordVisits?: boolean
   staleOnly?: boolean

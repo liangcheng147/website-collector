@@ -14,6 +14,7 @@ import { useAppStore } from '../store/app'
 import { CANCEL_FOCUS_DIALOG } from '../utils/confirm'
 import { resetTableLayout } from '../composables/useTableLayout'
 import { resetSidebarWidth } from '../composables/useSidebarResize'
+import { SEARCH_HISTORY_CLEARED_EVENT } from '../store/settings'
 import type { BackupInfo, CheckScope, Settings } from '../types'
 const emit = defineEmits(['close'])
 const store = useAppStore()
@@ -26,12 +27,13 @@ const SECTIONS = [
   { key: 'theme', label: '外观与主题', desc: '主题、显示模式与预览' },
   { key: 'display', label: '显示', desc: '界面缩放与站点图标' },
   { key: 'list', label: '列表与显示', desc: '列表偏好、标签与布局' },
+  { key: 'favorites', label: '收藏与行为', desc: '自动标题、剪贴板与保护' },
   { key: 'check', label: '检查', desc: '自动检查与检测策略' },
   { key: 'storage', label: '数据存储', desc: '数据目录、备份与访问记录' },
   { key: 'about', label: '关于', desc: '版本、更新与诊断' },
 ] as const
 type SectionKey = typeof SECTIONS[number]['key']
-type SliderKey = 'zoom' | 'checkInterval' | 'retryCount' | 'concurrency' | 'backupLimit'
+type SliderKey = 'zoom' | 'checkInterval' | 'retryCount' | 'concurrency' | 'backupLimit' | 'checkHistoryLimit'
 const sliderDrafts = ref<Partial<Record<SliderKey, number>>>({})
 function sliderValue(key: SliderKey, fallback: number): number {
   const draft = sliderDrafts.value[key]
@@ -135,9 +137,24 @@ function applySectionDefaults(key: Exclude<SectionKey, 'theme'>) {
       showCategoryCounts: true,
       hideZeroCounts: true,
     })
+  } else if (key === 'favorites') {
+    void store.updateSettings({
+      autoTitle: true,
+      autoFetchFavicon: true,
+      clipboardPrompt: true,
+      inheritCategory: true,
+      duplicateWarning: true,
+      recordVisits: true,
+      recentSearch: true,
+      singleDeleteUndo: true,
+      batchConfirm: true,
+    })
   } else if (key === 'check') {
-    for (const k of ['checkInterval', 'retryCount', 'concurrency'] as SliderKey[]) clearSliderDraft(k)
-    void store.updateSettings({ autoCheck: false, checkInterval: 0, checkScope: 'all', retryCount: 1, concurrency: 3, staleOnly: false })
+    for (const k of ['checkInterval', 'retryCount', 'concurrency', 'checkHistoryLimit'] as SliderKey[]) clearSliderDraft(k)
+    void store.updateSettings({
+      autoCheck: false, checkInterval: 0, checkScope: 'all', retryCount: 1, concurrency: 3,
+      staleOnly: false, checkHistoryLimit: 5,
+    })
   } else if (key === 'storage') {
     clearSliderDraft('backupLimit')
     void store.updateSettings({ backupLimit: 10, recordVisits: true })
@@ -214,6 +231,19 @@ function toggleRestoreLastView() {
 function toggleAutoFetchFavicon() {
   store.updateSettings({ autoFetchFavicon: !store.settings.autoFetchFavicon })
 }
+type FavoritePreferenceKey = 'autoTitle' | 'clipboardPrompt' | 'inheritCategory' | 'duplicateWarning' | 'recentSearch' | 'singleDeleteUndo' | 'batchConfirm'
+function setFavoritePreference(key: FavoritePreferenceKey, value: boolean) {
+  void store.updateSettings({ [key]: value })
+}
+function clearSearchHistory() {
+  try { localStorage.removeItem('collector-search-history') } catch { /* optional */ }
+  window.dispatchEvent(new Event(SEARCH_HISTORY_CLEARED_EVENT))
+  store.flash('已清除最近搜索')
+}
+const ignoredSites = computed(() => store.data.sites.filter(s => s.checkIgnored))
+function unignoreSite(id: string) {
+  store.toggleCheckIgnored(id)
+}
 type ListPreferenceKey = 'showSiteIcons' | 'simplifyUrl' | 'showStarColumn' | 'starFirst' | 'showCategoryCounts' | 'hideZeroCounts'
 function setListPreference(key: ListPreferenceKey, value: boolean) {
   void store.updateSettings({ [key]: value })
@@ -226,7 +256,11 @@ function resetLayout() {
 // 检查策略：统一走 updateSettings，直接写 store.settings 不会持久化
 const autoCheck = computed({
   get: () => store.settings.autoCheck,
-  set: (v: boolean) => { store.updateSettings({ autoCheck: v }) },
+  set: (v: boolean) => {
+    const patch: Partial<Settings> = { autoCheck: v }
+    if (v && !store.settings.checkInterval) patch.checkInterval = 10080
+    store.updateSettings(patch)
+  },
 })
 function setCheckInterval(v: number | null) {
   if (v === null) return
@@ -238,7 +272,10 @@ function setCheckScope(v: string | number | null) {
   store.updateSettings({ checkScope: String(v) as CheckScope })
 }
 function toggleAutoCheckSites() {
-  store.updateSettings({ autoCheck: !store.settings.autoCheck })
+  const next = !store.settings.autoCheck
+  const patch: Partial<Settings> = { autoCheck: next }
+  if (next && !store.settings.checkInterval) patch.checkInterval = 10080
+  store.updateSettings(patch)
 }
 const checkScopeOptions = [
   { label: '全部站点', value: 'all' },
@@ -652,6 +689,134 @@ function askRestore(b: BackupInfo) {
         </n-space>
       </div>
 
+      <!-- 收藏与行为 -->
+      <div v-if="section === 'favorites'" class="settings-pane" data-testid="favorites-pane">
+        <n-space vertical :size="16">
+          <div class="settings-group">
+            <n-text class="group-title" depth="1">添加与识别</n-text>
+            <div class="setting-row">
+              <div class="setting-copy">
+                <n-text class="group-title" depth="1">自动获取标题</n-text>
+                <n-text class="group-hint" depth="3">添加网站时自动请求目标页面标题；失败时保留域名，不覆盖手输名称。</n-text>
+              </div>
+              <div class="setting-control">
+                <div class="switch-row">
+                  <n-switch :value="store.settings.autoTitle !== false" data-testid="settings-auto-title" @update:value="v => setFavoritePreference('autoTitle', v)" />
+                  <span @click="setFavoritePreference('autoTitle', store.settings.autoTitle === false)">自动标题</span>
+                </div>
+              </div>
+            </div>
+            <div class="setting-row">
+              <div class="setting-copy">
+                <n-text class="group-title" depth="1">自动获取图标</n-text>
+                <n-text class="group-hint" depth="3">添加网站时自动抓取 favicon；关闭后仍可手动获取。</n-text>
+              </div>
+              <div class="setting-control">
+                <div class="switch-row">
+                  <n-switch :value="store.settings.autoFetchFavicon !== false" data-testid="settings-auto-icon" @update:value="v => store.updateSettings({ autoFetchFavicon: v })" />
+                  <span @click="toggleAutoFetchFavicon">自动图标</span>
+                </div>
+              </div>
+            </div>
+            <div class="setting-row">
+              <div class="setting-copy">
+                <n-text class="group-title" depth="1">剪贴板提示</n-text>
+                <n-text class="group-hint" depth="3">打开添加弹窗时读取剪贴板并提示使用；关闭后不再自动读取，仍可手动粘贴。</n-text>
+              </div>
+              <div class="setting-control">
+                <div class="switch-row">
+                  <n-switch :value="store.settings.clipboardPrompt !== false" data-testid="settings-clipboard-prompt" @update:value="v => setFavoritePreference('clipboardPrompt', v)" />
+                  <span @click="setFavoritePreference('clipboardPrompt', store.settings.clipboardPrompt === false)">剪贴板提示</span>
+                </div>
+              </div>
+            </div>
+            <div class="setting-row">
+              <div class="setting-copy">
+                <n-text class="group-title" depth="1">继承分类</n-text>
+                <n-text class="group-hint" depth="3">从分类视图添加时默认选中当前分类；关闭后回到未分类。</n-text>
+              </div>
+              <div class="setting-control">
+                <div class="switch-row">
+                  <n-switch :value="store.settings.inheritCategory !== false" data-testid="settings-inherit-category" @update:value="v => setFavoritePreference('inheritCategory', v)" />
+                  <span @click="setFavoritePreference('inheritCategory', store.settings.inheritCategory === false)">继承分类</span>
+                </div>
+              </div>
+            </div>
+            <div class="setting-row">
+              <div class="setting-copy">
+                <n-text class="group-title" depth="1">重复提醒</n-text>
+                <n-text class="group-hint" depth="3">添加已存在链接时显示已有记录；关闭后仍阻止重复，只显示简要提示。</n-text>
+              </div>
+              <div class="setting-control">
+                <div class="switch-row">
+                  <n-switch :value="store.settings.duplicateWarning !== false" data-testid="settings-duplicate-warning" @update:value="v => setFavoritePreference('duplicateWarning', v)" />
+                  <span @click="setFavoritePreference('duplicateWarning', store.settings.duplicateWarning === false)">重复提醒</span>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="settings-group">
+            <n-text class="group-title" depth="1">本地记录与保护</n-text>
+            <div class="setting-row">
+              <div class="setting-copy">
+                <n-text class="group-title" depth="1">访问记录</n-text>
+                <n-text class="group-hint" depth="3">从归集打开网站时记录访问次数和时间，仅保存在本机数据文件。</n-text>
+              </div>
+              <div class="setting-control">
+                <div class="switch-row">
+                  <n-switch :value="store.settings.recordVisits !== false" data-testid="settings-record-visits" @update:value="v => store.updateSettings({ recordVisits: v })" />
+                  <span @click="store.updateSettings({ recordVisits: store.settings.recordVisits === false })">记录访问</span>
+                </div>
+              </div>
+            </div>
+            <div class="setting-row">
+              <div class="setting-copy">
+                <n-text class="group-title" depth="1">最近搜索</n-text>
+                <n-text class="group-hint" depth="3">在搜索框聚焦时显示最近搜索词，仅保存在本机浏览器存储。</n-text>
+              </div>
+              <div class="setting-control">
+                <div class="switch-row">
+                  <n-switch :value="store.settings.recentSearch !== false" data-testid="settings-recent-search" @update:value="v => setFavoritePreference('recentSearch', v)" />
+                  <span @click="setFavoritePreference('recentSearch', store.settings.recentSearch === false)">最近搜索</span>
+                </div>
+              </div>
+            </div>
+            <div class="setting-row">
+              <div class="setting-copy">
+                <n-text class="group-title" depth="1">单删撤销</n-text>
+                <n-text class="group-hint" depth="3">单个删除后允许 Ctrl+Z 撤销；批量删除始终保留撤销。</n-text>
+              </div>
+              <div class="setting-control">
+                <div class="switch-row">
+                  <n-switch :value="store.settings.singleDeleteUndo !== false" data-testid="settings-single-delete-undo" @update:value="v => setFavoritePreference('singleDeleteUndo', v)" />
+                  <span @click="setFavoritePreference('singleDeleteUndo', store.settings.singleDeleteUndo === false)">单删撤销</span>
+                </div>
+              </div>
+            </div>
+            <div class="setting-row">
+              <div class="setting-copy">
+                <n-text class="group-title" depth="1">批量确认</n-text>
+                <n-text class="group-hint" depth="3">批量星标前确认；删除等破坏性操作始终确认，不受此开关影响。</n-text>
+              </div>
+              <div class="setting-control">
+                <div class="switch-row">
+                  <n-switch :value="store.settings.batchConfirm !== false" data-testid="settings-batch-confirm" @update:value="v => setFavoritePreference('batchConfirm', v)" />
+                  <span @click="setFavoritePreference('batchConfirm', store.settings.batchConfirm === false)">批量确认</span>
+                </div>
+              </div>
+            </div>
+            <n-text class="group-hint" depth="3">访问记录和最近搜索只保存在本机，可随时清除。标题、图标和链接检测会联网访问目标站点；删除确认、备份与强制保护不可绕过。</n-text>
+            <div class="link-row">
+              <n-button size="small" @click="clearVisits">清除访问记录</n-button>
+              <n-button size="small" @click="clearSearchHistory">清除最近搜索</n-button>
+            </div>
+          </div>
+          <div class="section-reset-row">
+            <n-button size="small" quaternary data-testid="btn-reset-favorites" @click="resetSection">恢复本页默认值</n-button>
+          </div>
+        </n-space>
+      </div>
+
       <!-- 检查 -->
       <div v-if="section === 'check'" class="settings-pane">
         <n-space vertical :size="16">
@@ -715,45 +880,84 @@ function askRestore(b: BackupInfo) {
               </div>
             </div>
           </div>
-          <div class="settings-group">
-            <div class="setting-row">
-              <div class="setting-copy">
-                <n-text class="group-title" depth="1" id="settings-retry-label">重试次数</n-text>
-                <n-text class="group-hint" depth="3">检测失败后的额外重试次数。</n-text>
-              </div>
-              <div class="setting-control">
-                <div class="slider-row" @keyup="commitSlider('retryCount')">
-                  <n-text class="slider-bound" depth="3">0</n-text>
-                  <n-slider
-                    :value="sliderValue('retryCount', store.settings.retryCount)"
-                    @update:value="v => previewSlider('retryCount', v)"
-                    @dragend="commitSlider('retryCount')"
-                    :min="0" :max="5" :step="1" aria-labelledby="settings-retry-label"
-                  />
-                  <n-text class="slider-value">{{ sliderValue('retryCount', store.settings.retryCount) }} 次</n-text>
+          <details class="advanced-settings" data-testid="check-advanced">
+            <summary>高级设置</summary>
+            <div class="settings-group">
+              <div class="setting-row">
+                <div class="setting-copy">
+                  <n-text class="group-title" depth="1" id="settings-retry-label">重试次数</n-text>
+                  <n-text class="group-hint" depth="3">检测失败后的额外重试次数。</n-text>
+                </div>
+                <div class="setting-control">
+                  <div class="slider-row" @keyup="commitSlider('retryCount')">
+                    <n-text class="slider-bound" depth="3">0</n-text>
+                    <n-slider
+                      :value="sliderValue('retryCount', store.settings.retryCount)"
+                      @update:value="v => previewSlider('retryCount', v)"
+                      @dragend="commitSlider('retryCount')"
+                      :min="0" :max="5" :step="1" aria-labelledby="settings-retry-label"
+                    />
+                    <n-text class="slider-value">{{ sliderValue('retryCount', store.settings.retryCount) }} 次</n-text>
+                  </div>
                 </div>
               </div>
             </div>
-          </div>
-          <div class="settings-group">
-            <div class="setting-row">
-              <div class="setting-copy">
-                <n-text class="group-title" depth="1" id="settings-concurrency-label">并发上限</n-text>
-                <n-text class="group-hint" depth="3">同时检测的站点数，限制可减轻目标站点压力。</n-text>
-              </div>
-              <div class="setting-control">
-                <div class="slider-row" @keyup="commitSlider('concurrency')">
-                  <n-text class="slider-bound" depth="3">1</n-text>
-                  <n-slider
-                    :value="sliderValue('concurrency', store.settings.concurrency)"
-                    @update:value="v => previewSlider('concurrency', v)"
-                    @dragend="commitSlider('concurrency')"
-                    :min="1" :max="10" :step="1" aria-labelledby="settings-concurrency-label"
-                  />
-                  <n-text class="slider-value">{{ sliderValue('concurrency', store.settings.concurrency) }} 路</n-text>
+            <div class="settings-group">
+              <div class="setting-row">
+                <div class="setting-copy">
+                  <n-text class="group-title" depth="1" id="settings-concurrency-label">并发上限</n-text>
+                  <n-text class="group-hint" depth="3">同时检测的站点数，限制可减轻目标站点压力。</n-text>
+                </div>
+                <div class="setting-control">
+                  <div class="slider-row" @keyup="commitSlider('concurrency')">
+                    <n-text class="slider-bound" depth="3">1</n-text>
+                    <n-slider
+                      :value="sliderValue('concurrency', store.settings.concurrency)"
+                      @update:value="v => previewSlider('concurrency', v)"
+                      @dragend="commitSlider('concurrency')"
+                      :min="1" :max="10" :step="1" aria-labelledby="settings-concurrency-label"
+                    />
+                    <n-text class="slider-value">{{ sliderValue('concurrency', store.settings.concurrency) }} 路</n-text>
+                  </div>
                 </div>
               </div>
             </div>
+            <div class="settings-group">
+              <div class="setting-row">
+                <div class="setting-copy">
+                  <n-text class="group-title" depth="1" id="settings-history-limit-label">历史上限</n-text>
+                  <n-text class="group-hint" depth="3">每个站点保留的最近检测轮数，默认 5 轮。</n-text>
+                </div>
+                <div class="setting-control">
+                  <div class="slider-row" @keyup="commitSlider('checkHistoryLimit')">
+                    <n-text class="slider-bound" depth="3">1</n-text>
+                    <n-slider
+                      :value="sliderValue('checkHistoryLimit', store.settings.checkHistoryLimit ?? 5)"
+                      @update:value="v => previewSlider('checkHistoryLimit', v)"
+                      @dragend="commitSlider('checkHistoryLimit')"
+                      :min="1" :max="20" :step="1" aria-labelledby="settings-history-limit-label"
+                    />
+                    <n-text class="slider-value">{{ sliderValue('checkHistoryLimit', store.settings.checkHistoryLimit ?? 5) }} 轮</n-text>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div class="settings-group">
+              <n-text class="group-title" depth="1">判定规则</n-text>
+              <n-text class="group-hint" depth="3">连接失败需连续两轮、间隔至少 30 分钟且 WebView 复核失败才判失效；401/403/407/429 记访问受限，404/5xx 记页面异常。受限和页面异常不会自动清理。</n-text>
+            </div>
+          </details>
+          <div class="settings-group">
+            <n-text class="group-title" depth="1">忽略名单</n-text>
+            <n-text class="group-hint" depth="3">忽略的站点跳过自动和全部检测，仍可主动单条复检。当前 {{ ignoredSites.length }} 个。</n-text>
+            <div v-if="ignoredSites.length" class="ignored-list" data-testid="ignored-list">
+              <div v-for="s in ignoredSites" :key="s.id" class="ignored-row">
+                <span class="ignored-name" :title="s.name">{{ s.name }}</span>
+                <span class="ignored-url" :title="s.url">{{ s.url }}</span>
+                <n-button size="tiny" quaternary @click="unignoreSite(s.id)">取消忽略</n-button>
+              </div>
+            </div>
+            <n-text v-else class="group-hint" depth="3">暂无忽略站点。可在「管理 → 链接健康」中忽略。</n-text>
           </div>
           <div class="section-reset-row">
             <n-button size="small" quaternary data-testid="btn-reset-check" @click="resetSection">恢复本页默认值</n-button>
@@ -790,11 +994,6 @@ function askRestore(b: BackupInfo) {
                 @dragend="commitSlider('backupLimit')"
               />
               <n-text class="slider-value">{{ sliderValue('backupLimit', MAX_LOCAL_BACKUPS) }} 份</n-text>
-            </div>
-            <div class="switch-row">
-              <n-switch :value="store.settings.recordVisits !== false" @update:value="v => store.updateSettings({ recordVisits: v })" />
-              记录从归集打开的网站
-              <n-button size="small" @click="clearVisits">清除访问记录</n-button>
             </div>
             <div class="backup-actions">
               <n-button size="small" type="primary" :loading="backupBusy" data-testid="btn-create-backup" @click="makeBackup">立即备份</n-button>
@@ -961,6 +1160,12 @@ function askRestore(b: BackupInfo) {
   justify-content: flex-start;
   padding-top: 2px;
 }
+.advanced-settings { border-top: 1px solid var(--border); padding-top: 12px; }
+.advanced-settings > summary { cursor: pointer; color: var(--text); font-weight: 600; margin-bottom: 10px; }
+.ignored-list { display: flex; flex-direction: column; gap: 6px; margin-top: 8px; }
+.ignored-row { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 12px; }
+.ignored-name { flex: none; max-width: 140px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ignored-url { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-2); }
 .settings-group > .n-input { width: 100%; }
 .path-row { display: flex; gap: 8px; align-items: center; width: 100%; }
 .path-row .n-input { flex: 1; min-width: 0; width: auto; }

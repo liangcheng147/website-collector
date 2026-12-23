@@ -7,6 +7,7 @@ import {
   ChevronDown,
 } from 'lucide-vue-next'
 import { useAppStore, UNCATEGORIZED_ID } from '../store/app'
+import { SEARCH_HISTORY_CLEARED_EVENT } from '../store/settings'
 import type { CheckScope, FilterStatus, FilterTimeRange } from '../types'
 
 const store = useAppStore()
@@ -36,6 +37,7 @@ function runCheck() {
 const q = ref(store.search)
 const historyKey = 'collector-search-history'
 const recent = ref<string[]>([])
+const recentSearchEnabled = computed(() => store.settings.recentSearch !== false)
 try {
   const loaded = JSON.parse(localStorage.getItem(historyKey) ?? '[]')
   if (Array.isArray(loaded)) recent.value = loaded.filter(v => typeof v === 'string').slice(0, 6)
@@ -46,6 +48,7 @@ function persistRecent() {
   try { localStorage.setItem(historyKey, JSON.stringify(recent.value)) } catch { /* optional */ }
 }
 function saveRecent(value?: string) {
+  if (!recentSearchEnabled.value) { recent.value = []; return }
   const term = value?.trim()
   if (value !== undefined && !term) return
   recent.value = term ? [term, ...recent.value.filter(t => t !== term)].slice(0, 6) : []
@@ -56,6 +59,7 @@ function clearRecent() {
   persistRecent()
 }
 function onSearchFocus() {
+  if (!recentSearchEnabled.value) return
   if (blurTimer) clearTimeout(blurTimer)
   recentOpen.value = true
 }
@@ -97,6 +101,7 @@ onUnmounted(() => {
   if (timer) clearTimeout(timer)
   if (blurTimer) clearTimeout(blurTimer)
   window.removeEventListener('keydown', onEscape, true)
+  window.removeEventListener(SEARCH_HISTORY_CLEARED_EVENT, clearRecent)
 })
 // 输入法组合结束后再写入延迟检索，避免拼音组合期间结果闪烁
 function onSearchInput(value: string) {
@@ -105,6 +110,7 @@ function onSearchInput(value: string) {
 }
 onMounted(() => {
   window.addEventListener('keydown', onEscape, true)
+  window.addEventListener(SEARCH_HISTORY_CLEARED_EVENT, clearRecent)
   // 供输入法组合态测试/事件监听保留
   void onSearchInput
 })
@@ -196,7 +202,7 @@ function onMoreMenu(key: string) {
       >
         <template #prefix><Search :size="16" class="topbar-icon" /></template>
       </n-input>
-      <div v-if="recentOpen && recent.length" class="search-history" data-testid="search-history" role="listbox" aria-label="最近搜索">
+      <div v-if="recentOpen && recent.length && recentSearchEnabled" class="search-history" data-testid="search-history" role="listbox" aria-label="最近搜索">
         <span class="history-title">最近搜索</span>
         <button
           v-for="word in recent"

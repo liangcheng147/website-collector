@@ -6,17 +6,19 @@ import { useAppStore } from '../store/app'
 import AddEditModal from './AddEditModal.vue'
 import { mount, flushPromises } from '@vue/test-utils'
 
-const { fetchSiteTitleMock, fetchFaviconMock, readFaviconMock, saveDataMock } = vi.hoisted(() => ({
+const { fetchSiteTitleMock, fetchFaviconMock, readFaviconMock, saveDataMock, setSettingsMock } = vi.hoisted(() => ({
   fetchSiteTitleMock: vi.fn(),
   fetchFaviconMock: vi.fn(),
   readFaviconMock: vi.fn(),
   saveDataMock: vi.fn(),
+  setSettingsMock: vi.fn(),
 }))
 vi.mock('../api', () => ({
   fetchSiteTitle: fetchSiteTitleMock,
   fetchFavicon: fetchFaviconMock,
   readFavicon: readFaviconMock,
   saveData: saveDataMock,
+  setSettings: setSettingsMock,
 }))
 
 function input(testid: string): HTMLInputElement {
@@ -45,6 +47,7 @@ describe('AddEditModal', () => {
     fetchFaviconMock.mockReset().mockResolvedValue({ faviconPath: 'C:/data/favicons/abc.png' })
     readFaviconMock.mockReset().mockResolvedValue('data:image/png;base64,AAAA')
     saveDataMock.mockReset().mockResolvedValue(undefined)
+    setSettingsMock.mockReset().mockResolvedValue(undefined)
   })
 
   it('shows validation error for empty name', async () => {
@@ -341,6 +344,47 @@ describe('AddEditModal', () => {
     input('input-url').dispatchEvent(new Event('blur'))
     await flushPromises()
     expect(fetchFaviconMock).toHaveBeenCalledWith('https://test.dev')
+  })
+
+  it('respects auto title, clipboard prompt and category inheritance settings', async () => {
+    const store = useAppStore()
+    store.data = { version: 1, categories: [], sites: [], recycleBin: [], tags: [] }
+    store.settings.autoTitle = false
+    store.settings.clipboardPrompt = false
+    store.settings.inheritCategory = false
+    const readText = vi.fn().mockResolvedValue('https://clipboard.dev')
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { readText } })
+    mount(AddEditModal, { props: { defaultCategoryId: 'c1' } })
+    await nextTick()
+    expect(readText).not.toHaveBeenCalled()
+    setValue('input-name', 'No Auto')
+    setValue('input-url', 'https://no-auto.dev')
+    input('input-url').dispatchEvent(new Event('blur'))
+    await flushPromises()
+    expect(fetchSiteTitleMock).not.toHaveBeenCalled()
+    saveBtn().click()
+    await flushPromises()
+    expect(store.data.sites[0].categoryId).toBeNull()
+    delete (navigator as unknown as Record<string, unknown>).clipboard
+  })
+
+  it('hides the duplicate panel when warnings are off but still blocks duplicates', async () => {
+    const store = useAppStore()
+    store.data = {
+      version: 1, categories: [], recycleBin: [], tags: [],
+      sites: [{ id: 's1', name: 'Existing', url: 'https://dup.dev', categoryId: null, tags: [], status: 'ok', lastCheck: null, note: '' }],
+    }
+    store.settings.duplicateWarning = false
+    mount(AddEditModal)
+    await nextTick()
+    setValue('input-name', 'Duplicate')
+    setValue('input-url', 'https://dup.dev')
+    await nextTick()
+    expect(document.body.querySelector('[data-testid="duplicate-panel"]')).toBeNull()
+    saveBtn().click()
+    await nextTick()
+    expect(document.body.textContent).toContain('链接已存在')
+    expect(store.data.sites).toHaveLength(1)
   })
 
   it('does not wait for a slow favicon and backfills the saved site', async () => {

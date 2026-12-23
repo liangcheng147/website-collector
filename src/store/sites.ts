@@ -100,7 +100,7 @@ export const sitesActions = actionsFor({
     await this.refreshTags()
   },
 
-  deleteSites(ids: string[]) {
+  deleteSites(ids: string[], options?: { undo?: boolean }) {
     const set = new Set(ids)
     const now = new Date().toISOString()
     const removed: Site[] = []
@@ -109,9 +109,15 @@ export const sitesActions = actionsFor({
       return true
     })
     if (!removed.length) return
-    this.undo = { kind: 'delete', ids: removed.map(s => s.id) }
-    this.undoData = this.data
-    this.flash('已移入回收站，按 Ctrl+Z 撤销', 5000)
+    if (options?.undo !== false) {
+      this.undo = { kind: 'delete', ids: removed.map(s => s.id) }
+      this.undoData = this.data
+      this.flash('已移入回收站，按 Ctrl+Z 撤销', 5000)
+    } else {
+      this.undo = null
+      this.undoData = null
+      this.flash('已移入回收站', 3000)
+    }
     // 同步裁剪选择状态：否则批量栏会残留已删 id，后续移动/标签/拖拽会作用于不存在的站点。
     this.selectedIds = this.selectedIds.filter(id => !set.has(id))
     if (this.lastSelectedId && set.has(this.lastSelectedId)) this.lastSelectedId = null

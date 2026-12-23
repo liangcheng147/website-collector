@@ -144,6 +144,18 @@ describe('阶段 05 链接健康检测', () => {
     expect(s.data.sites[0].checkHistory).toHaveLength(5)
   })
 
+  it('历史上限跟随设置', async () => {
+    const s = useAppStore()
+    s.settings.checkHistoryLimit = 2
+    s.data.sites = [site({ id: 's1', name: 'A', url: 'https://a.dev' })]
+    vi.mocked(api.checkSiteOnce).mockResolvedValue({ status: 'ok', usedUrl: 'https://a.dev' })
+    for (let i = 0; i < 4; i++) {
+      vi.setSystemTime(new Date('2026-01-01T00:0' + i + ':00.000Z'))
+      await s.checkOne('s1')
+    }
+    expect(s.data.sites[0].checkHistory).toHaveLength(2)
+  })
+
   it('离线时不派发检测', async () => {
     const s = useAppStore()
     s.data.sites = [site({ id: 's1', name: 'A', url: 'https://a.dev' })]

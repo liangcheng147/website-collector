@@ -32,6 +32,18 @@ describe('TopBar 检测范围', () => {
     localStorage.removeItem(key)
   })
 
+  it('关闭最近搜索后不再显示历史', async () => {
+    const store = useAppStore()
+    store.settings.recentSearch = false
+    localStorage.setItem('collector-search-history', JSON.stringify(['Vue']))
+    const wrapper = mount(TopBar)
+    await wrapper.get('input').trigger('focus')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="search-history"]').exists()).toBe(false)
+    wrapper.unmount()
+    localStorage.removeItem('collector-search-history')
+  })
+
   it('下拉显示并持久化当前检测范围', async () => {
     const store = useAppStore()
     store.settings.checkScope = 'all'
