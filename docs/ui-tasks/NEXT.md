@@ -1,12 +1,18 @@
-# 下一步只执行下一张卡
+# 阶段 10 已完成
 
-当前任务：[10-I](10-I.md) 待执行
+当前任务：无（阶段 10 全部完成）
 
-上轮已知：`codex/desktop-ui @ 0c4dde0`（10-H 性能与累计差异核查完成，无代码改动；10-G 文件数据矩阵完成；06-A 至 06-R、06-S.1、07-A 至 07-H 已提交，07-I、08-A 至 08-J、09-A 至 09-H、10-A 至 10-G 已记录）。
+最终交付：`codex/desktop-ui @ 2786343`（起点 `7bd8322`，累计 93 提交 / 202 文件 / +28,802 / -2,510）。
 
-验证：`git diff --check` 0、`git diff --cached --check` 0、`git status --short --branch` 干净（仅未跟踪历史文档）；累计 92 提交、202 文件、+28,800/-2,510；1k/5k/10k 首次有效界面 351/360/428ms，搜索 31/28/28ms，20 次切页堆无增长。
-P1：100k 首次有效界面 1.43–1.53s、批量保存 32.9–34.1s 仍未达标（沿用 09-H）。
-缺口：无新增失败；真实 Tauri 启动/托盘/快速窗与原生内存仍未测。
-阻塞：无。
-下一步：执行 10-I，先读 AGENTS.md、RULES.md、NEXT.md、10-I.md。
-结果文件：docs/ui-tasks/10-H.result.md
+最终门禁：`npm run lint` 0、`npm test` 603 通过、`npm run build` 0、`cargo test --locked` 181 通过、`npx playwright test` 103 通过。
+
+最终报告：`docs/ui-tasks/10-I.result.md`；交接：`docs/UI-HANDOFF.md`。
+
+已知缺口：
+- P1：100k 批量保存约 33s、首次有效界面约 1.5s。
+- 真实安装版、托盘、全局快捷键、快速收藏窗、原生右键、系统深色切换未做 GUI 验收。
+- 真实 Windows DPI 缩放未测（用 deviceScaleFactor 模拟）。
+- `parse_csv` dead_code 警告、Vite chunk >500kB 提示。
+- `check`/`data` 的 URL 归一化仍是两套实现。
+
+不自动发布、不打标签、不改版本号。
