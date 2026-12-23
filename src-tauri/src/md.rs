@@ -158,7 +158,7 @@ pub fn import_from_md(text: &str) -> AppData {
     }
 
     let categories = build(&flat, None);
-    AppData { version: 1, categories, sites, recycle_bin: vec![], tags: vec![], tag_colors: Default::default() }
+    AppData { version: 1, categories, sites, recycle_bin: vec![], tags: vec![], tag_colors: Default::default(), ignored_duplicate_keys: Vec::new() }
 }
 
 pub fn export_md_to_path(data: &AppData, path: &std::path::Path) -> Result<(), String> {
@@ -208,6 +208,7 @@ use crate::data::{self, AppData, Category, Site};
             recycle_bin: vec![],
             tags: vec![],
             tag_colors: Default::default(),
+            ignored_duplicate_keys: Vec::new(),
         };
         let md = export_to_md(&data);
         assert!(md.contains("# 开发工具"));
@@ -233,6 +234,7 @@ use crate::data::{self, AppData, Category, Site};
             recycle_bin: vec![],
             tags: vec![],
             tag_colors: Default::default(),
+            ignored_duplicate_keys: Vec::new(),
         };
         let md = export_to_md(&data);
         assert!(md.contains("⭐"));
@@ -268,6 +270,7 @@ use crate::data::{self, AppData, Category, Site};
             recycle_bin: vec![],
             tags: vec![],
             tag_colors: Default::default(),
+            ignored_duplicate_keys: Vec::new(),
         };
         let md = export_to_md(&data);
         let back = import_from_md(&md);
@@ -302,6 +305,7 @@ use crate::data::{self, AppData, Category, Site};
             recycle_bin: vec![],
             tags: vec![],
             tag_colors: Default::default(),
+            ignored_duplicate_keys: Vec::new(),
         };
         let md = export_to_md(&data);
         assert!(md.contains("  > 多 列 换行 备注"));
@@ -321,7 +325,7 @@ use crate::data::{self, AppData, Category, Site};
         let d = std::env::temp_dir().join(format!("md_export_test_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
-        let data = AppData { version: 1, categories: vec![], sites: vec![], recycle_bin: vec![], tags: vec![], tag_colors: Default::default() };
+        let data = AppData { version: 1, categories: vec![], sites: vec![], recycle_bin: vec![], tags: vec![], tag_colors: Default::default(), ignored_duplicate_keys: Vec::new() };
         let out = d.join("out.md");
         export_md_to_path(&data, &out).unwrap();
         assert!(out.exists());
@@ -333,7 +337,7 @@ use crate::data::{self, AppData, Category, Site};
         let d = std::env::temp_dir().join(format!("md_import_test_{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
-        let mut data = AppData { version: 1, categories: vec![], sites: vec![], recycle_bin: vec![], tags: vec![], tag_colors: Default::default() };
+        let mut data = AppData { version: 1, categories: vec![], sites: vec![], recycle_bin: vec![], tags: vec![], tag_colors: Default::default(), ignored_duplicate_keys: Vec::new() };
         data.sites.push(Site { id: "s1".into(), name: "A".into(), url: "https://a.dev".into(), category_id: None, tags: vec![], status: "ok".into(), last_check: None, note: "".into(), favicon_path: None, activity: Default::default(), consecutive_failures: 0, check_history: Vec::new(), check_ignored: false });
         data::save_data(&d, &data).unwrap();
         let in_path = d.join("in.md");

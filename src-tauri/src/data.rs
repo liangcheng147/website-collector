@@ -120,6 +120,8 @@ pub struct AppData {
     #[serde(default)] pub tags: Vec<String>,
     /// 标签颜色映射；旧库缺失时为空，未设置的标签使用主题默认色。
     #[serde(default)] pub tag_colors: std::collections::HashMap<String, String>,
+    /// 已忽略的重复组签名；旧库缺失时为空，成员或 URL 变化会生成新签名并重新提示。
+    #[serde(default)] pub ignored_duplicate_keys: Vec<String>,
 }
 
 
@@ -1337,9 +1339,42 @@ mod tests {
     }
 
     #[test]
+    fn ignored_duplicate_keys_roundtrip_and_legacy_default() {
+        let d = tmp_dir("ignored_dupes");
+        // 旧库没有该字段：读取为空，不报错
+        fs::write(
+            data_file_path(&d),
+            r#"{"version":1,"categories":[],"sites":[],"recycleBin":[],"tags":[]}"#,
+        )
+        .unwrap();
+        let legacy = read_library(&d).unwrap();
+        assert!(legacy.ignored_duplicate_keys.is_empty());
+
+        let mut data = AppData::default();
+        data.version = 1;
+        data.ignored_duplicate_keys = vec!["sig-a".into(), "sig-b".into()];
+        save_data(&d, &data).unwrap();
+        let loaded = read_library(&d).unwrap();
+        assert_eq!(loaded.ignored_duplicate_keys, vec!["sig-a".to_string(), "sig-b".to_string()]);
+
+        // 合并保留当前忽略状态
+        let mut current = loaded.clone();
+        let mut incoming = AppData::default();
+        incoming.version = 1;
+        incoming.sites.push(Site {
+            id: "x".into(), name: "X".into(), url: "https://x.dev".into(), category_id: None,
+            tags: vec![], status: "ok".into(), last_check: None, note: "".into(), favicon_path: None,
+            activity: Activity::default(), consecutive_failures: 0, check_history: vec![], check_ignored: false,
+        });
+        merge_into(&mut current, &incoming);
+        assert_eq!(current.ignored_duplicate_keys, vec!["sig-a".to_string(), "sig-b".to_string()]);
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
     fn save_then_load_roundtrip() {
         let d = tmp_dir("roundtrip");
-        let mut data = AppData { version: 1, categories: vec![], sites: vec![], recycle_bin: vec![], tags: vec![], tag_colors: Default::default() };
+        let mut data = AppData { version: 1, categories: vec![], sites: vec![], recycle_bin: vec![], tags: vec![], tag_colors: Default::default(), ignored_duplicate_keys: Vec::new() };
         data.sites.push(Site {
             id: "s1".into(), name: "React".into(), url: "https://react.dev".into(),
             category_id: None, tags: vec!["框架".into()], status: "ok".into(), last_check: None,
@@ -1355,7 +1390,7 @@ assert_eq!(loaded.sites[0].name, "React");
     #[test]
     fn atomic_save_no_tmp_leftover() {
         let d = tmp_dir("atomic");
-        let data = AppData { version: 1, categories: vec![], sites: vec![], recycle_bin: vec![], tags: vec![], tag_colors: Default::default() };
+        let data = AppData { version: 1, categories: vec![], sites: vec![], recycle_bin: vec![], tags: vec![], tag_colors: Default::default(), ignored_duplicate_keys: Vec::new() };
         save_data(&d, &data).unwrap();
         let loaded = read_library(&d).unwrap();
         assert_eq!(loaded.version, 1);
@@ -1376,7 +1411,7 @@ assert_eq!(loaded.sites[0].name, "React");
     #[test]
     fn export_import_json_roundtrip() {
         let d = tmp_dir("json_rt");
-        let data = AppData { version: 1, categories: vec![], sites: vec![], recycle_bin: vec![], tags: vec![], tag_colors: Default::default() };
+        let data = AppData { version: 1, categories: vec![], sites: vec![], recycle_bin: vec![], tags: vec![], tag_colors: Default::default(), ignored_duplicate_keys: Vec::new() };
         let out = d.join("backup.json");
         export_json_to_path(&data, &out).unwrap();
         assert!(out.exists());
@@ -1388,10 +1423,10 @@ assert_eq!(loaded.sites[0].name, "React");
     #[test]
     fn import_json_backs_up_and_replaces() {
         let d = tmp_dir("json_bak");
-        let mut data = AppData { version: 1, categories: vec![], sites: vec![], recycle_bin: vec![], tags: vec![], tag_colors: Default::default() };
+        let mut data = AppData { version: 1, categories: vec![], sites: vec![], recycle_bin: vec![], tags: vec![], tag_colors: Default::default(), ignored_duplicate_keys: Vec::new() };
         data.sites.push(Site { id: "s1".into(), name: "A".into(), url: "https://a.dev".into(), category_id: None, tags: vec![], status: "ok".into(), last_check: None, note: "".into(), favicon_path: None, activity: Default::default(), consecutive_failures: 0, check_history: Vec::new(), check_ignored: false });
         save_data(&d, &data).unwrap();
-        let mut fresh = AppData { version: 1, categories: vec![], sites: vec![], recycle_bin: vec![], tags: vec![], tag_colors: Default::default() };
+        let mut fresh = AppData { version: 1, categories: vec![], sites: vec![], recycle_bin: vec![], tags: vec![], tag_colors: Default::default(), ignored_duplicate_keys: Vec::new() };
         fresh.sites.push(Site { id: "s2".into(), name: "B".into(), url: "https://b.dev".into(), category_id: None, tags: vec![], status: "unknown".into(), last_check: None, note: "".into(), favicon_path: None, activity: Default::default(), consecutive_failures: 0, check_history: Vec::new(), check_ignored: false });
         let in_path = d.join("in.json");
         export_json_to_path(&fresh, &in_path).unwrap();
@@ -1405,7 +1440,7 @@ assert_eq!(loaded.sites[0].name, "React");
     #[test]
     fn site_note_roundtrip() {
         let d = tmp_dir("note_rt");
-        let mut data = AppData { version: 1, categories: vec![], sites: vec![], recycle_bin: vec![], tags: vec![], tag_colors: Default::default() };
+        let mut data = AppData { version: 1, categories: vec![], sites: vec![], recycle_bin: vec![], tags: vec![], tag_colors: Default::default(), ignored_duplicate_keys: Vec::new() };
         data.sites.push(Site {
             id: "s1".into(), name: "React".into(), url: "https://react.dev".into(),
             category_id: None, tags: vec![], status: "ok".into(), last_check: None,
@@ -1432,7 +1467,7 @@ assert_eq!(loaded.sites[0].name, "React");
     #[test]
     fn site_favicon_path_roundtrip() {
         let d = tmp_dir("favicon_rt");
-        let mut data = AppData { version: 1, categories: vec![], sites: vec![], recycle_bin: vec![], tags: vec![], tag_colors: Default::default() };
+        let mut data = AppData { version: 1, categories: vec![], sites: vec![], recycle_bin: vec![], tags: vec![], tag_colors: Default::default(), ignored_duplicate_keys: Vec::new() };
         data.sites.push(Site {
             id: "s1".into(), name: "React".into(), url: "https://react.dev".into(),
             category_id: None, tags: vec![], status: "ok".into(), last_check: None,
@@ -1469,9 +1504,9 @@ assert_eq!(loaded.sites[0].name, "React");
 
     #[test]
     fn merge_treats_case_and_trailing_slash_variants_as_same_url() {
-        let mut current = AppData { version: 1, categories: vec![], sites: vec![], recycle_bin: vec![], tags: vec![], tag_colors: Default::default() };
+        let mut current = AppData { version: 1, categories: vec![], sites: vec![], recycle_bin: vec![], tags: vec![], tag_colors: Default::default(), ignored_duplicate_keys: Vec::new() };
         current.sites.push(Site { id: "s1".into(), name: "A".into(), url: "https://a.dev".into(), category_id: None, tags: vec![], status: "ok".into(), last_check: None, note: "已有备注".into(), favicon_path: None, activity: Default::default(), consecutive_failures: 0, check_history: Vec::new(), check_ignored: false });
-        let mut incoming = AppData { version: 1, categories: vec![], sites: vec![], recycle_bin: vec![], tags: vec![], tag_colors: Default::default() };
+        let mut incoming = AppData { version: 1, categories: vec![], sites: vec![], recycle_bin: vec![], tags: vec![], tag_colors: Default::default(), ignored_duplicate_keys: Vec::new() };
         incoming.sites.push(Site { id: "x".into(), name: "A2".into(), url: "HTTPS://A.dev/".into(), category_id: None, tags: vec![], status: "unknown".into(), last_check: None, note: "incoming".into(), favicon_path: None, activity: Default::default(), consecutive_failures: 0, check_history: Vec::new(), check_ignored: false });
         merge_into(&mut current, &incoming);
         assert_eq!(current.sites.len(), 1, "大小写/尾斜杠不同的等价 URL 应合并而非新增");
@@ -1537,9 +1572,9 @@ assert_eq!(loaded.sites[0].name, "React");
 
     #[test]
     fn merge_unions_incoming_tags_and_keeps_existing_note() {
-        let mut current = AppData { version: 1, categories: vec![], sites: vec![], recycle_bin: vec![], tags: vec![], tag_colors: Default::default() };
+        let mut current = AppData { version: 1, categories: vec![], sites: vec![], recycle_bin: vec![], tags: vec![], tag_colors: Default::default(), ignored_duplicate_keys: Vec::new() };
         current.sites.push(Site { id: "s1".into(), name: "A".into(), url: "https://a.dev".into(), category_id: None, tags: vec!["框架".into()], status: "ok".into(), last_check: None, note: "已有备注".into(), favicon_path: None, activity: Default::default(), consecutive_failures: 0, check_history: Vec::new(), check_ignored: false });
-        let mut incoming = AppData { version: 1, categories: vec![], sites: vec![], recycle_bin: vec![], tags: vec![], tag_colors: Default::default() };
+        let mut incoming = AppData { version: 1, categories: vec![], sites: vec![], recycle_bin: vec![], tags: vec![], tag_colors: Default::default(), ignored_duplicate_keys: Vec::new() };
         incoming.sites.push(Site { id: "x".into(), name: "A2".into(), url: "https://a.dev/".into(), category_id: None, tags: vec!["工具".into(), "框架".into()], status: "unknown".into(), last_check: None, note: "incoming".into(), favicon_path: None, activity: Default::default(), consecutive_failures: 0, check_history: Vec::new(), check_ignored: false });
         merge_into(&mut current, &incoming);
         assert_eq!(current.sites.len(), 1);
@@ -1548,7 +1583,7 @@ assert_eq!(loaded.sites[0].name, "React");
     }
 
     fn backup_sample(site_name: &str) -> AppData {
-        let mut data = AppData { version: 1, categories: vec![], sites: vec![], recycle_bin: vec![], tags: vec![], tag_colors: Default::default() };
+        let mut data = AppData { version: 1, categories: vec![], sites: vec![], recycle_bin: vec![], tags: vec![], tag_colors: Default::default(), ignored_duplicate_keys: Vec::new() };
         data.sites.push(Site {
             id: "s1".into(), name: site_name.into(), url: "https://a.dev".into(),
             category_id: None, tags: vec![], status: "ok".into(), last_check: None,
@@ -1964,9 +1999,9 @@ assert_eq!(loaded.sites[0].name, "React");
 
     #[test]
     fn merge_keeps_existing_note_and_copies_new() {
-        let mut current = AppData { version: 1, categories: vec![], sites: vec![], recycle_bin: vec![], tags: vec![], tag_colors: Default::default() };
+        let mut current = AppData { version: 1, categories: vec![], sites: vec![], recycle_bin: vec![], tags: vec![], tag_colors: Default::default(), ignored_duplicate_keys: Vec::new() };
         current.sites.push(Site { id: "s1".into(), name: "A".into(), url: "https://a.dev".into(), category_id: None, tags: vec![], status: "ok".into(), last_check: None, note: "已有备注".into(), favicon_path: None, activity: Default::default(), consecutive_failures: 0, check_history: Vec::new(), check_ignored: false });
-        let mut incoming = AppData { version: 1, categories: vec![], sites: vec![], recycle_bin: vec![], tags: vec![], tag_colors: Default::default() };
+        let mut incoming = AppData { version: 1, categories: vec![], sites: vec![], recycle_bin: vec![], tags: vec![], tag_colors: Default::default(), ignored_duplicate_keys: Vec::new() };
         incoming.sites.push(Site { id: "x".into(), name: "A".into(), url: "https://a.dev".into(), category_id: None, tags: vec![], status: "unknown".into(), last_check: None, note: "incoming 备注".into(), favicon_path: None, activity: Default::default(), consecutive_failures: 0, check_history: Vec::new(), check_ignored: false });
         incoming.sites.push(Site { id: "y".into(), name: "B".into(), url: "https://b.dev".into(), category_id: None, tags: vec![], status: "unknown".into(), last_check: None, note: "新站点备注".into(), favicon_path: None, activity: Default::default(), consecutive_failures: 0, check_history: Vec::new(), check_ignored: false });
         merge_into(&mut current, &incoming);

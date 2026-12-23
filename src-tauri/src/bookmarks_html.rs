@@ -163,6 +163,7 @@ pub fn to_app_data(parsed: &ParsedBookmarks, existing: &crate::data::AppData) ->
         recycle_bin: vec![],
         tags: vec![],
         tag_colors: Default::default(),
+        ignored_duplicate_keys: Vec::new(),
     }
 }
 
@@ -338,6 +339,7 @@ mod tests {
             ],
             recycle_bin: vec![], tags: vec![],
             tag_colors: Default::default(),
+            ignored_duplicate_keys: Vec::new(),
         };
         let html = export_bookmarks_html(&data);
         assert!(html.contains("https://react.dev"));
@@ -368,6 +370,7 @@ mod tests {
                 activity: Default::default(), consecutive_failures: 0, check_history: vec![], check_ignored: false
             }],
             recycle_bin: vec![], tags: vec![], tag_colors: Default::default(),
+            ignored_duplicate_keys: Vec::new(),
         };
         let html = export_bookmarks_html(&data);
         let parsed = parse_bookmarks_html(&html).unwrap();
@@ -391,6 +394,7 @@ mod tests {
             }],
             tags: vec![],
             tag_colors: Default::default(),
+            ignored_duplicate_keys: Vec::new(),
         };
         let html = export_bookmarks_html(&data);
         assert!(!html.contains("deleted.com"));
