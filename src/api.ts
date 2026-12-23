@@ -79,6 +79,8 @@ export const getDataUsage = () => invoke<DataUsage>('get_data_usage')
 export const previewMigration = (target: string) => invoke<MigrationPlan>('preview_migration', { target })
 export const executeMigration = (target: string, mode: 'merge' | 'use-target') =>
   invoke<MigrationReport>('execute_migration', { target, mode })
+export const exportMigrationPackage = (target: string, includeIcons: boolean, includeBackups: boolean) =>
+  invoke<MigrationReport>('export_migration_package', { target, includeIcons, includeBackups })
 /** 设置独立备份目录；dir 为 null 时恢复默认（活动数据目录下的 backups/） */
 export const setBackupDir = (dir: string | null) => invoke<DataUsage>('set_backup_dir', { dir })
 export const openBackupDir = () => invoke<void>('open_backup_dir')

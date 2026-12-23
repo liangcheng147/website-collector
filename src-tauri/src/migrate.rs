@@ -1,6 +1,7 @@
 use crate::data;
 use crate::favicon;
-use serde::Serialize;
+use crate::zipw;
+use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -249,6 +250,99 @@ pub fn inspect_migration(source_dir: &Path, target_dir: &Path, app_data_dir: &Pa
     }
 }
 
+/// 迁移包选项：是否包含图标与历史备份。
+#[derive(Deserialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct MigrationExportOptions {
+    #[serde(default)]
+    pub include_icons: bool,
+    #[serde(default)]
+    pub include_backups: bool,
+}
+
+/// 导出迁移包 ZIP：库 + 设置 + 可选图标/备份 + 清单（不含本机绝对路径）。
+pub fn export_migration_zip(
+    data_dir: &Path,
+    app_data_dir: &Path,
+    target: &Path,
+    options: &MigrationExportOptions,
+) -> Result<MigrationReport, String> {
+    let data = crate::data::read_library(data_dir)?;
+    let settings = crate::settings::load_settings(app_data_dir);
+    let library_bytes = serde_json::to_vec_pretty(&data).map_err(|e| e.to_string())?;
+    let settings_bytes = serde_json::to_vec_pretty(&settings).map_err(|e| e.to_string())?;
+    let mut entries: Vec<(String, Vec<u8>)> = vec![
+        ("data/websites.json".to_string(), library_bytes),
+        ("settings.json".to_string(), settings_bytes),
+    ];
+    if options.include_icons {
+        let icons = favicon::favicon_dir(data_dir);
+        if let Ok(files) = fs::read_dir(&icons) {
+            for file in files.flatten() {
+                if !file.path().is_file() {
+                    continue;
+                }
+                if let Ok(bytes) = fs::read(file.path()) {
+                    entries.push((format!("favicons/{}", file.file_name().to_string_lossy()), bytes));
+                }
+            }
+        }
+    }
+    if options.include_backups {
+        let root = data::backup_root(data_dir, app_data_dir);
+        if let Ok(files) = fs::read_dir(&root) {
+            for file in files.flatten() {
+                let path = file.path();
+                if !path.is_file() {
+                    continue;
+                }
+                let name = path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
+                if !(name.starts_with("backup-") || name.starts_with("manual-") || name.starts_with("snapshot-")) {
+                    continue;
+                }
+                if let Ok(bytes) = fs::read(&path) {
+                    entries.push((format!("backups/{name}"), bytes));
+                }
+            }
+        }
+    }
+    let manifest = serde_json::json!({
+        "appVersion": env!("CARGO_PKG_VERSION"),
+        "dataVersion": 1,
+        "format": "website-collector-migration",
+        "createdAt": SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(0),
+        "includesIcons": options.include_icons,
+        "includesBackups": options.include_backups,
+        "files": entries.iter().map(|(name, bytes)| serde_json::json!({
+            "name": name,
+            "size": bytes.len(),
+        })).collect::<Vec<_>>(),
+    });
+    let manifest_bytes = serde_json::to_vec_pretty(&manifest).map_err(|e| e.to_string())?;
+    entries.insert(0, ("manifest.json".to_string(), manifest_bytes));
+
+    let zip_entries: Vec<zipw::Entry<'_>> = entries
+        .iter()
+        .map(|(name, bytes)| zipw::Entry { name, data: bytes })
+        .collect();
+    zipw::write_zip(target, &zip_entries)?;
+    let moved: Vec<String> = entries.iter().map(|(name, _)| name.clone()).collect();
+    Ok(MigrationReport {
+        source_dir: data_dir.to_string_lossy().to_string(),
+        target_dir: target.to_string_lossy().to_string(),
+        mode: "export".to_string(),
+        moved_items: moved,
+        site_count: data.sites.len(),
+        category_count: data.categories.len(),
+        tag_count: data.tags.len(),
+        backup_count: data::list_backups_in(data_dir, app_data_dir).len(),
+        kept_source: true,
+    })
+}
+
 /// 迁移执行结果。
 #[derive(Serialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
@@ -256,7 +350,7 @@ pub struct MigrationReport {
     pub source_dir: String,
     pub target_dir: String,
     pub mode: String,
-    pub moved_items: Vec<&'static str>,
+    pub moved_items: Vec<String>,
     pub site_count: usize,
     pub category_count: usize,
     pub tag_count: usize,
@@ -477,7 +571,7 @@ pub fn execute_migration(
         source_dir: source_dir.to_string_lossy().to_string(),
         target_dir: target_dir.to_string_lossy().to_string(),
         mode: mode.to_string(),
-        moved_items: vec!["library", "settings", "icons", "backups"],
+        moved_items: vec!["library".to_string(), "settings".to_string(), "icons".to_string(), "backups".to_string()],
         site_count: switched.sites.len(),
         category_count: switched.categories.len(),
         tag_count: switched.tags.len(),
@@ -507,6 +601,59 @@ mod tests {
             format!(r#"{{"version":1,"categories":[],"sites":[{}],"recycleBin":[],"tags":[]}}"#, list.join(",")),
         )
         .unwrap();
+    }
+
+    #[test]
+    fn migration_zip_contains_manifest_library_and_optional_files() {
+        let source = tmp_dir("zip_source");
+        let app = tmp_dir("zip_app");
+        let target = tmp_dir("zip_target");
+        write_library(&source, 2);
+        fs::write(source.join("settings.json"), r#"{"theme":"dark"}"#).unwrap();
+        fs::create_dir_all(source.join("favicons")).unwrap();
+        fs::write(source.join("favicons/a.png"), b"png").unwrap();
+        let backups = source.join(crate::data::BACKUP_DIR_NAME);
+        fs::create_dir_all(&backups).unwrap();
+        fs::write(backups.join("backup-20260101-000000-000.json"), b"{}").unwrap();
+
+        let without = execute_export(&source, &app, &target.join("plain.zip"), false, false).unwrap();
+        assert_eq!(without.site_count, 2);
+        let bytes = fs::read(target.join("plain.zip")).unwrap();
+        let names = crate::zipw::entry_names(&bytes).unwrap();
+        assert_eq!(names, vec![
+            "manifest.json".to_string(),
+            "data/websites.json".to_string(),
+            "settings.json".to_string(),
+        ]);
+        assert!(!String::from_utf8_lossy(&bytes).contains("C:\\"), "清单不应包含本机绝对路径");
+
+        let with = execute_export(&source, &app, &target.join("full.zip"), true, true).unwrap();
+        assert_eq!(with.moved_items.len(), 5);
+        let full = fs::read(target.join("full.zip")).unwrap();
+        let full_names = crate::zipw::entry_names(&full).unwrap();
+        assert!(full_names.contains(&"favicons/a.png".to_string()));
+        assert!(full_names.iter().any(|n| n.starts_with("backups/backup-")));
+        let _ = fs::remove_dir_all(&source);
+        let _ = fs::remove_dir_all(&app);
+        let _ = fs::remove_dir_all(&target);
+    }
+
+    fn execute_export(
+        source: &Path,
+        app: &Path,
+        target: &Path,
+        icons: bool,
+        backups: bool,
+    ) -> Result<MigrationReport, String> {
+        export_migration_zip(
+            source,
+            app,
+            target,
+            &MigrationExportOptions {
+                include_icons: icons,
+                include_backups: backups,
+            },
+        )
     }
 
     #[test]

@@ -35,6 +35,7 @@ const setBackupDirMock = vi.fn()
 const openBackupDirMock = vi.fn()
 const setBackupLockMock = vi.fn()
 const deleteBackupMock = vi.fn()
+const exportMigrationPackageMock = vi.fn()
 
 vi.mock('../api', () => ({
   getDataFilePath: () => getDataFilePathMock(),
@@ -56,6 +57,7 @@ vi.mock('../api', () => ({
   openBackupDir: () => openBackupDirMock(),
   setBackupLock: (...args: unknown[]) => setBackupLockMock(...args),
   deleteBackup: (...args: unknown[]) => deleteBackupMock(...args),
+  exportMigrationPackage: (...args: unknown[]) => exportMigrationPackageMock(...args),
 }))
 vi.mock('../updater', () => ({
   checkForUpdate: () => checkForUpdateMock(),
@@ -129,6 +131,10 @@ describe('SettingsModal', () => {
     openBackupDirMock.mockReset().mockResolvedValue(undefined)
     setBackupLockMock.mockReset().mockResolvedValue({})
     deleteBackupMock.mockReset().mockResolvedValue(undefined)
+    exportMigrationPackageMock.mockReset().mockResolvedValue({
+      sourceDir: 'C:/data', targetDir: 'D:/pkg.zip', mode: 'export', movedItems: [],
+      siteCount: 2, categoryCount: 0, tagCount: 0, backupCount: 0, keptSource: true,
+    })
     saveDataMock.mockReset().mockResolvedValue(undefined)
   })
 
@@ -907,6 +913,9 @@ describe('SettingsModal', () => {
     expect(document.body.querySelector('[data-testid="data-dir-default"]')).not.toBeNull()
     expect(document.body.querySelector('[data-testid="backup-dir-pick"]')).not.toBeNull()
     expect(document.body.querySelector('[data-testid="backup-dir-default"]')).not.toBeNull()
+    expect(document.body.querySelector('[data-testid="migration-export"]')).not.toBeNull()
+    expect(document.body.querySelector('[data-testid="export-icons"]')).not.toBeNull()
+    expect(document.body.querySelector('[data-testid="export-backups"]')).not.toBeNull()
     expect(getDataUsageMock).toHaveBeenCalled()
   })
 

@@ -405,6 +405,24 @@ const dataDirBusy = ref(false)
 const backupDirBusy = ref(false)
 const migrationOpen = ref(false)
 const backupManagerOpen = ref(false)
+const exportBusy = ref(false)
+const exportIcons = ref(true)
+const exportBackups = ref(true)
+const exportMsg = ref('')
+async function exportMigrationPackage() {
+  try {
+    const { save } = await import('@tauri-apps/plugin-dialog')
+    const target = await save({ defaultPath: 'website-collector-migration.zip' })
+    if (!target) return
+    exportBusy.value = true
+    const report = await api.exportMigrationPackage(String(target), exportIcons.value, exportBackups.value)
+    exportMsg.value = `已导出 ${report.siteCount} 条收藏到 ${target}`
+  } catch (e) {
+    exportMsg.value = '导出失败：' + e
+  } finally {
+    exportBusy.value = false
+  }
+}
 const usage = ref<DataUsage | null>(null)
 const MODE_LABEL: Record<'standard' | 'portable' | 'custom', string> = {
   standard: '标准目录（系统用户目录）',
@@ -1307,7 +1325,13 @@ function askRestore(b: BackupInfo) {
               <n-button size="small" data-testid="data-dir-pick" :disabled="dataDirBusy" @click="chooseCustomDir">选择文件夹</n-button>
               <n-button size="small" data-testid="data-dir-reconnect" :disabled="dataDirBusy" @click="reconnectDataDir">重连检测</n-button>
               <n-button size="small" quaternary data-testid="migration-open" @click="migrationOpen = true">迁移数据位置…</n-button>
+              <n-button size="small" quaternary data-testid="migration-export" :disabled="exportBusy" @click="exportMigrationPackage">导出迁移包…</n-button>
             </div>
+            <div class="export-options">
+              <label><input v-model="exportIcons" type="checkbox" data-testid="export-icons" /> 包含图标</label>
+              <label><input v-model="exportBackups" type="checkbox" data-testid="export-backups" /> 包含历史备份</label>
+            </div>
+            <n-text v-if="exportMsg" class="group-hint" depth="3" data-testid="export-message">{{ exportMsg }}</n-text>
             <MigrationModal v-if="migrationOpen" @close="migrationOpen = false" />
             <n-alert v-if="store.location.status !== 'ok'" type="error" :bordered="false" data-testid="data-dir-alert">
               {{ store.location.message }}
@@ -1651,6 +1675,8 @@ function askRestore(b: BackupInfo) {
 .path-row .n-input { flex: 1; min-width: 0; width: auto; }
 .path-row .n-button { flex: none; }
 .mode-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.export-options { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; font-size: 12px; color: var(--text-2); }
+.export-options label { display: flex; align-items: center; gap: 4px; }
 .mode-line { display: block; }
 .frequency-row { display: flex; align-items: center; gap: 10px; }
 .frequency-row .n-select { width: 140px; }

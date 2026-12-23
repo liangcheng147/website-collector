@@ -476,6 +476,26 @@ pub fn execute_migration(
     Ok(report)
 }
 
+/// 导出迁移包 ZIP：库 + 设置 + 可选图标/备份 + 清单。
+#[tauri::command]
+pub fn export_migration_package(
+    app: tauri::AppHandle,
+    target: String,
+    include_icons: Option<bool>,
+    include_backups: Option<bool>,
+) -> Result<crate::migrate::MigrationReport, String> {
+    let options = crate::migrate::MigrationExportOptions {
+        include_icons: include_icons.unwrap_or(false),
+        include_backups: include_backups.unwrap_or(false),
+    };
+    crate::migrate::export_migration_zip(
+        &active_data_dir(&app),
+        &app_data_dir(&app),
+        std::path::Path::new(&target),
+        &options,
+    )
+}
+
 /// 数据占用：活动库、图标、备份与合计；用于数据与备份页展示。
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]

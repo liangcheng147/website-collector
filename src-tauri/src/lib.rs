@@ -11,6 +11,7 @@ mod migrate;
 mod settings;
 mod verify;
 mod window_state;
+mod zipw;
 
 use tauri::{Emitter, Manager};
 
@@ -111,6 +112,7 @@ pub fn run() {
             commands::get_data_usage,
             commands::preview_migration,
             commands::execute_migration,
+            commands::export_migration_package,
             commands::set_backup_dir,
             commands::open_backup_dir,
             commands::set_backup_lock,
