@@ -607,7 +607,7 @@ describe('SettingsModal', () => {
   it('renders the settings framework with a left nav and independent content area', async () => {
     await mountModal()
     expect(document.body.querySelector('.settings-shell')).not.toBeNull()
-    expect(document.body.querySelectorAll('.settings-nav .settings-nav-btn')).toHaveLength(9)
+    expect(document.body.querySelectorAll('.settings-nav .settings-nav-btn')).toHaveLength(10)
     expect(byTestId('settings-tab-general').textContent).toContain('常规')
     expect(byTestId('settings-tab-theme').textContent).toContain('外观与主题')
     expect(byTestId('settings-tab-display').textContent).toContain('界面缩放')

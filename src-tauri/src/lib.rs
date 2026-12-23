@@ -7,6 +7,7 @@ mod csv;
 mod data;
 mod favicon;
 mod md;
+mod maintenance;
 mod migrate;
 mod settings;
 mod verify;
@@ -117,6 +118,10 @@ pub fn run() {
             commands::export_migration_package,
             commands::inspect_migration_package_cmd,
             commands::apply_migration_package,
+            commands::inspect_integrity,
+            commands::repair_integrity,
+            commands::clean_orphan_icons,
+            commands::clear_check_history,
             commands::set_backup_dir,
             commands::open_backup_dir,
             commands::set_backup_lock,

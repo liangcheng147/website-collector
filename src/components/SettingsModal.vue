@@ -17,6 +17,7 @@ import { resetTableLayout } from '../composables/useTableLayout'
 import { resetSidebarWidth } from '../composables/useSidebarResize'
 import MigrationModal from './MigrationModal.vue'
 import BackupManagerModal from './BackupManagerModal.vue'
+import MaintenancePanel from './MaintenancePanel.vue'
 import { SEARCH_HISTORY_CLEARED_EVENT } from '../store/settings'
 import appIcon from '../../src-tauri/icons/128x128.png'
 import type { BackupInfo, CheckScope, Settings, DataUsage, MigrationPackagePreview } from '../types'
@@ -34,6 +35,7 @@ const SECTIONS = [
   { key: 'favorites', label: '收藏与行为', desc: '自动标题、剪贴板与保护' },
   { key: 'check', label: '检查', desc: '自动检查与检测策略' },
   { key: 'storage', label: '数据存储', desc: '数据目录、备份与访问记录' },
+  { key: 'maintenance', label: '维护与修复', desc: '完整性检查、图标与历史清理' },
   { key: 'shortcuts', label: '快捷键', desc: '应用内按键与全局快速收藏' },
   { key: 'about', label: '关于', desc: '版本、更新与诊断' },
 ] as const
@@ -1489,6 +1491,32 @@ function askRestore(b: BackupInfo) {
       </div>
 
       <!-- 快捷键 -->
+      <div v-if="section === 'maintenance'" class="settings-pane" data-testid="maintenance-pane">
+        <n-space vertical :size="16">
+          <div class="settings-group">
+            <n-text class="group-title" depth="1">完整性检查</n-text>
+            <n-text class="group-hint" depth="3">
+              检查重复 ID、悬空分类、层级、无效网址、图标、标签关系、JSON 与备份问题。
+              检查只读；修复前会先为当前收藏库留一份快照。
+            </n-text>
+            <MaintenancePanel />
+          </div>
+          <div class="settings-group">
+            <n-text class="group-title" depth="1">历史与缓存</n-text>
+            <n-text class="group-hint" depth="3">
+              清理无关联图标缓存、清除检测历史、搜索历史与访问记录。已有备份仍可能包含这些历史。
+            </n-text>
+            <div class="backup-actions">
+              <n-button size="small" @click="clearVisits">清除访问记录</n-button>
+              <n-button size="small" @click="clearSearchHistory">清除搜索历史</n-button>
+            </div>
+          </div>
+          <div class="section-reset-row">
+            <n-button size="small" quaternary data-testid="btn-reset-maintenance" @click="resetSection">恢复本页默认值</n-button>
+          </div>
+        </n-space>
+      </div>
+
       <div v-if="section === 'shortcuts'" class="settings-pane" data-testid="shortcuts-pane">
         <n-space vertical :size="16">
           <div class="settings-group">

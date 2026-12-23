@@ -539,6 +539,40 @@ pub fn apply_migration_package(app: tauri::AppHandle, temp_dir: String) -> Resul
     Ok(report)
 }
 
+/// 完整性检查：只读报告，不写任何文件。
+#[tauri::command]
+pub fn inspect_integrity(app: tauri::AppHandle) -> Result<crate::maintenance::IntegrityReport, String> {
+    crate::maintenance::inspect(&active_data_dir(&app), &app_data_dir(&app))
+}
+
+/// 按勾选修复；先快照当前库，失败不覆盖原文件。
+#[tauri::command]
+pub fn repair_integrity(app: tauri::AppHandle, selected: Vec<String>) -> Result<crate::maintenance::RepairReport, String> {
+    let _guard = ACTION_LOCK.lock().map_err(|_| "写入锁不可用".to_string())?;
+    let dir = ensure_data_ready(&app)?;
+    let report = crate::maintenance::repair(&dir, &app_data_dir(&app), &selected)?;
+    let _ = app.emit("data-changed", ());
+    Ok(report)
+}
+
+/// 清理无关联图标缓存；返回删除数量。
+#[tauri::command]
+pub fn clean_orphan_icons(app: tauri::AppHandle) -> Result<usize, String> {
+    let _guard = ACTION_LOCK.lock().map_err(|_| "写入锁不可用".to_string())?;
+    let dir = ensure_data_ready(&app)?;
+    crate::maintenance::clean_orphan_icons(&dir)
+}
+
+/// 清除检测历史与失败计数，保留站点状态。
+#[tauri::command]
+pub fn clear_check_history(app: tauri::AppHandle) -> Result<usize, String> {
+    let _guard = ACTION_LOCK.lock().map_err(|_| "写入锁不可用".to_string())?;
+    let dir = ensure_data_ready(&app)?;
+    let changed = crate::maintenance::clear_check_history(&dir)?;
+    let _ = app.emit("data-changed", ());
+    Ok(changed)
+}
+
 /// 导出迁移包 ZIP：库 + 设置 + 可选图标/备份 + 清单。
 #[tauri::command]
 pub fn export_migration_package(

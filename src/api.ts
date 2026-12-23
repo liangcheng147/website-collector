@@ -1,6 +1,6 @@
 import { invoke } from '@tauri-apps/api/core'
 import { openUrl, revealItemInDir } from '@tauri-apps/plugin-opener'
-import type { AppData, BackupInfo, CheckResult, Settings, Site, SiteCheckResult, DataStamp, ActionRequest, ActionResult, DataLocation, DataMode, DataUsage, MigrationPlan, MigrationReport, MigrationPackagePreview, RestorePreview } from './types'
+import type { AppData, BackupInfo, CheckResult, Settings, Site, SiteCheckResult, DataStamp, ActionRequest, ActionResult, DataLocation, DataMode, DataUsage, MigrationPlan, MigrationReport, MigrationPackagePreview, RestorePreview, IntegrityReport, RepairReport } from './types'
 
 export const loadData = () => invoke<AppData>('load_data')
 export const saveData = (data: AppData, importing = false) => invoke<void>('save_data', { data, importing })
@@ -77,6 +77,10 @@ export const setBackupNote = (path: string, note: string) => invoke<BackupInfo>(
 export const revealBackup = (path: string) => invoke<void>('reveal_backup', { path })
 export const previewRestore = (path: string) => invoke<RestorePreview>('preview_restore', { path })
 export const restoreMissingFromBackup = (path: string) => invoke<AppData>('restore_missing_from_backup', { path })
+export const clearCheckHistory = () => invoke<number>('clear_check_history')
+export const inspectIntegrity = () => invoke<IntegrityReport>('inspect_integrity')
+export const repairIntegrity = (selected: string[]) => invoke<RepairReport>('repair_integrity', { selected })
+export const cleanOrphanIcons = () => invoke<number>('clean_orphan_icons')
 export const getDataUsage = () => invoke<DataUsage>('get_data_usage')
 export const previewMigration = (target: string) => invoke<MigrationPlan>('preview_migration', { target })
 export const executeMigration = (target: string, mode: 'merge' | 'use-target') =>

@@ -276,3 +276,22 @@ export interface RestorePreview {
   duplicates: RestoreDiff[]
   categoryMissing: RestoreDiff[]
 }
+export interface IntegrityIssue {
+  code: string
+  title: string
+  detail: string
+  count: number
+  fixable: boolean
+}
+export interface IntegrityReport {
+  issues: IntegrityIssue[]
+  ok: boolean
+  siteCount: number
+  backupCount: number
+}
+export interface RepairReport {
+  applied: string[]
+  remaining: string[]
+  changed: number
+  snapshot: boolean
+}
