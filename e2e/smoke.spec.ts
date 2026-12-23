@@ -90,10 +90,8 @@ test('add site via modal', async ({ page }) => {
   await page.click('[data-testid="btn-add"]')
   await expect(page.locator('[data-testid="modal-add-edit"]')).toBeVisible()
 
-  // Inputs don't have explicit type="text", use nth() on all visible inputs
-  const modalInputs = page.locator('[data-testid="modal-add-edit"] input')
-  await modalInputs.nth(0).fill('React')
-  await modalInputs.nth(1).fill('https://react.dev')
+  await page.locator('[data-testid="input-url"] input').fill('https://react.dev')
+  await page.locator('[data-testid="input-name"] input').fill('React')
 
   await page.locator('[data-testid="modal-add-edit"]').getByRole('button', { name: '保存', exact: true }).click()
   await expect(page.locator('[data-testid="modal-add-edit"]')).toBeHidden()
@@ -110,9 +108,8 @@ test('search filters sites', async ({ page }) => {
   for (const [name, url] of [['React', 'https://react.dev'], ['Vue', 'https://vuejs.org']]) {
     await page.click('[data-testid="btn-add"]')
     await page.waitForSelector('[data-testid="modal-add-edit"]')
-    const inputs = page.locator('[data-testid="modal-add-edit"] input')
-    await inputs.nth(0).fill(name)
-    await inputs.nth(1).fill(url)
+    await page.locator('[data-testid="input-url"] input').fill(url)
+    await page.locator('[data-testid="input-name"] input').fill(name)
     await page.locator('[data-testid="modal-add-edit"]').getByRole('button', { name: '保存', exact: true }).click()
     await page.waitForSelector('[data-testid="modal-add-edit"]', { state: 'hidden' })
   }

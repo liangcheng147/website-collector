@@ -53,9 +53,8 @@ function tableRows(page: Page) {
 async function addSite(page: Page, name: string, url: string) {
   await page.click('[data-testid="btn-add"]')
   await page.waitForSelector('[data-testid="modal-add-edit"]')
-  const inputs = page.locator('[data-testid="modal-add-edit"] input')
-  await inputs.nth(0).fill(name)
-  await inputs.nth(1).fill(url)
+  await page.locator('[data-testid="input-url"] input').fill(url)
+  await page.locator('[data-testid="input-name"] input').fill(name)
   await page.locator('[data-testid="modal-add-edit"]').getByRole('button', { name: '保存', exact: true }).click()
   await page.waitForFunction(() => !document.querySelector('[data-testid="modal-add-edit"]'))
 }
@@ -105,8 +104,9 @@ test('restore from recycle bin', async ({ page }) => {
   await sidebarRow(page, '回收站').click()
   await expect(page.getByRole('table')).toContainText('RestoreMe')
 
-  // Restore
+  // Restore（行内按钮会先弹确认框）
   await page.getByRole('button', { name: '恢复', exact: true }).first().click()
+  await page.getByRole('dialog').getByRole('button', { name: '恢复', exact: true }).click()
   await expect(page.getByText('回收站为空')).toBeVisible()
 
   // Back to main view
@@ -146,7 +146,7 @@ test('edit site via context menu', async ({ page }) => {
   await expect(page.locator('[data-testid="modal-add-edit"]')).toContainText('编辑网站')
 
   // Change name
-  await page.locator('[data-testid="modal-add-edit"] input').first().fill('Edited')
+  await page.locator('[data-testid="input-name"] input').fill('Edited')
   await page.locator('[data-testid="modal-add-edit"]').getByRole('button', { name: '保存', exact: true }).click()
   await page.waitForFunction(() => !document.querySelector('[data-testid="modal-add-edit"]'))
 

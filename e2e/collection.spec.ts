@@ -13,10 +13,22 @@ test.beforeEach(async ({page}) => {
         case 'load_data': return JSON.parse(localStorage.library ?? JSON.stringify(data))
         case 'save_data': localStorage.library = JSON.stringify(args.data); return
         case 'plugin:dialog|open': return 'demo.md'
-        case 'preview_import': return {
-          data: { ...data, sites: [...sites, { ...sites[0], id: 'new', url: 'https://new.example/' }] },
-          added: 1, conflicts: 2, duplicates: 3, invalid: 4,
+        case 'preview_import': {
+          const rows = [
+            ...Array.from({ length: 1 }, (_, i) => ({ id: 'new' + i, source: 'demo.md', sourceLine: i + 1, name: '新站' + i, url: 'https://new.example/' + i, category: '', tags: [], note: '', starred: false, valid: true, duplicate: false, conflict: false, error: null })),
+            ...Array.from({ length: 2 }, (_, i) => ({ id: 'conf' + i, source: 'demo.md', sourceLine: i + 2, name: '冲突' + i, url: 'https://conflict.example/' + i, category: '', tags: [], note: '', starred: false, valid: true, duplicate: false, conflict: true, error: null })),
+            ...Array.from({ length: 3 }, (_, i) => ({ id: 'dup' + i, source: 'demo.md', sourceLine: i + 4, name: '重复' + i, url: 'https://dup.example/' + i, category: '', tags: [], note: '', starred: false, valid: true, duplicate: true, conflict: false, error: null })),
+            ...Array.from({ length: 4 }, (_, i) => ({ id: 'bad' + i, source: 'demo.md', sourceLine: i + 7, name: '无效' + i, url: 'not-a-url-' + i, category: '', tags: [], note: '', starred: false, valid: false, duplicate: false, conflict: false, error: '无效网址' })),
+          ]
+          return {
+            data: { ...data, sites: [...sites, { ...sites[0], id: 'new', url: 'https://new.example/' }] },
+            added: 1, conflicts: 2, duplicates: 3, invalid: 4, source: 'demo.md', targetVersion: 1, rows,
+          }
         }
+        case 'get_data_stamp': return { path: 'fixture/websites.json', mtimeMs: 1, size: 1 }
+        case 'save_data_checked': localStorage.library = JSON.stringify(args.data); return { ok: true, stamp: { path: 'fixture/websites.json', mtimeMs: 2, size: 2 } }
+        case 'create_backup': return { path: 'fixture/backups/backup-1.json', fileName: 'backup-1.json', size: 1, createdAt: 1, kind: 'manual', locked: false, siteCount: 0, source: 'manual', note: '' }
+        case 'list_backups': return []
         case 'get_settings': return { theme: 'system', palette: 'graphite', autoCheckUpdate:false, autoFetchFavicon:false }
         case 'get_data_location': return {dir:'fixture', isFallback:false}
         case 'is_maximized': return false
@@ -91,7 +103,11 @@ test('import preview stays read-only until explicitly confirmed', async ({ page 
   await page.getByTestId('btn-import-export').click()
   const dialog = page.getByTestId('modal-import-export')
   await dialog.getByText('导入 MD').click()
-  await expect(dialog).toContainText('新增 1 · 与现有网址冲突 2 · 文件内重复 3 · 无效 4')
+  await expect(dialog).toContainText('共 10 条')
+  await expect(dialog).toContainText('可导入 6')
+  await expect(dialog).toContainText('文件内重复 3')
+  await expect(dialog).toContainText('库内冲突 2')
+  await expect(dialog).toContainText('无效 4')
   await dialog.getByText('返回').click()
   expect(await page.evaluate(() => localStorage.getItem('library'))).toBeNull()
   await dialog.getByText('导入 MD').click()
