@@ -361,16 +361,14 @@ function onRowDragOver(e: DragEvent) {
     <div v-if="draggingIds.length" class="drag-count" data-testid="drag-count">
       拖动 {{ draggingIds.length }} 项到分类
     </div>
-    <div v-if="store.filteredSites.length === 0" class="empty-state">
-      <EmptyState :icon="FolderOpen" :title="emptyTitle" :hint="emptyHint">
-        <n-button v-if="store.data.sites.length === 0" size="small" type="primary" data-testid="empty-add" @click="emit('add')">添加网站</n-button>
-        <n-button v-if="store.data.sites.length === 0" size="small" data-testid="empty-import" @click="emit('import')">导入书签</n-button>
-        <n-button v-else-if="store.view.kind === 'category' && store.view.id === UNCATEGORIZED_ID" size="small" data-testid="empty-all" @click="store.setView({ kind: 'all' })">查看全部</n-button>
-        <n-button v-else-if="store.view.kind === 'category'" size="small" type="primary" data-testid="empty-add-category" @click="emit('add', { categoryId: store.view.id })">添加到此分类</n-button>
-        <n-button v-else-if="store.view.kind === 'stars' || store.view.kind === 'recent' || store.view.kind === 'frequent'" size="small" data-testid="empty-browse" @click="store.setView({ kind: 'all' })">浏览全部</n-button>
-        <n-button v-else size="small" data-testid="empty-clear" @click="clearEmptyFilters">清除筛选</n-button>
-      </EmptyState>
-    </div>
+    <EmptyState v-if="store.filteredSites.length === 0" :icon="FolderOpen" :title="emptyTitle" :hint="emptyHint">
+      <n-button v-if="store.data.sites.length === 0" size="small" type="primary" data-testid="empty-add" @click="emit('add')">添加网站</n-button>
+      <n-button v-if="store.data.sites.length === 0" size="small" data-testid="empty-import" @click="emit('import')">导入书签</n-button>
+      <n-button v-else-if="store.view.kind === 'category' && store.view.id === UNCATEGORIZED_ID" size="small" data-testid="empty-all" @click="store.setView({ kind: 'all' })">查看全部</n-button>
+      <n-button v-else-if="store.view.kind === 'category'" size="small" type="primary" data-testid="empty-add-category" @click="emit('add', { categoryId: store.view.id })">添加到此分类</n-button>
+      <n-button v-else-if="store.view.kind === 'stars' || store.view.kind === 'recent' || store.view.kind === 'frequent'" size="small" data-testid="empty-browse" @click="store.setView({ kind: 'all' })">浏览全部</n-button>
+      <n-button v-else size="small" data-testid="empty-clear" @click="clearEmptyFilters">清除筛选</n-button>
+    </EmptyState>
   </div>
 </template>
 
