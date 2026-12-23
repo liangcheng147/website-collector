@@ -61,7 +61,9 @@ export const initialState = () => ({
   systemThemeRefs: 0,
   settings: {
     theme: 'system', palette: 'graphite', zoom: 100, sidebarCollapsed: [], collapsedCategories: [],
-    autoCheckUpdate: true, autoFetchFavicon: true,
+    autoCheckUpdate: true, autoFetchFavicon: true, restoreLastView: true, lastView: { kind: 'all' },
+    showSiteIcons: true, simplifyUrl: true, showStarColumn: true, starFirst: true,
+    showCategoryCounts: true, hideZeroCounts: true,
     autoCheck: false, checkInterval: 0, checkScope: 'all', retryCount: 1, concurrency: 3,
   } as Settings,
   sortKey: null as 'name' | 'url' | 'status' | 'category' | 'note' | 'lastCheck' | null,

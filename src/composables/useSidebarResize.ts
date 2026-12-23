@@ -1,9 +1,10 @@
-import { onUnmounted, ref } from 'vue'
+import { onBeforeUnmount, onMounted, onUnmounted, ref } from 'vue'
 
 export const SIDEBAR_MIN_WIDTH = 160
 export const SIDEBAR_MAX_WIDTH = 320
 export const SIDEBAR_DEFAULT_WIDTH = 190
 export const SIDEBAR_WIDTH_STORAGE_KEY = 'site-collector-sidebar-width'
+export const SIDEBAR_RESET_EVENT = 'site-collector-sidebar-reset'
 const KEYBOARD_STEP = 10
 
 /** 统一收敛宽度：取整后限制在 160–320；旧值越界夹取，非法值回退默认。 */
@@ -39,6 +40,12 @@ export function writeSidebarWidth(width: number, storage: Storage | null = getSt
   } catch {
     /* 隐私模式等写入失败时忽略 */
   }
+}
+
+/** 恢复布局时复位侧栏宽度；已挂载实例通过事件同步，避免重置后又被旧宽度覆盖。 */
+export function resetSidebarWidth(): void {
+  writeSidebarWidth(SIDEBAR_DEFAULT_WIDTH)
+  if (typeof window !== 'undefined') window.dispatchEvent(new Event(SIDEBAR_RESET_EVENT))
 }
 
 /**
@@ -107,6 +114,12 @@ export function useSidebarResize(getScale: () => number = () => 1) {
   }
 
   onUnmounted(stopDrag)
+
+  function onReset() {
+    width.value = SIDEBAR_DEFAULT_WIDTH
+  }
+  onMounted(() => window.addEventListener(SIDEBAR_RESET_EVENT, onReset))
+  onBeforeUnmount(() => window.removeEventListener(SIDEBAR_RESET_EVENT, onReset))
 
   return { width, dragging, onPointerDown, onDoubleClick, onKeydown }
 }

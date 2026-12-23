@@ -250,23 +250,23 @@ function onRowDragOver(e: DragEvent) {
           @dragover="onRowDragOver" @drop="onRowDrop($event, s)">
           <td class="controls" @dblclick.stop>
             <n-checkbox :checked="selected.has(s.id)" @update:checked="store.toggleSelect(s.id)" @click.stop />
-            <button class="icon" :class="{starred:s.starred}" :aria-pressed="!!s.starred" :title="s.starred ? '取消星标' : '添加星标'" @click.stop="store.toggleStar(s)">
+            <button v-if="store.settings.showStarColumn !== false" class="icon" :class="{starred:s.starred}" :aria-pressed="!!s.starred" :title="s.starred ? '取消星标' : '添加星标'" @click.stop="store.toggleStar(s)">
               <Star :size="15" :fill="s.starred ? 'currentColor' : 'none'" />
             </button>
           </td>
           <td class="site-name" :class="{ 'name-dead': s.status === 'dead', 'comfortable-name': comfortable }" draggable="true" @dragstart="onSiteDragStart($event, s.id)">
             <div class="name-cell">
-              <SiteFavicon :path="s.faviconPath" :name="s.name" />
+              <SiteFavicon v-if="store.settings.showSiteIcons !== false" :path="s.faviconPath" :name="s.name" />
               <div class="name-stack">
                 <span class="name-text" :title="s.name"><SearchText :text="s.name" /></span>
                 <button v-if="comfortable" class="name-url link-text" :title="s.url" @click="openLink($event, [s])" @dblclick.stop>
-                  <SearchText :text="simplifyUrl(s.url)" />
+                  <SearchText :text="store.settings.simplifyUrl === false ? s.url : simplifyUrl(s.url)" />
                 </button>
               </div>
             </div>
           </td>
           <td v-if="!comfortable && !layout.hidden.includes('url')" class="muted link-cell">
-            <button class="link-text" :title="s.url" @click="openLink($event, [s])" @dblclick.stop><SearchText :text="simplifyUrl(s.url)" /></button>
+            <button class="link-text" :title="s.url" @click="openLink($event, [s])" @dblclick.stop><SearchText :text="store.settings.simplifyUrl === false ? s.url : simplifyUrl(s.url)" /></button>
           </td>
           <td v-if="!layout.hidden.includes('category')" class="muted">
             <button class="quick-link category-quick" :title="category(s)" @click="quickCategory($event, s)" @dblclick.stop><SearchText :text="category(s)" /></button>

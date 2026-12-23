@@ -9,6 +9,7 @@ mod favicon;
 mod md;
 mod settings;
 mod verify;
+mod window_state;
 
 use tauri::Manager;
 
@@ -29,6 +30,18 @@ pub fn run() {
             // 原生看门狗：前端脚本失败或卡住时，5 秒后仍要保证窗口可见，
             // 让用户看到首帧/骨架/错误态，而不是永久停在隐藏窗口。
             let handle = app.handle().clone();
+            if let Some(win) = app.get_webview_window("main") {
+                let event_handle = handle.clone();
+                win.on_window_event(move |event| match event {
+                    tauri::WindowEvent::Moved(_) | tauri::WindowEvent::Resized(_) => {
+                        commands::save_window_state_snapshot(&event_handle);
+                    }
+                    tauri::WindowEvent::CloseRequested { .. } => {
+                        commands::save_window_state_now(&event_handle);
+                    }
+                    _ => {}
+                });
+            }
             std::thread::spawn(move || {
                 std::thread::sleep(std::time::Duration::from_secs(5));
                 let state = handle.state::<commands::BootState>();
@@ -72,6 +85,7 @@ pub fn run() {
             commands::read_text_file,
             commands::mark_boot_started,
             commands::show_main_window,
+            commands::restore_window_state,
             commands::exit_app,
             commands::minimize_window,
             commands::toggle_maximize_window,

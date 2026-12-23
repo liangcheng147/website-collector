@@ -1,7 +1,16 @@
-use crate::{bookmarks_html, check, config, csv, data, favicon, md, settings};
+use crate::{bookmarks_html, check, config, csv, data, favicon, md, settings, window_state};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use tauri::Manager;
+
+static LAST_WINDOW_SAVE_MS: AtomicU64 = AtomicU64::new(0);
+
+fn now_millis() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0)
+}
 
 fn exe_dir() -> std::path::PathBuf {
     std::env::current_exe()
@@ -185,12 +194,69 @@ pub fn toggle_maximize_window(app: tauri::AppHandle) -> Result<(), String> {
 
 #[tauri::command]
 pub fn close_window(app: tauri::AppHandle) -> Result<(), String> {
+    save_window_state_now(&app);
     main_window(&app)?.close().map_err(|e| e.to_string())
 }
 
 #[tauri::command]
 pub fn is_maximized(app: tauri::AppHandle) -> bool {
     main_window(&app).map(|w| w.is_maximized().unwrap_or(false)).unwrap_or(false)
+}
+
+fn monitor_rect(monitor: &tauri::Monitor) -> window_state::Rect {
+    window_state::Rect {
+        x: monitor.position().x,
+        y: monitor.position().y,
+        width: monitor.size().width,
+        height: monitor.size().height,
+    }
+}
+
+pub fn save_window_state_snapshot(app: &tauri::AppHandle) {
+    let now = now_millis();
+    let last = LAST_WINDOW_SAVE_MS.load(Ordering::Relaxed);
+    if last != 0 && now.saturating_sub(last) < 250 { return; }
+    LAST_WINDOW_SAVE_MS.store(now, Ordering::Relaxed);
+    save_window_state_now(app);
+}
+
+pub fn save_window_state_now(app: &tauri::AppHandle) {
+    let Ok(win) = main_window(app) else { return; };
+    let Ok(position) = win.outer_position() else { return; };
+    let Ok(size) = win.outer_size() else { return; };
+    let snapshot = window_state::WindowSnapshot {
+        x: Some(position.x),
+        y: Some(position.y),
+        width: size.width,
+        height: size.height,
+        maximized: win.is_maximized().unwrap_or(false),
+    };
+    let _ = window_state::save(&active_data_dir(app), &snapshot);
+}
+
+#[tauri::command]
+pub fn restore_window_state(app: tauri::AppHandle) -> Result<(), String> {
+    let win = main_window(&app)?;
+    let snapshot = window_state::load(&active_data_dir(&app));
+    let monitors = win.available_monitors().unwrap_or_default();
+    let current = win.current_monitor().ok().flatten();
+    let fallback = current.as_ref()
+        .or_else(|| monitors.first())
+        .map(monitor_rect)
+        .unwrap_or(window_state::Rect {
+            x: 0,
+            y: 0,
+            width: window_state::DEFAULT_WIDTH,
+            height: window_state::DEFAULT_HEIGHT,
+        });
+    let monitor_rects = monitors.iter().map(monitor_rect).collect::<Vec<_>>();
+    let adjusted = window_state::clamp_to_visible(&snapshot, &monitor_rects, fallback);
+    win.set_size(tauri::PhysicalSize::new(adjusted.width, adjusted.height)).map_err(|e| e.to_string())?;
+    if let (Some(x), Some(y)) = (adjusted.x, adjusted.y) {
+        win.set_position(tauri::PhysicalPosition::new(x, y)).map_err(|e| e.to_string())?;
+    }
+    if adjusted.maximized { win.maximize().map_err(|e| e.to_string())?; }
+    Ok(())
 }
 
 /// 启动看门狗状态：前端脚本是否开始、主窗口是否已经请求显示。
@@ -229,6 +295,7 @@ pub fn show_main_window(app: tauri::AppHandle, state: tauri::State<'_, BootState
 
 #[tauri::command]
 pub fn exit_app(app: tauri::AppHandle) {
+    save_window_state_now(&app);
     app.exit(0);
 }
 

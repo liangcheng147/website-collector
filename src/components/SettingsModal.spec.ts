@@ -7,6 +7,8 @@ import { NDialogProvider, NSlider } from 'naive-ui'
 import { useAppStore } from '../store/app'
 import { PALETTES } from '../theme'
 import { THEME_CACHE_KEY, PALETTE_CACHE_KEY } from '../store/settings'
+import { resetTableLayout, tableLayout } from '../composables/useTableLayout'
+import { SIDEBAR_WIDTH_STORAGE_KEY } from '../composables/useSidebarResize'
 import SettingsModal from './SettingsModal.vue'
 import type { AppData, BackupInfo } from '../types'
 
@@ -68,6 +70,7 @@ describe('SettingsModal', () => {
     document.documentElement.removeAttribute('data-theme')
     document.documentElement.removeAttribute('data-palette')
     localStorage.clear()
+    resetTableLayout()
     getDataFilePathMock.mockReset().mockResolvedValue('C:/data/data.json')
     getVersionMock.mockReset().mockResolvedValue('0.2.1')
     checkForUpdateMock.mockReset().mockResolvedValue({ ok: true, update: null })
@@ -443,7 +446,18 @@ describe('SettingsModal', () => {
   it('restores each settings section default after confirmation without deleting data', async () => {
     const store = await mountModal()
     store.data = seedData(['keep-a', 'keep-b'])
-    await store.updateSettings({ zoom: 160, autoCheck: true, checkInterval: 30, checkScope: 'tag', retryCount: 4, concurrency: 6, backupLimit: 30, recordVisits: false, autoCheckUpdate: false })
+    await store.updateSettings({
+      zoom: 160, autoCheck: true, checkInterval: 30, checkScope: 'tag', retryCount: 4, concurrency: 6,
+      backupLimit: 30, recordVisits: false, autoCheckUpdate: false, restoreLastView: false,
+      showSiteIcons: false, simplifyUrl: false, showStarColumn: false, starFirst: false,
+      showCategoryCounts: false, hideZeroCounts: false,
+    })
+    localStorage.setItem(SIDEBAR_WIDTH_STORAGE_KEY, '300')
+    tableLayout.hidden = ['note']
+    tableLayout.widths = { name: 220 }
+    tableLayout.height = 56
+    store.sortKey = 'name'
+    store.sortDir = 'desc'
 
     const confirmReset = async () => {
       await nextTick()
@@ -454,10 +468,29 @@ describe('SettingsModal', () => {
       await nextTick()
     }
 
+    await openTab('settings-tab-general')
+    byTestId('btn-reset-general').click()
+    await confirmReset()
+    expect(store.settings).toMatchObject({ autoCheckUpdate: true, restoreLastView: true })
+    expect(store.data.sites.map(s => s.id)).toEqual(['keep-a', 'keep-b'])
+
     await openTab('settings-tab-display')
     byTestId('btn-reset-display').click()
     await confirmReset()
     expect(store.settings.zoom).toBe(100)
+    expect(store.data.sites.map(s => s.id)).toEqual(['keep-a', 'keep-b'])
+
+    await openTab('settings-tab-list')
+    byTestId('btn-reset-list').click()
+    await confirmReset()
+    expect(store.settings).toMatchObject({
+      showSiteIcons: true, simplifyUrl: true, showStarColumn: true, starFirst: true,
+      showCategoryCounts: true, hideZeroCounts: true,
+    })
+    expect(tableLayout).toMatchObject({ hidden: [], widths: {}, height: 40 })
+    expect(store.sortKey).toBeNull()
+    expect(store.sortDir).toBe('asc')
+    expect(localStorage.getItem(SIDEBAR_WIDTH_STORAGE_KEY)).toBe('190')
     expect(store.data.sites.map(s => s.id)).toEqual(['keep-a', 'keep-b'])
 
     await openTab('settings-tab-check')
@@ -471,23 +504,59 @@ describe('SettingsModal', () => {
     await confirmReset()
     expect(store.settings).toMatchObject({ backupLimit: 10, recordVisits: true })
     expect(store.data.sites.map(s => s.id)).toEqual(['keep-a', 'keep-b'])
-
-    await openTab('settings-tab-about')
-    byTestId('btn-reset-about').click()
-    await confirmReset()
-    expect(store.settings.autoCheckUpdate).toBe(true)
-    expect(store.data.sites.map(s => s.id)).toEqual(['keep-a', 'keep-b'])
   })
 
   it('renders the settings framework with a left nav and independent content area', async () => {
     await mountModal()
     expect(document.body.querySelector('.settings-shell')).not.toBeNull()
-    expect(document.body.querySelectorAll('.settings-nav .settings-nav-btn')).toHaveLength(5)
+    expect(document.body.querySelectorAll('.settings-nav .settings-nav-btn')).toHaveLength(7)
+    expect(byTestId('settings-tab-general').textContent).toContain('常规')
     expect(byTestId('settings-tab-theme').textContent).toContain('外观与主题')
     expect(byTestId('settings-tab-display').textContent).toContain('界面缩放')
+    expect(byTestId('settings-tab-list').textContent).toContain('列表与显示')
     await byTestId('settings-tab-display').click()
     await nextTick()
     expect(document.body.querySelector('[data-testid="settings-content"] .settings-pane')).not.toBeNull()
+  })
+
+  it('renders general window and update preferences and persists toggles', async () => {
+    const store = await mountModal()
+    await openTab('settings-tab-general')
+    expect(store.settings.autoCheckUpdate).toBe(true)
+    expect(store.settings.restoreLastView).toBe(true)
+    const restoreLabel = document.body.querySelector('#restore-last-view-label') as HTMLElement
+    expect(restoreLabel).not.toBeNull()
+    restoreLabel.click()
+    await nextTick()
+    expect(store.settings.restoreLastView).toBe(false)
+    expect(setSettingsMock).toHaveBeenCalledWith(expect.objectContaining({ restoreLastView: false }))
+    const updateLabel = document.body.querySelector('#auto-update-label') as HTMLElement
+    updateLabel.click()
+    await nextTick()
+    expect(store.settings.autoCheckUpdate).toBe(false)
+  })
+
+  it('renders list preferences and resets columns, sort and sidebar layout', async () => {
+    const store = await mountModal()
+    await openTab('settings-tab-list')
+    for (const id of ['settings-show-icons', 'settings-simplify-url', 'settings-show-star', 'settings-star-first', 'settings-category-counts', 'settings-hide-zero']) {
+      expect(byTestId(id)).not.toBeNull()
+    }
+    byTestId('settings-show-icons').click()
+    await nextTick()
+    expect(store.settings.showSiteIcons).toBe(false)
+    tableLayout.hidden = ['note']
+    tableLayout.widths = { name: 220 }
+    tableLayout.height = 56
+    store.sortKey = 'name'
+    store.sortDir = 'desc'
+    localStorage.setItem(SIDEBAR_WIDTH_STORAGE_KEY, '300')
+    byTestId('btn-reset-layout').click()
+    await nextTick()
+    expect(tableLayout).toMatchObject({ hidden: [], widths: {}, height: 40 })
+    expect(store.sortKey).toBeNull()
+    expect(store.sortDir).toBe('asc')
+    expect(localStorage.getItem(SIDEBAR_WIDTH_STORAGE_KEY)).toBe('190')
   })
 
   it('renders display zoom as n-slider with the current value', async () => {
@@ -517,7 +586,7 @@ describe('SettingsModal', () => {
     await mountModal()
     await openTab('settings-tab-about')
     expect(document.body.querySelector('.n-button')).not.toBeNull()
-    expect(document.body.querySelector('.n-switch')).not.toBeNull()
+    expect(document.body.querySelector('.n-switch')).toBeNull()
     expect(document.body.textContent).toContain('MIT License')
     expect(document.body.textContent).toContain('Copyright (c) 2026 fan-root')
     expect(document.body.textContent).not.toContain('作者 bjb')

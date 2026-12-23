@@ -60,7 +60,7 @@ function onDragLeave() { dragOver.value = false }
       <button class="tree-name" :title="cat.name">
         <component :is="cat.children.length && !collapsed ? FolderOpen : Folder" v-if="depth === 0" :size="16" />
         <span>{{ cat.name }}</span>
-        <span v-if="count > 0" class="cnt">{{ count }}</span>
+        <span v-if="store.settings.showCategoryCounts !== false && (count > 0 || store.settings.hideZeroCounts === false)" class="cnt">{{ count }}</span>
       </button>
     </div>
     <div class="children" v-if="!collapsed">

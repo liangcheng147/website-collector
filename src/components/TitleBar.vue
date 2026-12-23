@@ -8,6 +8,7 @@ const store = useAppStore()
 async function close() {
   if (store.saving) { store.flash('正在保存，请稍后关闭'); return }
   if (store.saveError && !window.confirm('收藏尚未保存，关闭会丢失未保存的改动。仍然关闭？')) return
+  if (store.settings.restoreLastView !== false) await store.rememberView()
   await api.closeWindow()
 }
 const maximized = ref(false)

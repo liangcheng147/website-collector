@@ -67,6 +67,17 @@ export interface Settings {
   autoCheckUpdate: boolean
   /** 添加/编辑站点时自动抓取 favicon（默认开） */
   autoFetchFavicon: boolean
+  /** 启动时恢复上次浏览位置（默认开） */
+  restoreLastView?: boolean
+  /** 上次浏览位置；旧设置缺失时回到全部网站。 */
+  lastView?: View
+  /** 列表显示偏好；旧设置缺失时使用默认值。 */
+  showSiteIcons?: boolean
+  simplifyUrl?: boolean
+  showStarColumn?: boolean
+  starFirst?: boolean
+  showCategoryCounts?: boolean
+  hideZeroCounts?: boolean
   backupLimit?: number
   recordVisits?: boolean
   staleOnly?: boolean

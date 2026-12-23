@@ -193,6 +193,21 @@ describe('SiteTable', () => {
       expect(nameCell.find('.name-url').attributes('title')).toBe(rowSite().url)
     })
 
+    it('关闭图标、网址简化和星标列后按偏好显示', () => {
+      const store = useAppStore()
+      store.view = { kind: 'all' }
+      store.data.sites = [rowSite({ id: '1', name: '示例站点' })]
+      store.data.categories = []
+      store.settings.showSiteIcons = false
+      store.settings.simplifyUrl = false
+      store.settings.showStarColumn = false
+      tableLayout.height = 56
+      const w = mount(SiteTable)
+      expect(w.find('[data-testid="site-favicon-placeholder"]').exists()).toBe(false)
+      expect(w.findAll('tbody tr')[0].findAll('td')[1].text()).toContain('https://www.example.org')
+      expect(w.findAll('tbody tr')[0].findAll('button[title="添加星标"]').length).toBe(0)
+    })
+
     it.each([32, 40])('%ipx 行高保持独立网址列', (height) => {
       const store = useAppStore()
       store.view = { kind: 'all' }

@@ -268,7 +268,21 @@ describe('app store', () => {
     const s = useAppStore()
     await s.updateSettings({ zoom: 150 })
     expect(s.settings.zoom).toBe(150)
-    expect(api.setSettings).toHaveBeenCalledWith({ theme: 'system', palette: 'graphite', zoom: 150, sidebarCollapsed: [], collapsedCategories: [], autoCheckUpdate: true, autoFetchFavicon: true, autoCheck: false, checkInterval: 0, checkScope: 'all', retryCount: 1, concurrency: 3 })
+    expect(api.setSettings).toHaveBeenCalledWith({ theme: 'system', palette: 'graphite', zoom: 150, sidebarCollapsed: [], collapsedCategories: [], autoCheckUpdate: true, autoFetchFavicon: true, restoreLastView: true, lastView: { kind: 'all' }, showSiteIcons: true, simplifyUrl: true, showStarColumn: true, starFirst: true, showCategoryCounts: true, hideZeroCounts: true, autoCheck: false, checkInterval: 0, checkScope: 'all', retryCount: 1, concurrency: 3 })
+  })
+
+  it('starFirst controls the default starred priority and rememberView persists the current view', async () => {
+    const s = useAppStore()
+    s.data = baseData
+    s.data.sites[0].starred = false
+    s.data.sites[1].starred = true
+    s.view = { kind: 'all' }
+    expect(s.filteredSites.map(x => x.id)).toEqual(['b', 'a', 'c'])
+    s.settings.starFirst = false
+    expect(s.filteredSites.map(x => x.id)).toEqual(['a', 'b', 'c'])
+    s.view = { kind: 'category', id: 'c2' }
+    await s.rememberView()
+    expect(api.setSettings).toHaveBeenCalledWith(expect.objectContaining({ lastView: { kind: 'category', id: 'c2' } }))
   })
 
   it('init loads settings', async () => {
@@ -276,7 +290,7 @@ describe('app store', () => {
     const s = useAppStore()
     await s.init()
     // 旧色板 ID 在加载时映射到当前主题
-    expect(s.settings).toEqual({ theme: 'dark', palette: 'graphite', zoom: 130, sidebarCollapsed: [], collapsedCategories: [], autoCheckUpdate: true, autoFetchFavicon: false, autoCheck: true, checkInterval: 15, checkScope: 'category', retryCount: 2, concurrency: 6 })
+    expect(s.settings).toEqual({ theme: 'dark', palette: 'graphite', zoom: 130, sidebarCollapsed: [], collapsedCategories: [], autoCheckUpdate: true, autoFetchFavicon: false, restoreLastView: true, lastView: { kind: 'all' }, showSiteIcons: true, simplifyUrl: true, showStarColumn: true, starFirst: true, showCategoryCounts: true, hideZeroCounts: true, autoCheck: true, checkInterval: 15, checkScope: 'category', retryCount: 2, concurrency: 6 })
   })
 
   it('init keeps defaults when getSettings omits collapsedCategories', async () => {
@@ -285,6 +299,38 @@ describe('app store', () => {
     await s.init()
     expect(s.settings.collapsedCategories).toEqual([])
     expect(s.settings.collapsedCategories.includes('c1')).toBe(false)
+  })
+
+  it('init restores a valid last view and falls back for deleted targets', async () => {
+    vi.mocked(api.loadData).mockResolvedValue(baseData)
+    vi.mocked(api.getSettings).mockResolvedValue({
+      theme: 'system', zoom: 100, sidebarCollapsed: [], collapsedCategories: [],
+      restoreLastView: true, lastView: { kind: 'category', id: 'c2' },
+    } as unknown as Settings)
+    const s = useAppStore()
+    await s.init()
+    expect(s.view).toEqual({ kind: 'category', id: 'c2' })
+
+    vi.clearAllMocks()
+    vi.mocked(api.loadData).mockResolvedValue(baseData)
+    vi.mocked(api.getSettings).mockResolvedValue({
+      theme: 'system', zoom: 100, sidebarCollapsed: [], collapsedCategories: [],
+      restoreLastView: true, lastView: { kind: 'tag', id: 'deleted-tag' },
+    } as unknown as Settings)
+    const next = useAppStore()
+    await next.init()
+    expect(next.view).toEqual({ kind: 'all' })
+  })
+
+  it('init does not restore last view when the preference is off', async () => {
+    vi.mocked(api.loadData).mockResolvedValue(baseData)
+    vi.mocked(api.getSettings).mockResolvedValue({
+      theme: 'system', zoom: 100, sidebarCollapsed: [], collapsedCategories: [],
+      restoreLastView: false, lastView: { kind: 'category', id: 'c2' },
+    } as unknown as Settings)
+    const s = useAppStore()
+    await s.init()
+    expect(s.view).toEqual({ kind: 'all' })
   })
 
   it('deleteSites moves to recycle bin', () => {

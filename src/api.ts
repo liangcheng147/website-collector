@@ -36,6 +36,7 @@ export const clearDataDir = () => invoke<void>('clear_data_dir')
 /** 启动流程：前端脚本开始执行 / 首帧就绪后请求显示主窗口。 */
 export const markBootStarted = () => invoke<void>('mark_boot_started')
 export const showMainWindow = () => invoke<void>('show_main_window')
+export const restoreWindowState = () => invoke<void>('restore_window_state')
 export const exitApp = () => invoke<void>('exit_app')
 export const minimizeWindow = () => invoke<void>('minimize_window')
 export const toggleMaximizeWindow = () => invoke<void>('toggle_maximize_window')

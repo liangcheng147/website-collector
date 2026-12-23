@@ -3,7 +3,7 @@
 import { mount, flushPromises } from '@vue/test-utils'
 import { describe, it, expect, beforeEach } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
-import { h, type Component } from 'vue'
+import { h, nextTick, type Component } from 'vue'
 import { NDialogProvider } from 'naive-ui'
 import Sidebar from '../components/Sidebar.vue'
 import ContextMenuHost from '../components/ContextMenuHost.vue'
@@ -27,6 +27,22 @@ describe('Sidebar', () => {
     expect(store.settings.sidebarCollapsed).not.toContain('标签')
     await tagLabel.trigger('click')
     expect(store.settings.sidebarCollapsed).toContain('标签')
+  })
+  it('分类计数可关闭，零计数默认隐藏并可显示', async () => {
+    const store = useAppStore()
+    store.data.categories = [{ id: 'empty', name: '空分类', children: [] }]
+    store.data.sites = []
+    store.settings.showCategoryCounts = true
+    store.settings.hideZeroCounts = true
+    const w = mountWithDialog(Sidebar)
+    const row = () => w.find('[data-category-id="empty"]')
+    expect(row().find('.cnt').exists()).toBe(false)
+    store.settings.hideZeroCounts = false
+    await nextTick()
+    expect(row().find('.cnt').text()).toBe('0')
+    store.settings.showCategoryCounts = false
+    await nextTick()
+    expect(row().find('.cnt').exists()).toBe(false)
   })
   it('新增分类与更多操作直接可见，分类折叠不隐藏快捷入口', async () => {
     const w = mountWithDialog(Sidebar)

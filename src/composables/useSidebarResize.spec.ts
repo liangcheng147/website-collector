@@ -6,6 +6,7 @@ import {
   clampSidebarWidth,
   readSidebarWidth,
   writeSidebarWidth,
+  resetSidebarWidth,
   useSidebarResize,
   SIDEBAR_DEFAULT_WIDTH,
   SIDEBAR_MAX_WIDTH,
@@ -85,6 +86,16 @@ describe('useSidebarResize 交互', () => {
     const w = mount(Harness)
     w.vm.width = 300
     w.vm.onDoubleClick()
+    expect(w.vm.width).toBe(SIDEBAR_DEFAULT_WIDTH)
+    expect(localStorage.getItem(SIDEBAR_WIDTH_STORAGE_KEY)).toBe('190')
+    w.unmount()
+  })
+
+  it('resetSidebarWidth 复位已挂载实例并写回默认宽度', async () => {
+    const w = mount(Harness)
+    w.vm.width = 300
+    resetSidebarWidth()
+    await nextTick()
     expect(w.vm.width).toBe(SIDEBAR_DEFAULT_WIDTH)
     expect(localStorage.getItem(SIDEBAR_WIDTH_STORAGE_KEY)).toBe('190')
     w.unmount()

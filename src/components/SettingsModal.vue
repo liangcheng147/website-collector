@@ -12,6 +12,8 @@ import * as updater from '../updater'
 import { PALETTES, resolveTheme, type Palette } from '../theme'
 import { useAppStore } from '../store/app'
 import { CANCEL_FOCUS_DIALOG } from '../utils/confirm'
+import { resetTableLayout } from '../composables/useTableLayout'
+import { resetSidebarWidth } from '../composables/useSidebarResize'
 import type { BackupInfo, CheckScope, Settings } from '../types'
 const emit = defineEmits(['close'])
 const store = useAppStore()
@@ -20,8 +22,10 @@ const filePath = ref('')
 const msg = ref('')
 const section = ref('theme')
 const SECTIONS = [
+  { key: 'general', label: '常规', desc: '窗口记忆、浏览位置与更新' },
   { key: 'theme', label: '外观与主题', desc: '主题、显示模式与预览' },
   { key: 'display', label: '显示', desc: '界面缩放与站点图标' },
+  { key: 'list', label: '列表与显示', desc: '列表偏好、标签与布局' },
   { key: 'check', label: '检查', desc: '自动检查与检测策略' },
   { key: 'storage', label: '数据存储', desc: '数据目录、备份与访问记录' },
   { key: 'about', label: '关于', desc: '版本、更新与诊断' },
@@ -115,18 +119,28 @@ function resetAppearance() {
   })
 }
 function applySectionDefaults(key: Exclude<SectionKey, 'theme'>) {
-  if (key === 'display') {
+  if (key === 'general') {
+    void store.updateSettings({ autoCheckUpdate: true, restoreLastView: true })
+  } else if (key === 'display') {
     clearSliderDraft('zoom')
     store.clearZoomPreview()
     void store.updateSettings({ zoom: 100 })
+  } else if (key === 'list') {
+    resetLayout()
+    void store.updateSettings({
+      showSiteIcons: true,
+      simplifyUrl: true,
+      showStarColumn: true,
+      starFirst: true,
+      showCategoryCounts: true,
+      hideZeroCounts: true,
+    })
   } else if (key === 'check') {
     for (const k of ['checkInterval', 'retryCount', 'concurrency'] as SliderKey[]) clearSliderDraft(k)
     void store.updateSettings({ autoCheck: false, checkInterval: 0, checkScope: 'all', retryCount: 1, concurrency: 3, staleOnly: false })
   } else if (key === 'storage') {
     clearSliderDraft('backupLimit')
     void store.updateSettings({ backupLimit: 10, recordVisits: true })
-  } else {
-    void store.updateSettings({ autoCheckUpdate: true })
   }
 }
 function resetSection() {
@@ -190,8 +204,24 @@ const autoCheckUpdate = computed({
 function toggleAutoCheck() {
   store.updateSettings({ autoCheckUpdate: !store.settings.autoCheckUpdate })
 }
+const restoreLastView = computed({
+  get: () => store.settings.restoreLastView !== false,
+  set: (v: boolean) => { store.updateSettings({ restoreLastView: v }) },
+})
+function toggleRestoreLastView() {
+  store.updateSettings({ restoreLastView: !restoreLastView.value })
+}
 function toggleAutoFetchFavicon() {
   store.updateSettings({ autoFetchFavicon: !store.settings.autoFetchFavicon })
+}
+type ListPreferenceKey = 'showSiteIcons' | 'simplifyUrl' | 'showStarColumn' | 'starFirst' | 'showCategoryCounts' | 'hideZeroCounts'
+function setListPreference(key: ListPreferenceKey, value: boolean) {
+  void store.updateSettings({ [key]: value })
+}
+function resetLayout() {
+  resetTableLayout()
+  resetSidebarWidth()
+  store.resetSort()
 }
 // 检查策略：统一走 updateSettings，直接写 store.settings 不会持久化
 const autoCheck = computed({
@@ -366,6 +396,54 @@ function askRestore(b: BackupInfo) {
         </button>
       </nav>
       <div class="settings-content" data-testid="settings-content">
+      <!-- 常规 -->
+        <div v-if="section === 'general'" class="settings-pane" data-testid="general-pane">
+          <n-space vertical :size="16">
+            <div class="settings-group">
+              <n-text class="group-title" depth="1">窗口与浏览</n-text>
+              <div class="setting-row">
+                <div class="setting-copy">
+                  <n-text class="group-title" depth="1">窗口位置与大小</n-text>
+                  <n-text class="group-hint" depth="3">自动记住窗口位置和大小；显示器变化时校正到可见区域。</n-text>
+                </div>
+                <div class="setting-control">
+                  <n-text class="group-hint" depth="3">已开启</n-text>
+                </div>
+              </div>
+              <div class="setting-row">
+                <div class="setting-copy">
+                  <n-text class="group-title" depth="1">上次浏览位置</n-text>
+                  <n-text class="group-hint" depth="3">启动时回到上次查看的页面；已删除的分类或标签会回到全部网站。</n-text>
+                </div>
+                <div class="setting-control">
+                  <div class="switch-row">
+                    <n-switch v-model:value="restoreLastView" aria-labelledby="restore-last-view-label" />
+                    <span id="restore-last-view-label" @click="toggleRestoreLastView">恢复上次浏览位置</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div class="settings-group">
+              <n-text class="group-title" depth="1">更新</n-text>
+              <div class="setting-row">
+                <div class="setting-copy">
+                  <n-text class="group-title" depth="1">自动检查更新</n-text>
+                  <n-text class="group-hint" depth="3">启动后检查新版本，发现更新时提示到「关于」页处理。</n-text>
+                </div>
+                <div class="setting-control">
+                  <div class="switch-row">
+                    <n-switch v-model:value="autoCheckUpdate" aria-labelledby="auto-update-label" />
+                    <span id="auto-update-label" @click="toggleAutoCheck">启动时自动检查更新</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+            <div class="section-reset-row">
+              <n-button size="small" quaternary data-testid="btn-reset-general" @click="resetSection">恢复本页默认值</n-button>
+            </div>
+          </n-space>
+        </div>
+
       <!-- 外观 -->
         <div v-if="section === 'theme'" class="appearance-pane settings-pane" data-testid="appearance-pane">
           <section class="settings-group">
@@ -489,6 +567,87 @@ function askRestore(b: BackupInfo) {
           </div>
           <div class="section-reset-row">
             <n-button size="small" quaternary data-testid="btn-reset-display" @click="resetSection">恢复本页默认值</n-button>
+          </div>
+        </n-space>
+      </div>
+
+      <!-- 列表与显示 -->
+      <div v-if="section === 'list'" class="settings-pane" data-testid="list-pane">
+        <n-space vertical :size="16">
+          <div class="settings-group">
+            <n-text class="group-title" depth="1">列表显示</n-text>
+            <div class="setting-row">
+              <div class="setting-copy">
+                <n-text class="group-title" depth="1">站点图标</n-text>
+                <n-text class="group-hint" depth="3">在名称左侧显示 favicon；关闭后仍保留名称占位。</n-text>
+              </div>
+              <div class="setting-control">
+                <div class="switch-row">
+                  <n-switch :value="store.settings.showSiteIcons !== false" data-testid="settings-show-icons" @update:value="v => setListPreference('showSiteIcons', v)" />
+                  <span @click="setListPreference('showSiteIcons', store.settings.showSiteIcons === false)">显示图标</span>
+                </div>
+              </div>
+            </div>
+            <div class="setting-row">
+              <div class="setting-copy">
+                <n-text class="group-title" depth="1">网址简化</n-text>
+                <n-text class="group-hint" depth="3">列表中隐藏协议、www 和过长路径；悬停仍显示完整地址。</n-text>
+              </div>
+              <div class="setting-control">
+                <div class="switch-row">
+                  <n-switch :value="store.settings.simplifyUrl !== false" data-testid="settings-simplify-url" @update:value="v => setListPreference('simplifyUrl', v)" />
+                  <span @click="setListPreference('simplifyUrl', store.settings.simplifyUrl === false)">简化网址</span>
+                </div>
+              </div>
+            </div>
+            <div class="setting-row">
+              <div class="setting-copy">
+                <n-text class="group-title" depth="1">星标列与优先</n-text>
+                <n-text class="group-hint" depth="3">显示星标按钮，并在默认排序中把星标站点排在前面。</n-text>
+              </div>
+              <div class="setting-control">
+                <div class="switch-row">
+                  <n-switch :value="store.settings.showStarColumn !== false" data-testid="settings-show-star" @update:value="v => setListPreference('showStarColumn', v)" />
+                  <span @click="setListPreference('showStarColumn', store.settings.showStarColumn === false)">星标列</span>
+                  <n-switch :value="store.settings.starFirst !== false" data-testid="settings-star-first" @update:value="v => setListPreference('starFirst', v)" />
+                  <span @click="setListPreference('starFirst', store.settings.starFirst === false)">优先</span>
+                </div>
+              </div>
+            </div>
+            <div class="setting-row">
+              <div class="setting-copy">
+                <n-text class="group-title" depth="1">分类计数</n-text>
+                <n-text class="group-hint" depth="3">在侧栏分类树右侧显示站点数量；关闭后不显示数字。</n-text>
+              </div>
+              <div class="setting-control">
+                <div class="switch-row">
+                  <n-switch :value="store.settings.showCategoryCounts !== false" data-testid="settings-category-counts" @update:value="v => setListPreference('showCategoryCounts', v)" />
+                  <span @click="setListPreference('showCategoryCounts', store.settings.showCategoryCounts === false)">显示计数</span>
+                </div>
+              </div>
+            </div>
+            <div class="setting-row">
+              <div class="setting-copy">
+                <n-text class="group-title" depth="1">隐藏零计数</n-text>
+                <n-text class="group-hint" depth="3">分类没有站点时不显示 0；关闭后显示 0。</n-text>
+              </div>
+              <div class="setting-control">
+                <div class="switch-row">
+                  <n-switch :value="store.settings.hideZeroCounts !== false" data-testid="settings-hide-zero" @update:value="v => setListPreference('hideZeroCounts', v)" />
+                  <span @click="setListPreference('hideZeroCounts', store.settings.hideZeroCounts === false)">隐藏零值</span>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="settings-group">
+            <n-text class="group-title" depth="1">布局</n-text>
+            <n-text class="group-hint" depth="3">行高、列宽与列显隐可在列表右上角「列表设置」调整；列表标签最多显示 2 个，侧栏常用标签 6 个，侧栏默认 190px。</n-text>
+            <div class="link-row">
+              <n-button size="small" data-testid="btn-reset-layout" @click="resetLayout">恢复布局</n-button>
+            </div>
+          </div>
+          <div class="section-reset-row">
+            <n-button size="small" quaternary data-testid="btn-reset-list" @click="resetSection">恢复本页默认值</n-button>
           </div>
         </n-space>
       </div>
@@ -712,10 +871,6 @@ function askRestore(b: BackupInfo) {
               <n-button type="primary" @click="doRelaunch">立即重启</n-button>
             </template>
             <n-text v-else-if="updateState === 'error'" class="group-hint" depth="3">{{ updateMsg }}</n-text>
-            <div class="switch-row">
-              <n-switch v-model:value="autoCheckUpdate" aria-labelledby="auto-update-label" />
-              <span id="auto-update-label" @click="toggleAutoCheck">启动时自动检查更新</span>
-            </div>
           </div>
           <div class="settings-group">
             <n-text class="group-title" depth="1">诊断信息</n-text>
@@ -725,9 +880,6 @@ function askRestore(b: BackupInfo) {
               <n-button size="small" secondary @click="copyDiagnostics">复制诊断信息</n-button>
               <n-text v-if="copyHint" class="group-hint" depth="3">{{ copyHint }}</n-text>
             </div>
-          </div>
-          <div class="section-reset-row">
-            <n-button size="small" quaternary data-testid="btn-reset-about" @click="resetSection">恢复本页默认值</n-button>
           </div>
         </n-space>
       </div>

@@ -61,6 +61,21 @@ function sanitizeSavedFilters(raw: unknown): SavedFilter[] {
   })
 }
 
+const VIEW_KINDS = new Set(['all', 'category', 'dead', 'tag', 'recycle', 'stars', 'recent', 'frequent', 'new', 'idle'])
+/** 旧设置/已删除分类标签的兜底：只恢复仍然有效的浏览位置。 */
+function sanitizeLastView(raw: View | undefined, data: AppData): View {
+  if (!raw || typeof raw !== 'object' || !VIEW_KINDS.has(raw.kind)) return { kind: 'all' }
+  if (raw.kind === 'category') {
+    if (raw.id === UNCATEGORIZED_ID) return { kind: 'category', id: raw.id }
+    if (raw.id && collectCategoryIds(data.categories, raw.id).includes(raw.id)) return { kind: 'category', id: raw.id }
+    return { kind: 'all' }
+  }
+  if (raw.kind === 'tag') {
+    return raw.id && (data.tags ?? []).includes(raw.id) ? { kind: 'tag', id: raw.id } : { kind: 'all' }
+  }
+  return { kind: raw.kind, id: raw.id }
+}
+
 export const useAppStore = defineStore('app', {
   state: initialState,
   getters: {
@@ -135,7 +150,7 @@ export const useAppStore = defineStore('app', {
           return a.id.localeCompare(b.id)
         })
       }
-      if (!sortKey && state.view.kind === 'all') list.sort((a, b) => Number(!!b.starred) - Number(!!a.starred))
+      if (!sortKey && state.view.kind === 'all' && state.settings.starFirst !== false) list.sort((a, b) => Number(!!b.starred) - Number(!!a.starred))
       return list
     },
     /** 非默认筛选维度数量，用于顶栏角标 */
@@ -331,6 +346,9 @@ export const useAppStore = defineStore('app', {
         this.settingsReady = true
         this.syncAppearanceCache()
         this.applyAppearance()
+        if (this.dataReady && this.settings.restoreLastView !== false) {
+          this.view = sanitizeLastView(loaded?.lastView, this.data)
+        }
       } else {
         this.settingsReady = false
         this.bootWarnings.push('读取设置失败：' + settingsResult.reason)
@@ -490,6 +508,16 @@ export const useAppStore = defineStore('app', {
       if (this.sortKey !== key) { this.sortKey = key; this.sortDir = 'asc' }
       else if (this.sortDir === 'asc') this.sortDir = 'desc'
       else { this.sortKey = null; this.sortDir = 'asc' }
+    },
+    resetSort() {
+      this.sortKey = null
+      this.sortDir = 'asc'
+    },
+    rememberView(): Promise<void> {
+      const current = this.view
+      const saved = this.settings.lastView
+      if (saved?.kind === current.kind && (saved?.id ?? null) === (current.id ?? null)) return Promise.resolve()
+      return this.updateSettings({ lastView: { ...current } })
     },
 
 

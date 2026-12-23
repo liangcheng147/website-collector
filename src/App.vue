@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { useSchedule } from './composables/useSchedule'
-import { computed, defineAsyncComponent, h, nextTick, onMounted, onUnmounted, ref } from 'vue'
+import { computed, defineAsyncComponent, h, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import {
   NConfigProvider, NDialogProvider, NMessageProvider, NButton, NInput, NSelect,
   darkTheme, zhCN, dateZhCN,
@@ -54,6 +54,17 @@ const slowBoot = ref(false)
 let skeletonTimer: number | undefined
 let slowTimer: number | undefined
 const bootStart = typeof performance !== 'undefined' ? performance.now() : Date.now()
+let viewSaveTimer: number | undefined
+watch(() => [store.view.kind, store.view.id] as const, () => {
+  if (!store.settingsReady) return
+  const saved = store.settings.lastView
+  if (saved?.kind === store.view.kind && (saved?.id ?? null) === (store.view.id ?? null)) return
+  if (viewSaveTimer !== undefined) window.clearTimeout(viewSaveTimer)
+  viewSaveTimer = window.setTimeout(() => {
+    viewSaveTimer = undefined
+    void store.rememberView()
+  }, 250)
+})
 const modal = ref<'' | 'add' | 'import' | 'settings'>('')
 const importExportTab = ref<'import' | 'export'>('import')
 function openImportExport(tab: 'import' | 'export' = 'import') {
@@ -500,6 +511,7 @@ onMounted(async () => {
     await nextTick()
     await nextPaint()
     document.documentElement.classList.remove('startup')
+    try { await api.restoreWindowState() } catch { /* 浏览器或旧后端没有窗口状态 */ }
     await showMainWindowOnce()
   }
   if (store.settings.autoCheckUpdate) {
@@ -514,6 +526,7 @@ onMounted(async () => {
 onUnmounted(() => {
   document.removeEventListener('keydown', onGlobalKey)
   store.stopSystemThemeWatch()
+  if (viewSaveTimer !== undefined) window.clearTimeout(viewSaveTimer)
   if (skeletonTimer !== undefined) window.clearTimeout(skeletonTimer)
   if (slowTimer !== undefined) window.clearTimeout(slowTimer)
 })

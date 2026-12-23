@@ -2,6 +2,15 @@ use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
 
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(rename_all = "camelCase")]
+pub struct ViewState {
+    #[serde(default = "default_view_kind")] pub kind: String,
+    #[serde(default)] pub id: Option<String>,
+}
+
+fn default_view_kind() -> String { "all".into() }
+
 #[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct Settings {
@@ -12,6 +21,14 @@ pub struct Settings {
     #[serde(default)] pub collapsed_categories: Vec<String>,
     #[serde(default = "default_true")] pub auto_check_update: bool,
     #[serde(default = "default_true")] pub auto_fetch_favicon: bool,
+    #[serde(default = "default_true")] pub restore_last_view: bool,
+    #[serde(default)] pub last_view: ViewState,
+    #[serde(default = "default_true")] pub show_site_icons: bool,
+    #[serde(default = "default_true")] pub simplify_url: bool,
+    #[serde(default = "default_true")] pub show_star_column: bool,
+    #[serde(default = "default_true")] pub star_first: bool,
+    #[serde(default = "default_true")] pub show_category_counts: bool,
+    #[serde(default = "default_true")] pub hide_zero_counts: bool,
     #[serde(default = "backup_limit")] pub backup_limit: usize,
     #[serde(default = "default_true")] pub record_visits: bool,
     #[serde(default)] pub stale_only: bool,
@@ -44,6 +61,14 @@ impl Settings {
             collapsed_categories: vec![],
             auto_check_update: true,
             auto_fetch_favicon: true,
+            restore_last_view: true,
+            last_view: ViewState::default(),
+            show_site_icons: true,
+            simplify_url: true,
+            show_star_column: true,
+            star_first: true,
+            show_category_counts: true,
+            hide_zero_counts: true,
             backup_limit: backup_limit(), record_visits: true, stale_only: false,
             auto_check: false,
             check_interval: 0,
@@ -82,6 +107,20 @@ pub fn normalize_check_scope(scope: &str) -> String {
     }
 }
 
+fn normalize_view_kind(kind: &str) -> String {
+    match kind.trim() {
+        "all" | "category" | "dead" | "tag" | "recycle" | "stars" | "recent" | "frequent" | "new" | "idle" => kind.trim().to_string(),
+        _ => "all".into(),
+    }
+}
+
+fn normalize_view(view: &mut ViewState) {
+    view.kind = normalize_view_kind(&view.kind);
+    if view.kind == "category" && view.id.as_deref() == Some("") {
+        view.id = None;
+    }
+}
+
 pub fn load_settings(data_dir: &Path) -> Settings {
     let path = settings_file_path(data_dir);
     if !path.exists() { return Settings::defaults(); }
@@ -90,6 +129,7 @@ pub fn load_settings(data_dir: &Path) -> Settings {
             Ok(mut parsed) => {
                 parsed.palette = normalize_palette(&parsed.palette);
                 parsed.check_scope = normalize_check_scope(&parsed.check_scope);
+                normalize_view(&mut parsed.last_view);
                 parsed
             }
             Err(_) => {
@@ -107,6 +147,7 @@ pub fn save_settings(data_dir: &Path, s: &Settings) -> Result<(), String> {
     let mut normalized = s.clone();
     normalized.palette = normalize_palette(&normalized.palette);
     normalized.check_scope = normalize_check_scope(&normalized.check_scope);
+    normalize_view(&mut normalized.last_view);
     let json = serde_json::to_string_pretty(&normalized).map_err(|e| e.to_string())?;
     fs::write(&path, json).map_err(|e| e.to_string())
 }
@@ -323,6 +364,57 @@ mod tests {
         assert_eq!(loaded.check_scope, "category");
         assert_eq!(loaded.retry_count, 3);
         assert_eq!(loaded.concurrency, 8);
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn missing_list_and_window_prefs_use_defaults() {
+        let d = tmp_dir("list_window_prefs_missing");
+        fs::write(settings_file_path(&d), r#"{"theme":"dark","zoom":110}"#).unwrap();
+        let s = load_settings(&d);
+        assert!(s.restore_last_view);
+        assert_eq!(s.last_view.kind, "all");
+        assert!(s.show_site_icons);
+        assert!(s.simplify_url);
+        assert!(s.show_star_column);
+        assert!(s.star_first);
+        assert!(s.show_category_counts);
+        assert!(s.hide_zero_counts);
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn list_and_window_prefs_roundtrip() {
+        let d = tmp_dir("list_window_prefs_roundtrip");
+        let mut s = Settings::defaults();
+        s.restore_last_view = false;
+        s.last_view = ViewState { kind: "category".into(), id: Some("c1".into()) };
+        s.show_site_icons = false;
+        s.simplify_url = false;
+        s.show_star_column = false;
+        s.star_first = false;
+        s.show_category_counts = false;
+        s.hide_zero_counts = false;
+        save_settings(&d, &s).unwrap();
+        let loaded = load_settings(&d);
+        assert!(!loaded.restore_last_view);
+        assert_eq!(loaded.last_view.kind, "category");
+        assert_eq!(loaded.last_view.id.as_deref(), Some("c1"));
+        assert!(!loaded.show_site_icons);
+        assert!(!loaded.simplify_url);
+        assert!(!loaded.show_star_column);
+        assert!(!loaded.star_first);
+        assert!(!loaded.show_category_counts);
+        assert!(!loaded.hide_zero_counts);
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn unknown_last_view_kind_falls_back_to_all() {
+        let d = tmp_dir("last_view_normalize");
+        fs::write(settings_file_path(&d), r#"{"theme":"dark","lastView":{"kind":"bogus","id":"x"}}"#).unwrap();
+        let loaded = load_settings(&d);
+        assert_eq!(loaded.last_view.kind, "all");
         let _ = fs::remove_dir_all(&d);
     }
 
