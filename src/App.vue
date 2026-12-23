@@ -31,6 +31,7 @@ import AddTagsModal from './components/AddTagsModal.vue'
 import DeadCleanupModal from './components/DeadCleanupModal.vue'
 const ManageView = defineAsyncComponent(() => import('./components/ManageView.vue'))
 import CommandPalette from './components/CommandPalette.vue'
+import QuickAddWindow from './components/QuickAddWindow.vue'
 import type { Category, Site, View } from './types'
 import { checkForUpdate } from './updater'
 import { CANCEL_FOCUS_DIALOG } from './utils/confirm'
@@ -44,10 +45,11 @@ import {
 } from './composables/useSidebarResize'
 
 const store = useAppStore()
+const quickAddMode = typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('quick') === '1'
 const dialogProvider = ref<DialogProviderInst | null>(null)
 const { requestDelete, requestStar } = useRiskConfirm(dialog)
 const { requestClose } = useAppClose(dialog)
-useSchedule()
+if (!quickAddMode) useSchedule()
 // 与 store.applyAppearance 读同一个 resolveTheme 与系统偏好，保证 data-theme 与 Naive 主题一致
 const theme = computed(() => resolveTheme(store.appearanceSettings, store.systemDark))
 const themeOverrides = computed(() => buildThemeOverrides(theme.value.palette, theme.value.dark))
@@ -58,6 +60,7 @@ let skeletonTimer: number | undefined
 let slowTimer: number | undefined
 let unlistenClose: (() => void) | undefined
 let unlistenTray: (() => void) | undefined
+let unlistenDataChanged: (() => void) | undefined
 let trayRefreshTimer: number | undefined
 const bootStart = typeof performance !== 'undefined' ? performance.now() : Date.now()
 let viewSaveTimer: number | undefined
@@ -477,8 +480,8 @@ function onTrayAction(payload: unknown) {
   const action = (payload as { action?: string } | null)?.action
   if (!action) return
   if (action === 'open') { void api.focusMainWindow(); return }
-  if (action === 'quick-add') { openAdd(); return }
-  if (action === 'clipboard-add') { void addFromClipboard(); return }
+  if (action === 'quick-add') { void api.openQuickAdd(false); return }
+  if (action === 'clipboard-add') { void api.openQuickAdd(true); return }
   if (action === 'check-all') { void store.checkAll(); return }
   if (action === 'settings') { modal.value = 'settings'; return }
   if (action === 'quit') { void requestClose(); return }
@@ -536,6 +539,7 @@ function onGlobalKey(e: KeyboardEvent) {
   onKey(e)
 }
 onMounted(async () => {
+  if (quickAddMode) return
   document.addEventListener('keydown', onGlobalKey)
   try {
     unlistenClose = await listen('app-close-requested', () => { requestClose() })
@@ -543,6 +547,9 @@ onMounted(async () => {
   try {
     unlistenTray = await listen('tray-action', (event) => onTrayAction(event.payload))
   } catch { /* 浏览器或旧后端没有托盘事件 */ }
+  try {
+    unlistenDataChanged = await listen('data-changed', () => { void store.init() })
+  } catch { /* 浏览器或旧后端没有数据变更事件 */ }
   store.startSystemThemeWatch()
   const elapsed = typeof performance !== 'undefined' ? performance.now() - bootStart : 0
   skeletonTimer = window.setTimeout(() => { skeleton.value = true }, Math.max(0, 300 - elapsed))
@@ -579,6 +586,7 @@ onUnmounted(() => {
   document.removeEventListener('keydown', onGlobalKey)
   unlistenClose?.()
   unlistenTray?.()
+  unlistenDataChanged?.()
   if (trayRefreshTimer !== undefined) window.clearTimeout(trayRefreshTimer)
   store.stopSystemThemeWatch()
   if (viewSaveTimer !== undefined) window.clearTimeout(viewSaveTimer)
@@ -590,6 +598,8 @@ onUnmounted(() => {
 <template>
   <!-- abstract：不渲染包裹元素，保住 #app > .app 的 height:100% 链 -->
   <!-- preflight-style-disabled：跳过 Naive 全局 reset，且不用 n-global-style（透明窗口会露白） -->
+  <QuickAddWindow v-if="quickAddMode" />
+  <template v-else>
   <n-config-provider
     abstract
     preflight-style-disabled
@@ -696,6 +706,7 @@ onUnmounted(() => {
       </n-message-provider>
     </n-dialog-provider>
   </n-config-provider>
+  </template>
 </template>
 
 <style scoped>

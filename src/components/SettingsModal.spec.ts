@@ -28,6 +28,8 @@ const isAutostartEnabledMock = vi.fn()
 const setAutostartMock = vi.fn()
 const isTrayAvailableMock = vi.fn()
 const refreshTrayMenuMock = vi.fn()
+const setGlobalShortcutMock = vi.fn()
+const isGlobalShortcutRegisteredMock = vi.fn()
 
 vi.mock('../api', () => ({
   getDataFilePath: () => getDataFilePathMock(),
@@ -42,6 +44,8 @@ vi.mock('../api', () => ({
   setAutostart: (...args: unknown[]) => setAutostartMock(...args),
   isTrayAvailable: () => isTrayAvailableMock(),
   refreshTrayMenu: () => refreshTrayMenuMock(),
+  setGlobalShortcut: (...args: unknown[]) => setGlobalShortcutMock(...args),
+  isGlobalShortcutRegistered: () => isGlobalShortcutRegisteredMock(),
 }))
 vi.mock('../updater', () => ({
   checkForUpdate: () => checkForUpdateMock(),
@@ -92,6 +96,8 @@ describe('SettingsModal', () => {
     setAutostartMock.mockReset().mockResolvedValue(undefined)
     isTrayAvailableMock.mockReset().mockResolvedValue(true)
     refreshTrayMenuMock.mockReset().mockResolvedValue(undefined)
+    setGlobalShortcutMock.mockReset().mockResolvedValue({ ok: true })
+    isGlobalShortcutRegisteredMock.mockReset().mockResolvedValue(false)
     saveDataMock.mockReset().mockResolvedValue(undefined)
   })
 
@@ -661,10 +667,14 @@ describe('SettingsModal', () => {
     input.dispatchEvent(new Event('input'))
     input.dispatchEvent(new Event('blur'))
     await nextTick()
+    await flushPromises()
     expect(store.settings.quickAddShortcut).toBe('Ctrl+Alt+Q')
+    expect(setGlobalShortcutMock).toHaveBeenCalledWith(false, 'Ctrl+Alt+Q')
     byTestId('settings-quick-add-enabled').click()
     await nextTick()
+    await flushPromises()
     expect(store.settings.quickAddEnabled).toBe(true)
+    expect(setGlobalShortcutMock).toHaveBeenCalledWith(true, 'Ctrl+Alt+Q')
   })
 
   it('renders display zoom as n-slider with the current value', async () => {

@@ -5,8 +5,9 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Mutex;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::tray::{TrayIconBuilder, TrayIconEvent};
-use tauri::{Emitter, Manager};
+use tauri::{Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
 use tauri_plugin_autostart::ManagerExt as _;
+use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 
 static ACTION_LOCK: Mutex<()> = Mutex::new(());
 
@@ -223,7 +224,11 @@ pub fn submit_action(app: tauri::AppHandle, expected: DataStamp, action: ActionR
         return action_error(e);
     }
     match data::save_library(&dir, &library, false) {
-        Ok(()) => ActionResult { ok: true, reason: None, data: Some(library), stamp: Some(data_stamp(&dir)) },
+        Ok(()) => {
+            let stamp = data_stamp(&dir);
+            let _ = app.emit("data-changed", ());
+            ActionResult { ok: true, reason: None, data: Some(library), stamp: Some(stamp) }
+        }
         Err(e) => action_error(e),
     }
 }
@@ -467,6 +472,12 @@ pub struct TrayState {
     pub visible: AtomicBool,
 }
 
+/// 全局快速收藏快捷键注册状态。
+#[derive(Default)]
+pub struct GlobalShortcutState {
+    pub registered: AtomicBool,
+}
+
 #[tauri::command]
 pub fn focus_main_window_cmd(app: tauri::AppHandle) -> Result<(), String> {
     focus_main_window(&app)
@@ -582,6 +593,98 @@ pub fn hide_main_window(app: tauri::AppHandle) -> Result<(), String> {
         return Err("托盘不可用，不能隐藏主窗口".to_string());
     }
     main_window(&app)?.hide().map_err(|e| e.to_string())
+}
+
+pub fn open_quick_add_window(app: &tauri::AppHandle, clipboard: bool) -> Result<(), String> {
+    if let Some(win) = app.get_webview_window("quick-add") {
+        let _ = win.show();
+        let _ = win.set_focus();
+        return Ok(());
+    }
+    let query = if clipboard { "index.html?quick=1&clipboard=1" } else { "index.html?quick=1" };
+    let win = WebviewWindowBuilder::new(app, "quick-add", WebviewUrl::App(query.into()))
+        .title("快速收藏")
+        .inner_size(480.0, 640.0)
+        .min_inner_size(360.0, 480.0)
+        .resizable(true)
+        .decorations(true)
+        .visible(false)
+        .build()
+        .map_err(|e| e.to_string())?;
+    win.show().map_err(|e| e.to_string())?;
+    win.set_focus().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn open_quick_add(app: tauri::AppHandle, clipboard: Option<bool>) -> Result<(), String> {
+    open_quick_add_window(&app, clipboard.unwrap_or(false))
+}
+
+#[tauri::command]
+pub fn close_quick_add(app: tauri::AppHandle) -> Result<(), String> {
+    if let Some(win) = app.get_webview_window("quick-add") {
+        win.close().map_err(|e| e.to_string())?;
+    }
+    Ok(())
+}
+
+fn register_global_shortcut(app: &tauri::AppHandle, shortcut: &str) -> Result<(), String> {
+    app.global_shortcut()
+        .on_shortcut(shortcut, |app, _shortcut, event| {
+            if event.state == ShortcutState::Pressed {
+                let _ = open_quick_add_window(app, false);
+            }
+        })
+        .map_err(|e| e.to_string())
+}
+
+pub fn setup_global_shortcut(app: &tauri::App) -> Result<(), String> {
+    let settings = settings::load_settings(&active_data_dir(app.handle()));
+    if !settings.quick_add_enabled {
+        return Ok(());
+    }
+    match register_global_shortcut(app.handle(), &settings.quick_add_shortcut) {
+        Ok(()) => {
+            app.handle().state::<GlobalShortcutState>().registered.store(true, Ordering::SeqCst);
+            Ok(())
+        }
+        Err(e) => {
+            app.handle().state::<GlobalShortcutState>().registered.store(false, Ordering::SeqCst);
+            let _ = app.handle().emit("global-shortcut-error", e.clone());
+            Err(e)
+        }
+    }
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GlobalShortcutResult {
+    pub ok: bool,
+    pub error: Option<String>,
+}
+
+#[tauri::command]
+pub fn set_global_shortcut(app: tauri::AppHandle, enabled: bool, shortcut: String) -> GlobalShortcutResult {
+    let _ = app.global_shortcut().unregister_all();
+    app.state::<GlobalShortcutState>().registered.store(false, Ordering::SeqCst);
+    if !enabled {
+        return GlobalShortcutResult { ok: true, error: None };
+    }
+    match register_global_shortcut(&app, &shortcut) {
+        Ok(()) => {
+            app.state::<GlobalShortcutState>().registered.store(true, Ordering::SeqCst);
+            GlobalShortcutResult { ok: true, error: None }
+        }
+        Err(e) => {
+            let _ = app.emit("global-shortcut-error", e.clone());
+            GlobalShortcutResult { ok: false, error: Some(e) }
+        }
+    }
+}
+
+#[tauri::command]
+pub fn is_global_shortcut_registered(app: tauri::AppHandle) -> bool {
+    app.state::<GlobalShortcutState>().registered.load(Ordering::SeqCst)
 }
 
 #[tauri::command]

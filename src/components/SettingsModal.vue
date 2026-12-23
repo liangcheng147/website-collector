@@ -64,6 +64,7 @@ onMounted(async () => {
   await refreshBackups()
   void api.isAutostartEnabled().then(v => { autoStart.value = v }).catch(() => {})
   void api.isTrayAvailable().then(v => { trayAvailable.value = v }).catch(() => {})
+  void api.isGlobalShortcutRegistered().then(v => { globalShortcutRegistered.value = v }).catch(() => {})
 })
 onMounted(() => { store.startSystemThemeWatch() })
 onBeforeUnmount(() => {
@@ -257,8 +258,22 @@ function unignoreSite(id: string) {
 }
 const quickAddEnabled = computed({
   get: () => !!store.settings.quickAddEnabled,
-  set: (v: boolean) => { void store.updateSettings({ quickAddEnabled: v }) },
+  set: (v: boolean) => { void applyQuickAddEnabled(v) },
 })
+const globalShortcutRegistered = ref(false)
+async function applyQuickAddEnabled(enabled: boolean) {
+  const shortcut = quickAddDraft.value.trim() || 'Ctrl+Alt+N'
+  const result = await api.setGlobalShortcut(enabled, shortcut).catch(e => ({ ok: false, error: String(e) }))
+  if (!result.ok) {
+    quickAddError.value = result.error || '全局快捷键注册失败'
+    globalShortcutRegistered.value = false
+    await store.updateSettings({ quickAddEnabled: false })
+    return
+  }
+  quickAddError.value = ''
+  globalShortcutRegistered.value = enabled
+  await store.updateSettings({ quickAddEnabled: enabled })
+}
 const autoStart = ref(false)
 const trayAvailable = ref(false)
 const trayEnabled = computed({
@@ -306,7 +321,17 @@ function commitQuickAddShortcut() {
   const error = validateQuickAddShortcut(value)
   quickAddError.value = error
   if (error) return
-  void store.updateSettings({ quickAddShortcut: value })
+  void api.setGlobalShortcut(store.settings.quickAddEnabled === true, value)
+    .then(result => {
+      if (!result.ok) {
+        quickAddError.value = result.error || '全局快捷键注册失败'
+        globalShortcutRegistered.value = false
+        return
+      }
+      globalShortcutRegistered.value = store.settings.quickAddEnabled === true
+      return store.updateSettings({ quickAddShortcut: value })
+    })
+    .catch(e => { quickAddError.value = '全局快捷键注册失败：' + e })
 }
 type ListPreferenceKey = 'showSiteIcons' | 'simplifyUrl' | 'showStarColumn' | 'starFirst' | 'showCategoryCounts' | 'hideZeroCounts'
 function setListPreference(key: ListPreferenceKey, value: boolean) {
@@ -1218,6 +1243,8 @@ function askRestore(b: BackupInfo) {
                 />
                 <n-text v-if="quickAddError" type="error" class="group-hint" data-testid="quick-add-error">{{ quickAddError }}</n-text>
                 <n-text v-else class="group-hint" depth="3">当前：{{ store.settings.quickAddShortcut ?? 'Ctrl+Alt+N' }}</n-text>
+                <n-text v-if="globalShortcutRegistered" class="group-hint" depth="3" data-testid="global-shortcut-registered">全局快捷键已注册</n-text>
+                <n-text v-else-if="store.settings.quickAddEnabled" type="warning" class="group-hint" data-testid="global-shortcut-error">全局快捷键未注册，请检查冲突后重试</n-text>
               </div>
             </div>
           </div>

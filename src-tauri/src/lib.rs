@@ -25,6 +25,7 @@ pub fn run() {
             let _ = commands::focus_main_window(app);
         }))
         .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, None))
+        .plugin(tauri_plugin_global_shortcut::Builder::new().build())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
@@ -32,6 +33,7 @@ pub fn run() {
         .manage(commands::BootState::default())
         .manage(commands::CloseState::default())
         .manage(commands::TrayState::default())
+        .manage(commands::GlobalShortcutState::default())
         .setup(|app| {
             // 原生看门狗：前端脚本失败或卡住时，5 秒后仍要保证窗口可见，
             // 让用户看到首帧/骨架/错误态，而不是永久停在隐藏窗口。
@@ -56,6 +58,9 @@ pub fn run() {
             }
             if let Err(e) = commands::setup_tray(app) {
                 eprintln!("tray setup failed: {e}");
+            }
+            if let Err(e) = commands::setup_global_shortcut(app) {
+                eprintln!("global shortcut setup failed: {e}");
             }
             std::thread::spawn(move || {
                 std::thread::sleep(std::time::Duration::from_secs(5));
@@ -109,6 +114,10 @@ pub fn run() {
             commands::hide_main_window,
             commands::set_autostart,
             commands::is_autostart_enabled,
+            commands::open_quick_add,
+            commands::close_quick_add,
+            commands::set_global_shortcut,
+            commands::is_global_shortcut_registered,
             commands::restore_window_state,
             commands::exit_app,
             commands::minimize_window,
