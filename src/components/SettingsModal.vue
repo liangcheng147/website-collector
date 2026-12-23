@@ -1745,13 +1745,13 @@ function askRestore(b: BackupInfo) {
   text-overflow: ellipsis;
 }
 .settings-pane-head { margin-bottom: 16px; }
-.settings-pane-title { margin: 0; font-size: 16px; font-weight: 600; color: var(--text); }
-.settings-pane-desc { margin: 4px 0 0; font-size: 12px; line-height: 1.5; color: var(--text-2); }
+.settings-pane-title { margin: 0; font-size: 16px; font-weight: 600; line-height: 1.7; color: var(--text); }
+.settings-pane-desc { margin: 2px 0 0; font-size: 12px; line-height: 1.5; color: var(--text-2); }
 .settings-content {
   min-width: 0;
   min-height: 0;
   overflow-y: auto;
-  padding: 18px 22px 22px;
+  padding: 20px 24px 24px;
 }
 .settings-pane { width: 100%; }
 .setting-row {
@@ -1769,7 +1769,7 @@ function askRestore(b: BackupInfo) {
   flex-direction: column;
   align-items: stretch;
   gap: 8px;
-  padding-bottom: 14px;
+  padding-bottom: 18px;
   border-bottom: 1px solid var(--border);
 }
 .settings-group:last-child { border-bottom: none; padding-bottom: 0; }
@@ -1838,7 +1838,7 @@ function askRestore(b: BackupInfo) {
   padding: 1px 4px;
   font-family: var(--mono);
 }
-.appearance-pane { display: flex; flex-direction: column; gap: 14px; }
+.appearance-pane { display: flex; flex-direction: column; gap: 16px; }
 .appearance-head { display: flex; flex-direction: column; gap: 3px; }
 .appearance-head .group-hint { font-size: 12px; }
 .settings-pane > .n-space { width: 100%; }
@@ -1888,6 +1888,14 @@ function askRestore(b: BackupInfo) {
 .switch-row { display: flex; align-items: center; gap: 8px; }
 .switch-row span { cursor: pointer; }
 .pre-wrap { white-space: pre-wrap; }
+/* 窄窗：说明置于控件上方；主题卡在极窄时改单列 */
+@media (max-width: 900px) {
+  .setting-row { grid-template-columns: minmax(0, 1fr); gap: 6px; }
+  .settings-content { padding: 18px 20px 20px; }
+}
+@media (max-width: 700px) {
+  .theme-grid { grid-template-columns: minmax(0, 1fr); }
+}
 .app-head { font-size: 16px; font-weight: 700; }
 .app-version { color: var(--primary); margin-left: 6px; font-weight: 600; }
 .link-row { display: flex; gap: 8px; flex-wrap: wrap; }
