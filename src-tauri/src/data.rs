@@ -1506,6 +1506,46 @@ mod tests {
     }
 
     #[test]
+    fn perf_disk_roundtrip_1k_5k_10k() {
+        if std::env::var("RUN_PERF").ok().as_deref() != Some("1") {
+            return
+        }
+        for n in [1000usize, 5000, 10000] {
+            let d = tmp_dir(&format!("perf_{n}"));
+            let mut data = AppData::default();
+            data.version = 1;
+            data.categories = vec![Category { id: "c0".into(), name: "分类 0".into(), children: vec![] }];
+            data.tags = vec!["标签 0".into()];
+            data.sites = (0..n)
+                .map(|i| Site {
+                    id: format!("s{i}"),
+                    name: format!("站点 {i}"),
+                    url: format!("https://site{i}.example.org/path/{i}"),
+                    category_id: Some("c0".into()),
+                    tags: vec!["标签 0".into()],
+                    status: "ok".into(),
+                    last_check: Some("2026-12-01T00:00:00.000Z".into()),
+                    note: String::new(),
+                    favicon_path: None,
+                    activity: Activity { starred: i % 97 == 0, ..Default::default() },
+                    consecutive_failures: 0,
+                    check_history: vec![],
+                    check_ignored: false,
+                })
+                .collect();
+            let t0 = std::time::Instant::now();
+            save_data(&d, &data).unwrap();
+            let save_ms = t0.elapsed().as_millis();
+            let t1 = std::time::Instant::now();
+            let loaded = read_library(&d).unwrap();
+            let load_ms = t1.elapsed().as_millis();
+            assert_eq!(loaded.sites.len(), n);
+            println!("PERF_DISK size={n} save_ms={save_ms} load_ms={load_ms}");
+            let _ = fs::remove_dir_all(&d);
+        }
+    }
+
+    #[test]
     fn save_then_load_roundtrip() {
         let d = tmp_dir("roundtrip");
         let mut data = AppData { version: 1, categories: vec![], sites: vec![], recycle_bin: vec![], tags: vec![], tag_colors: Default::default(), ignored_duplicate_keys: Vec::new() };
