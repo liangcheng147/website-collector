@@ -621,6 +621,12 @@ html[data-motion='light'] .site-table tr { transition:background .1s var(--ease)
 .manage-table .count-link { border: none; background: transparent; color: var(--primary); cursor: pointer; font-variant-numeric: tabular-nums; }
 .manage-table .count-link:hover { text-decoration: underline; }
 .manage-table .empty { padding: 28px 12px; text-align: center; color: var(--text-2); }
+/* 健康空态：跨七列单元格，取消固定行高/裁剪/重复虚线与背景，由内部 EmptyState 统一呈现 */
+.manage-table td.health-empty-cell {
+  height: auto; padding: 0; overflow: visible; white-space: normal;
+  border-bottom: none; text-align: center; vertical-align: middle;
+}
+.manage-table td.health-empty-cell .empty-state { margin-top: 0; }
 .manage-table tr.drop-before { box-shadow: inset 0 2px 0 var(--primary); }
 .manage-table tr.drop-after { box-shadow: inset 0 -2px 0 var(--primary); }
 .manage-table tr.drop-inside { outline: 2px dashed var(--primary); outline-offset: -2px; }

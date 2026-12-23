@@ -5,6 +5,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { NDropdown } from 'naive-ui'
 import ManageHealth from '../components/ManageHealth.vue'
 import { useAppStore } from '../store/app'
+import * as api from '../api'
 import type { AppData, Site } from '../types'
 
 vi.mock('../api', () => ({
@@ -14,6 +15,8 @@ vi.mock('../api', () => ({
   checkSiteOnce: vi.fn().mockResolvedValue({ status: 'ok', usedUrl: 'https://x.dev' }),
   verifySiteWebview: vi.fn().mockResolvedValue({ status: 'ok', usedUrl: 'https://x.dev' }),
 }))
+
+const checkSiteOnce = api.checkSiteOnce as unknown as ReturnType<typeof vi.fn>
 
 function site(partial: Partial<Site> & Pick<Site, 'id' | 'name' | 'url'>): Site {
   return { categoryId: null, tags: [], status: 'unknown', lastCheck: null, note: '', ...partial }
@@ -26,7 +29,7 @@ function mountHealth(search = '') {
 }
 
 describe('ManageHealth', () => {
-  beforeEach(() => { setActivePinia(createPinia()) })
+  beforeEach(() => { setActivePinia(createPinia()); checkSiteOnce.mockClear() })
 
   it('列出全部异常、疑似与已忽略站点，排除正常和待检测', () => {
     const store = useAppStore()
@@ -102,5 +105,105 @@ describe('ManageHealth', () => {
     const w = mountHealth()
     await w.get('[data-testid="health-cleanup"]').trigger('click')
     expect(w.emitted('dead-cleanup')).toBeTruthy()
+  })
+
+  it('空库时提示暂无收藏网站并提供添加入口', async () => {
+    const store = useAppStore()
+    store.data = data([])
+    const w = mountHealth()
+    expect(w.get('[data-testid="health-empty"]').text()).toContain('暂无收藏网站')
+    await w.get('[data-testid="health-empty-empty-library"]').trigger('click')
+    expect(w.emitted('add')).toBeTruthy()
+  })
+
+  it('搜索无命中时提示并提供清除搜索', async () => {
+    const store = useAppStore()
+    store.data = data([site({ id: 'd', name: '失效', url: 'https://d.dev', status: 'dead' })])
+    const w = mountHealth('不存在')
+    expect(w.get('[data-testid="health-empty"]').text()).toContain('没有符合条件的站点')
+    await w.get('[data-testid="health-empty-no-match"]').trigger('click')
+    expect(w.emitted('update:search')?.[0]).toEqual([''])
+  })
+
+  it('检测失败时按上次范围重试', async () => {
+    const store = useAppStore()
+    store.data = data([site({ id: 'a', name: 'A', url: 'https://a.dev', status: 'unknown' })])
+    store.connectivityError = true
+    const w = mountHealth()
+    expect(w.get('[data-testid="health-empty"]').text()).toContain('无法完成链接检测')
+    await w.get('[data-testid="health-empty-check-failed"]').trigger('click')
+    await w.vm.$nextTick()
+    expect(store.connectivityError).toBe(false)
+    expect(store.data.sites[0].status).toBe('ok')
+  })
+
+  it('从未检测时只检测未检测站点', async () => {
+    const store = useAppStore()
+    store.data = data([
+      site({ id: 'a', name: 'A', url: 'https://a.dev', status: 'unknown' }),
+      site({ id: 'b', name: 'B', url: 'https://b.dev', status: 'unknown' }),
+    ])
+    const w = mountHealth()
+    expect(w.get('[data-testid="health-empty"]').text()).toContain('尚未进行链接检测')
+    await w.get('[data-testid="health-empty-never-checked"]').trigger('click')
+    await w.vm.$nextTick()
+    const urls = checkSiteOnce.mock.calls.map(c => String(c[0]))
+    expect(urls.sort()).toEqual(['https://a.dev', 'https://b.dev'])
+  })
+
+  it('部分未检测时标题带数量、说明可能不完整且只检测未检测站点', async () => {
+    const store = useAppStore()
+    store.data = data([
+      site({ id: 'o', name: '正常', url: 'https://o.dev', status: 'ok', lastCheck: '2026-01-01T00:00:00.000Z' }),
+      site({ id: 'a', name: 'A', url: 'https://a.dev', status: 'unknown' }),
+      site({ id: 'b', name: 'B', url: 'https://b.dev', status: 'unknown' }),
+    ])
+    const w = mountHealth()
+    expect(w.get('[data-testid="health-empty"]').text()).toContain('还有 2 个站点未检测')
+    expect(w.get('[data-testid="health-empty"]').text()).toContain('当前未发现异常，检测结果可能不完整')
+    await w.get('[data-testid="health-empty-partial"]').trigger('click')
+    await w.vm.$nextTick()
+    const urls = checkSiteOnce.mock.calls.map(c => String(c[0]))
+    expect(urls.sort()).toEqual(['https://a.dev', 'https://b.dev'])
+  })
+
+  it('未检测站点全部被忽略时提示调整忽略范围并只检测这些站点', async () => {
+    const store = useAppStore()
+    store.data = data([
+      site({ id: 'a', name: 'A', url: 'https://a.dev', status: 'unknown', checkIgnored: true }),
+      site({ id: 'b', name: 'B', url: 'https://b.dev', status: 'unknown', checkIgnored: true }),
+    ])
+    const w = mountHealth()
+    expect(w.get('[data-testid="health-empty"]').text()).toContain('请调整忽略范围')
+    await w.get('[data-testid="health-empty-all-ignored"]').trigger('click')
+    await w.vm.$nextTick()
+    const urls = checkSiteOnce.mock.calls.map(c => String(c[0]))
+    expect(urls.sort()).toEqual(['https://a.dev', 'https://b.dev'])
+    expect(store.data.sites.every(s => !s.checkIgnored)).toBe(true)
+  })
+
+  it('检测完成且无异常时重新检测可检测站点', async () => {
+    const store = useAppStore()
+    store.data = data([
+      site({ id: 'a', name: 'A', url: 'https://a.dev', status: 'ok', lastCheck: '2026-01-01T00:00:00.000Z' }),
+      site({ id: 'b', name: 'B', url: 'https://b.dev', status: 'ok', lastCheck: '2026-01-01T00:00:00.000Z' }),
+    ])
+    const w = mountHealth()
+    expect(w.get('[data-testid="health-empty"]').text()).toContain('暂未发现异常链接')
+    await w.get('[data-testid="health-empty-clean"]').trigger('click')
+    await w.vm.$nextTick()
+    const urls = checkSiteOnce.mock.calls.map(c => String(c[0]))
+    expect(urls.sort()).toEqual(['https://a.dev', 'https://b.dev'])
+  })
+
+  it('检测中显示进度且按钮不可重复启动', async () => {
+    const store = useAppStore()
+    store.data = data([site({ id: 'a', name: 'A', url: 'https://a.dev', status: 'unknown' })])
+    store.checking = true
+    store.progress = { done: 1, total: 3 }
+    const w = mountHealth()
+    expect(w.get('[data-testid="health-empty"]').text()).toContain('正在检测链接')
+    expect(w.get('[data-testid="health-progress"]').text()).toContain('1 / 3')
+    expect(w.findAll('.empty-actions button')).toHaveLength(0)
   })
 })

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed } from 'vue'
-import { ShieldCheck } from 'lucide-vue-next'
+import { ShieldCheck, ShieldQuestion } from 'lucide-vue-next'
 import { NButton, NDropdown, NInput, NPopover } from 'naive-ui'
 import type { DropdownOption } from 'naive-ui'
 import { useAppStore } from '../store/app'
@@ -14,6 +14,7 @@ const emit = defineEmits<{
   (e: 'dead-cleanup'): void
   (e: 'open', site: Site): void
   (e: 'edit', site: Site): void
+  (e: 'add'): void
 }>()
 const store = useAppStore()
 
@@ -31,12 +32,22 @@ const statusLabels: Record<string, string> = {
   unknown: '待检测',
 }
 
+// 已忽略的「待检测」属于未检测而不是异常，不计入异常列表；已忽略的其它状态仍列出以便取消忽略
 const abnormal = computed(() => store.data.sites.filter(s =>
-  s.status === 'dead' || s.status === 'error' || s.status === 'restricted' || s.status === 'suspect' || s.checkIgnored,
+  s.status === 'dead' || s.status === 'error' || s.status === 'restricted' || s.status === 'suspect'
+  || (s.checkIgnored && s.status !== 'unknown'),
 ))
 const abnormalCount = computed(() => abnormal.value.filter(s => !s.checkIgnored).length)
-const uncheckedCount = computed(() => store.data.sites.filter(s => s.status === 'unknown').length)
 const deadCount = computed(() => store.data.sites.filter(s => s.status === 'dead').length)
+
+/** 未检测且未被忽略的站点：只有这些可以按 recheckIds 精确检测。 */
+const checkableUnknown = computed(() =>
+  store.data.sites.filter(s => s.status === 'unknown' && !s.checkIgnored),
+)
+/** 未检测但已被忽略的站点：不能启动检测，需要先调整忽略范围。 */
+const ignoredUnknown = computed(() =>
+  store.data.sites.filter(s => s.status === 'unknown' && s.checkIgnored),
+)
 
 const rows = computed(() => {
   const q = props.search.trim().toLowerCase()
@@ -45,6 +56,98 @@ const rows = computed(() => {
     return s.name.toLowerCase().includes(q) || s.url.toLowerCase().includes(q) || (s.checkReason ?? '').toLowerCase().includes(q)
   })
 })
+
+type EmptyScenario =
+  | 'empty-library'
+  | 'checking'
+  | 'check-failed'
+  | 'no-match'
+  | 'never-checked'
+  | 'partial'
+  | 'all-ignored'
+  | 'clean'
+
+const emptyScenario = computed<EmptyScenario>(() => {
+  if (!store.data.sites.length) return 'empty-library'
+  if (store.checking) return 'checking'
+  if (store.connectivityError) return 'check-failed'
+  // 搜索把异常列表过滤空了：先于“从未检测”等库状态
+  if (props.search.trim() && !rows.value.length) return 'no-match'
+  if (checkableUnknown.value.length) {
+    // 从未检测：所有站点都还是 unknown
+    return checkableUnknown.value.length === store.data.sites.length ? 'never-checked' : 'partial'
+  }
+  if (ignoredUnknown.value.length) return 'all-ignored'
+  return 'clean'
+})
+
+const emptyIcon = computed(() => (emptyScenario.value === 'clean' ? ShieldCheck : ShieldQuestion))
+const emptyTitle = computed(() => {
+  switch (emptyScenario.value) {
+    case 'empty-library': return '暂无收藏网站'
+    case 'checking': return '正在检测链接'
+    case 'check-failed': return '无法完成链接检测'
+    case 'no-match': return '没有符合条件的站点'
+    case 'never-checked': return '尚未进行链接检测'
+    case 'partial': return `还有 ${checkableUnknown.value.length} 个站点未检测`
+    case 'all-ignored': return `还有 ${ignoredUnknown.value.length} 个站点未检测`
+    case 'clean': return '暂未发现异常链接'
+    default: return ''
+  }
+})
+const emptyHint = computed(() => {
+  switch (emptyScenario.value) {
+    case 'empty-library': return '添加第一个网站后即可开始检测链接健康'
+    case 'checking': {
+      const p = store.progress
+      return p.total > 0 ? `已检测 ${p.done} / ${p.total}` : '正在准备检测'
+    }
+    case 'check-failed': return '网络或访问受限导致检测中断，可稍后按上次范围重试'
+    case 'no-match': return '换个关键词，或清除搜索查看全部异常站点'
+    case 'never-checked': return '检测后将在此列出失效、异常、访问受限与疑似失效的站点'
+    case 'partial': return `当前未发现异常，检测结果可能不完整${ignoredUnknown.value.length ? `；另有 ${ignoredUnknown.value.length} 个未检测站点已忽略` : ''}`
+    case 'all-ignored': return '未检测站点已全部忽略，请调整忽略范围后再检测'
+    case 'clean': return '最近一次检测未发现失效、异常或访问受限的站点'
+    default: return ''
+  }
+})
+const emptyActionLabel = computed(() => {
+  switch (emptyScenario.value) {
+    case 'empty-library': return '添加网站'
+    case 'check-failed': return '按上次范围重试'
+    case 'no-match': return '清除搜索'
+    case 'never-checked': return '开始检测'
+    case 'partial': return '检测未检测站点'
+    case 'all-ignored': return '取消忽略并检测'
+    case 'clean': return '重新检测'
+    default: return ''
+  }
+})
+
+function runEmptyAction() {
+  switch (emptyScenario.value) {
+    case 'empty-library': emit('add'); return
+    case 'check-failed': void store.checkByScope(); return
+    case 'no-match': searchText.value = ''; return
+    case 'never-checked':
+    case 'partial': void store.recheckIds(checkableUnknown.value.map(s => s.id)); return
+    case 'all-ignored': {
+      // 只取消这些未检测站点的忽略，然后精确检测它们，不启动全量
+      const ids = ignoredUnknown.value.map(s => s.id)
+      for (const s of ignoredUnknown.value) {
+        if (s.checkIgnored) store.toggleCheckIgnored(s.id)
+      }
+      void store.recheckIds(ids)
+      return
+    }
+    case 'clean': {
+      const ids = store.data.sites.filter(s => !s.checkIgnored).map(s => s.id)
+      void store.recheckIds(ids)
+      return
+    }
+    default: return
+  }
+}
 
 function categoryName(s: Site) {
   return store.flatCategories.find(c => c.id === s.categoryId)?.name ?? '未分类'
@@ -82,6 +185,9 @@ function onAction(key: string, s: Site) {
       <n-button size="small" data-testid="health-recheck" :disabled="store.checking || !rows.length" @click="recheckRows">复检当前筛选</n-button>
       <n-button size="small" type="error" data-testid="health-cleanup" :disabled="!deadCount" @click="emit('dead-cleanup')">失效清理…</n-button>
       <span class="manage-summary">{{ abnormalCount }} 个异常 · {{ deadCount }} 个失效</span>
+      <span v-if="store.checking" class="manage-summary" data-testid="health-progress">
+        检测中 {{ store.progress.done }} / {{ store.progress.total }}
+      </span>
     </div>
     <div class="manage-table-wrap">
       <table class="manage-table" data-testid="health-table">
@@ -126,17 +232,27 @@ function onAction(key: string, s: Site) {
               </n-dropdown>
             </td>
           </tr>
-          <tr v-if="!rows.length"><td colspan="7" class="empty">
-            <EmptyState
-              :icon="ShieldCheck"
-              :title="uncheckedCount > 0 ? '还有站点未检测' : '没有异常站点'"
-              :hint="uncheckedCount > 0 ? `有 ${uncheckedCount} 个站点尚未检测，结果可能不完整` : '最近一次检测未发现失效、异常或访问受限'"
-            >
-              <n-button size="small" data-testid="health-check-empty" :disabled="store.checking" @click="checkAll">
-                {{ uncheckedCount > 0 ? '检测未检测站点' : '重新检测' }}
-              </n-button>
-            </EmptyState>
-          </td></tr>
+          <tr v-if="!rows.length" class="health-empty-row">
+            <td colspan="7" class="health-empty-cell" data-testid="health-empty-cell">
+              <EmptyState
+                :icon="emptyIcon"
+                :title="emptyTitle"
+                :hint="emptyHint"
+                data-testid="health-empty"
+              >
+                <n-button
+                  v-if="emptyActionLabel"
+                  size="small"
+                  :type="emptyScenario === 'empty-library' ? 'primary' : 'default'"
+                  :disabled="store.checking"
+                  :data-testid="'health-empty-' + emptyScenario"
+                  @click="runEmptyAction"
+                >
+                  {{ emptyActionLabel }}
+                </n-button>
+              </EmptyState>
+            </td>
+          </tr>
         </tbody>
       </table>
     </div>

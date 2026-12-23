@@ -692,7 +692,7 @@ onUnmounted(() => {
                 <button data-testid="btn-restore-backup" @click="modal = 'settings'">从设置恢复备份</button>
               </div>
             </div>
-            <ManageView v-else-if="manage" @back="closeManage" @dead-cleanup="deadCleanup = true" @settings="modal = 'settings'" @open="(s) => void store.openSites([s])" @edit="openEdit" />
+            <ManageView v-else-if="manage" @back="closeManage" @dead-cleanup="deadCleanup = true" @settings="modal = 'settings'" @open="(s) => void store.openSites([s])" @edit="openEdit" @add="openAdd" />
             <template v-else>
               <Sidebar @manage="openManage" @cleanup="deadCleanup = true" />
               <main class="content">
