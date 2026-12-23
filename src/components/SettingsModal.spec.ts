@@ -453,6 +453,7 @@ describe('SettingsModal', () => {
       showCategoryCounts: false, hideZeroCounts: false,
       autoTitle: false, clipboardPrompt: false, inheritCategory: false, duplicateWarning: false,
       recentSearch: false, singleDeleteUndo: false, batchConfirm: false,
+      quickAddEnabled: true, quickAddShortcut: 'Ctrl+Alt+Q',
     })
     localStorage.setItem(SIDEBAR_WIDTH_STORAGE_KEY, '300')
     tableLayout.hidden = ['note']
@@ -518,17 +519,24 @@ describe('SettingsModal', () => {
     await confirmReset()
     expect(store.settings).toMatchObject({ backupLimit: 10 })
     expect(store.data.sites.map(s => s.id)).toEqual(['keep-a', 'keep-b'])
+
+    await openTab('settings-tab-shortcuts')
+    byTestId('btn-reset-shortcuts').click()
+    await confirmReset()
+    expect(store.settings).toMatchObject({ quickAddEnabled: false, quickAddShortcut: 'Ctrl+Alt+N' })
+    expect(store.data.sites.map(s => s.id)).toEqual(['keep-a', 'keep-b'])
   })
 
   it('renders the settings framework with a left nav and independent content area', async () => {
     await mountModal()
     expect(document.body.querySelector('.settings-shell')).not.toBeNull()
-    expect(document.body.querySelectorAll('.settings-nav .settings-nav-btn')).toHaveLength(8)
+    expect(document.body.querySelectorAll('.settings-nav .settings-nav-btn')).toHaveLength(9)
     expect(byTestId('settings-tab-general').textContent).toContain('常规')
     expect(byTestId('settings-tab-theme').textContent).toContain('外观与主题')
     expect(byTestId('settings-tab-display').textContent).toContain('界面缩放')
     expect(byTestId('settings-tab-list').textContent).toContain('列表与显示')
     expect(byTestId('settings-tab-favorites').textContent).toContain('收藏与行为')
+    expect(byTestId('settings-tab-shortcuts').textContent).toContain('快捷键')
     await byTestId('settings-tab-display').click()
     await nextTick()
     expect(document.body.querySelector('[data-testid="settings-content"] .settings-pane')).not.toBeNull()
@@ -610,6 +618,28 @@ describe('SettingsModal', () => {
     expect(store.data.sites[0].checkIgnored).toBe(false)
   })
 
+  it('shows read-only shortcuts and validates the global quick-add shortcut', async () => {
+    const store = await mountModal()
+    await openTab('settings-tab-shortcuts')
+    expect(byTestId('shortcuts-pane').textContent).toContain('Ctrl+Shift+N')
+    expect(byTestId('shortcuts-pane').textContent).toContain('Ctrl+Enter')
+    const input = byTestId('settings-quick-add-shortcut').querySelector('input') as HTMLInputElement
+    input.value = 'Ctrl+N'
+    input.dispatchEvent(new Event('input'))
+    input.dispatchEvent(new Event('blur'))
+    await nextTick()
+    expect(byTestId('quick-add-error').textContent).toContain('单个添加')
+    expect(store.settings.quickAddShortcut).toBe('Ctrl+Alt+N')
+    input.value = 'Ctrl+Alt+Q'
+    input.dispatchEvent(new Event('input'))
+    input.dispatchEvent(new Event('blur'))
+    await nextTick()
+    expect(store.settings.quickAddShortcut).toBe('Ctrl+Alt+Q')
+    byTestId('settings-quick-add-enabled').click()
+    await nextTick()
+    expect(store.settings.quickAddEnabled).toBe(true)
+  })
+
   it('renders display zoom as n-slider with the current value', async () => {
     await mountModal()
     await openTab('settings-tab-display')
@@ -654,11 +684,13 @@ describe('SettingsModal', () => {
     expect(document.body.textContent).toContain('v0.2.1')
   })
 
-  it('lays out the about section as app info, update and diagnostics groups', async () => {
+  it('lays out the about section as app info, update, changelog and diagnostics', async () => {
     await mountAndOpenAbout()
     const titles = Array.from(document.body.querySelectorAll('.settings-pane .group-title'))
       .map(el => el.textContent?.trim())
-    expect(titles).toEqual(['应用信息', '更新', '诊断信息'])
+    expect(titles).toEqual(['应用信息', '更新', '更新日志'])
+    expect(document.body.querySelector('.app-icon')).not.toBeNull()
+    expect(document.body.querySelector('[data-testid="diagnostics"]')).not.toBeNull()
     expect(document.body.textContent).toContain('User Agent')
   })
 

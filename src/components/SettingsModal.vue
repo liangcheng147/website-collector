@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, shallowRef, computed, onMounted, onBeforeUnmount } from 'vue'
+import { ref, shallowRef, computed, onMounted, onBeforeUnmount, watch } from 'vue'
 import type { Component } from 'vue'
 import { getVersion } from '@tauri-apps/api/app'
 import {
@@ -15,6 +15,7 @@ import { CANCEL_FOCUS_DIALOG } from '../utils/confirm'
 import { resetTableLayout } from '../composables/useTableLayout'
 import { resetSidebarWidth } from '../composables/useSidebarResize'
 import { SEARCH_HISTORY_CLEARED_EVENT } from '../store/settings'
+import appIcon from '../../src-tauri/icons/128x128.png'
 import type { BackupInfo, CheckScope, Settings } from '../types'
 const emit = defineEmits(['close'])
 const store = useAppStore()
@@ -30,6 +31,7 @@ const SECTIONS = [
   { key: 'favorites', label: '收藏与行为', desc: '自动标题、剪贴板与保护' },
   { key: 'check', label: '检查', desc: '自动检查与检测策略' },
   { key: 'storage', label: '数据存储', desc: '数据目录、备份与访问记录' },
+  { key: 'shortcuts', label: '快捷键', desc: '应用内按键与全局快速收藏' },
   { key: 'about', label: '关于', desc: '版本、更新与诊断' },
 ] as const
 type SectionKey = typeof SECTIONS[number]['key']
@@ -158,6 +160,8 @@ function applySectionDefaults(key: Exclude<SectionKey, 'theme'>) {
   } else if (key === 'storage') {
     clearSliderDraft('backupLimit')
     void store.updateSettings({ backupLimit: 10, recordVisits: true })
+  } else if (key === 'shortcuts') {
+    void store.updateSettings({ quickAddEnabled: false, quickAddShortcut: 'Ctrl+Alt+N' })
   }
 }
 function resetSection() {
@@ -243,6 +247,43 @@ function clearSearchHistory() {
 const ignoredSites = computed(() => store.data.sites.filter(s => s.checkIgnored))
 function unignoreSite(id: string) {
   store.toggleCheckIgnored(id)
+}
+const quickAddEnabled = computed({
+  get: () => !!store.settings.quickAddEnabled,
+  set: (v: boolean) => { void store.updateSettings({ quickAddEnabled: v }) },
+})
+const quickAddDraft = ref(store.settings.quickAddShortcut ?? 'Ctrl+Alt+N')
+const quickAddError = ref('')
+watch(() => store.settings.quickAddShortcut, v => { quickAddDraft.value = v ?? 'Ctrl+Alt+N' })
+const RESERVED_SHORTCUTS: { keys: string; label: string }[] = [
+  { keys: 'Ctrl+N', label: '单个添加' },
+  { keys: 'Ctrl+Shift+N', label: '批量添加' },
+  { keys: 'Ctrl+F', label: '当前搜索' },
+  { keys: 'Ctrl+K', label: '命令面板' },
+  { keys: 'Ctrl+B', label: '侧栏' },
+  { keys: 'Ctrl+,', label: '设置' },
+]
+function shortcutKey(value: string): string {
+  return value.split('+').map(part => part.trim().toUpperCase()).filter(Boolean).sort().join('+')
+}
+function validateQuickAddShortcut(value: string): string {
+  const parts = value.split('+').map(part => part.trim()).filter(Boolean)
+  if (parts.length < 2) return '至少包含一个修饰键（Ctrl 或 Alt）和一个按键'
+  const upper = parts.map(part => part.toUpperCase())
+  if (!upper.includes('CTRL') && !upper.includes('ALT')) return '至少包含 Ctrl 或 Alt'
+  if (new Set(upper).size !== upper.length) return '修饰键或按键重复'
+  const key = upper[upper.length - 1]
+  if (!/^[A-Z0-9]$/.test(key) && !/^F([1-9]|1[0-2])$/.test(key) && key !== ',') return '按键格式不受支持'
+  const conflict = RESERVED_SHORTCUTS.find(item => shortcutKey(item.keys) === shortcutKey(value))
+  if (conflict) return `与「${conflict.label}」的 ${conflict.keys} 冲突`
+  return ''
+}
+function commitQuickAddShortcut() {
+  const value = quickAddDraft.value.trim()
+  const error = validateQuickAddShortcut(value)
+  quickAddError.value = error
+  if (error) return
+  void store.updateSettings({ quickAddShortcut: value })
 }
 type ListPreferenceKey = 'showSiteIcons' | 'simplifyUrl' | 'showStarColumn' | 'starFirst' | 'showCategoryCounts' | 'hideZeroCounts'
 function setListPreference(key: ListPreferenceKey, value: boolean) {
@@ -995,6 +1036,9 @@ function askRestore(b: BackupInfo) {
               />
               <n-text class="slider-value">{{ sliderValue('backupLimit', MAX_LOCAL_BACKUPS) }} 份</n-text>
             </div>
+            <div class="switch-row">
+              <n-button size="small" @click="clearVisits">清除访问记录</n-button>
+            </div>
             <div class="backup-actions">
               <n-button size="small" type="primary" :loading="backupBusy" data-testid="btn-create-backup" @click="makeBackup">立即备份</n-button>
               <n-button
@@ -1032,17 +1076,91 @@ function askRestore(b: BackupInfo) {
         </n-space>
       </div>
 
+      <!-- 快捷键 -->
+      <div v-if="section === 'shortcuts'" class="settings-pane" data-testid="shortcuts-pane">
+        <n-space vertical :size="16">
+          <div class="settings-group">
+            <n-text class="group-title" depth="1">应用内快捷键</n-text>
+            <n-text class="group-hint" depth="3">以下按键为只读说明，已接到真实行为；输入框内保留原生编辑，输入法组合期间不触发。</n-text>
+            <div class="shortcut-groups">
+              <div class="shortcut-group">
+                <b>全局</b>
+                <div class="shortcut-row"><span>单个添加</span><kbd>Ctrl+N</kbd></div>
+                <div class="shortcut-row"><span>批量添加</span><kbd>Ctrl+Shift+N</kbd></div>
+                <div class="shortcut-row"><span>当前搜索</span><kbd>Ctrl+F</kbd></div>
+                <div class="shortcut-row"><span>命令面板</span><kbd>Ctrl+K</kbd></div>
+                <div class="shortcut-row"><span>侧栏</span><kbd>Ctrl+B</kbd></div>
+                <div class="shortcut-row"><span>设置</span><kbd>Ctrl+,</kbd></div>
+              </div>
+              <div class="shortcut-group">
+                <b>列表</b>
+                <div class="shortcut-row"><span>打开</span><kbd>Enter</kbd></div>
+                <div class="shortcut-row"><span>编辑</span><kbd>F2</kbd></div>
+                <div class="shortcut-row"><span>复制网址</span><kbd>Ctrl+C</kbd></div>
+                <div class="shortcut-row"><span>全选可见</span><kbd>Ctrl+A</kbd></div>
+                <div class="shortcut-row"><span>删除</span><kbd>Delete</kbd></div>
+                <div class="shortcut-row"><span>撤销</span><kbd>Ctrl+Z</kbd></div>
+              </div>
+              <div class="shortcut-group">
+                <b>弹窗</b>
+                <div class="shortcut-row"><span>保存</span><kbd>Ctrl+Enter</kbd></div>
+                <div class="shortcut-row"><span>逐层关闭</span><kbd>Esc</kbd></div>
+              </div>
+            </div>
+          </div>
+          <div class="settings-group">
+            <n-text class="group-title" depth="1">全局快速收藏</n-text>
+            <n-text class="group-hint" depth="3">仅此快捷键支持自定义和冲突检测；桌面功能启用后生效，当前保存偏好。</n-text>
+            <div class="setting-row">
+              <div class="setting-copy">
+                <n-text class="group-title" depth="1">启用全局快速收藏</n-text>
+                <n-text class="group-hint" depth="3">从桌面直接打开快速收藏；默认关闭。</n-text>
+              </div>
+              <div class="setting-control">
+                <div class="switch-row">
+                  <n-switch v-model:value="quickAddEnabled" data-testid="settings-quick-add-enabled" />
+                  <span>启用</span>
+                </div>
+              </div>
+            </div>
+            <div class="setting-row">
+              <div class="setting-copy">
+                <n-text class="group-title" depth="1">快捷键</n-text>
+                <n-text class="group-hint" depth="3">建议使用 Ctrl+Alt+N；需包含 Ctrl 或 Alt，不能与应用内快捷键冲突。</n-text>
+              </div>
+              <div class="setting-control">
+                <n-input
+                  v-model:value="quickAddDraft"
+                  data-testid="settings-quick-add-shortcut"
+                  placeholder="Ctrl+Alt+N"
+                  @blur="commitQuickAddShortcut"
+                  @keyup.enter="commitQuickAddShortcut"
+                />
+                <n-text v-if="quickAddError" type="error" class="group-hint" data-testid="quick-add-error">{{ quickAddError }}</n-text>
+                <n-text v-else class="group-hint" depth="3">当前：{{ store.settings.quickAddShortcut ?? 'Ctrl+Alt+N' }}</n-text>
+              </div>
+            </div>
+          </div>
+          <div class="section-reset-row">
+            <n-button size="small" quaternary data-testid="btn-reset-shortcuts" @click="resetSection">恢复本页默认值</n-button>
+          </div>
+        </n-space>
+      </div>
+
       <!-- 关于 -->
       <div v-if="section === 'about'" class="settings-pane">
         <n-space vertical :size="16">
           <div class="settings-group">
             <n-text class="group-title" depth="1">应用信息</n-text>
             <div class="app-head">
-              <span class="app-name">{{ APP_NAME }}</span> <span class="app-version">v{{ appVersion }}</span>
+              <img class="app-icon" :src="appIcon" alt="" width="40" height="40" />
+              <div>
+                <span class="app-name">{{ APP_NAME }}</span> <span class="app-version">v{{ appVersion }}</span>
+                <n-text class="group-hint" depth="3">本地优先的网站收藏与可用性检测桌面应用</n-text>
+              </div>
             </div>
-            <n-text class="group-hint" depth="3">本地优先的网站收藏与可用性检测桌面应用</n-text>
             <div class="link-row">
-              <n-button size="small" quaternary @click="openExternal(REPO_URL)">GitHub 仓库</n-button>
+              <n-button size="small" quaternary @click="openExternal(REPO_URL)">项目主页</n-button>
               <n-button size="small" quaternary @click="openExternal(ISSUES_URL)">问题反馈</n-button>
               <n-button size="small" quaternary @click="openExternal(RELEASES_URL)">发布页</n-button>
             </div>
@@ -1051,7 +1169,8 @@ function askRestore(b: BackupInfo) {
           <div class="settings-group">
             <n-text class="group-title" depth="1">更新</n-text>
             <n-button type="primary" :disabled="updateState === 'checking' || updateState === 'downloading'" @click="checkNow">检查更新</n-button>
-            <n-text v-if="updateState === 'checking'" class="group-hint" depth="3">检查中…</n-text>
+            <n-text v-if="updateState === 'idle'" class="group-hint" depth="3">尚未检查更新。</n-text>
+            <n-text v-else-if="updateState === 'checking'" class="group-hint" depth="3">检查中…</n-text>
             <n-text v-else-if="updateState === 'none'" class="group-hint" depth="3">{{ updateMsg }}</n-text>
             <template v-else-if="updateState === 'available' && updateInfo">
               <n-text>发现新版本 v{{ updateInfo.version }}</n-text>
@@ -1072,14 +1191,19 @@ function askRestore(b: BackupInfo) {
             <n-text v-else-if="updateState === 'error'" class="group-hint" depth="3">{{ updateMsg }}</n-text>
           </div>
           <div class="settings-group">
-            <n-text class="group-title" depth="1">诊断信息</n-text>
+            <n-text class="group-title" depth="1">更新日志</n-text>
+            <n-text v-if="updateInfo?.body" class="group-hint pre-wrap" depth="3">{{ updateInfo.body }}</n-text>
+            <n-text v-else class="group-hint" depth="3">检查更新后显示版本说明；当前没有可展示的更新日志。</n-text>
+          </div>
+          <details class="settings-group diagnostics" data-testid="diagnostics">
+            <summary>诊断信息</summary>
             <n-text class="diag-label" depth="3">User Agent</n-text>
             <n-text class="group-hint diag-value" depth="3">{{ userAgent }}</n-text>
             <div class="diag-actions">
               <n-button size="small" secondary @click="copyDiagnostics">复制诊断信息</n-button>
               <n-text v-if="copyHint" class="group-hint" depth="3">{{ copyHint }}</n-text>
             </div>
-          </div>
+          </details>
         </n-space>
       </div>
       </div>
@@ -1166,6 +1290,13 @@ function askRestore(b: BackupInfo) {
 .ignored-row { display: flex; align-items: center; gap: 8px; min-width: 0; font-size: 12px; }
 .ignored-name { flex: none; max-width: 140px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ignored-url { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-2); }
+.shortcut-groups { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.shortcut-group { display: flex; flex-direction: column; gap: 6px; font-size: 12px; }
+.shortcut-group b { color: var(--text); }
+.shortcut-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; color: var(--text-2); }
+.shortcut-row kbd { flex: none; padding: 1px 5px; border: 1px solid var(--border); border-radius: var(--radius-control); background: var(--hover); color: var(--text); font: 11px/1.5 var(--font-mono, monospace); }
+.app-icon { width: 40px; height: 40px; border-radius: var(--radius-control); object-fit: contain; }
+.diagnostics > summary { cursor: pointer; color: var(--text); font-weight: 600; margin-bottom: 8px; }
 .settings-group > .n-input { width: 100%; }
 .path-row { display: flex; gap: 8px; align-items: center; width: 100%; }
 .path-row .n-input { flex: 1; min-width: 0; width: auto; }

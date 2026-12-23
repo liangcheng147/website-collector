@@ -37,6 +37,8 @@ pub struct Settings {
     #[serde(default = "default_true")] pub single_delete_undo: bool,
     #[serde(default = "default_true")] pub batch_confirm: bool,
     #[serde(default = "default_history_limit")] pub check_history_limit: u32,
+    #[serde(default)] pub quick_add_enabled: bool,
+    #[serde(default = "default_quick_add_shortcut")] pub quick_add_shortcut: String,
     #[serde(default = "backup_limit")] pub backup_limit: usize,
     #[serde(default = "default_true")] pub record_visits: bool,
     #[serde(default)] pub stale_only: bool,
@@ -59,6 +61,7 @@ fn default_check_scope() -> String { "all".into() }
 fn default_retry_count() -> u32 { 1 }
 fn default_concurrency() -> u32 { 3 }
 fn default_history_limit() -> u32 { 5 }
+fn default_quick_add_shortcut() -> String { "Ctrl+Alt+N".into() }
 
 impl Settings {
     pub fn defaults() -> Self {
@@ -86,6 +89,8 @@ impl Settings {
             single_delete_undo: true,
             batch_confirm: true,
             check_history_limit: default_history_limit(),
+            quick_add_enabled: false,
+            quick_add_shortcut: default_quick_add_shortcut(),
             backup_limit: backup_limit(), record_visits: true, stale_only: false,
             auto_check: false,
             check_interval: 0,
@@ -142,6 +147,11 @@ fn normalize_history_limit(value: u32) -> u32 {
     value.clamp(1, 20)
 }
 
+fn normalize_quick_add_shortcut(value: &str) -> String {
+    let trimmed = value.trim();
+    if trimmed.is_empty() { default_quick_add_shortcut() } else { trimmed.to_string() }
+}
+
 pub fn load_settings(data_dir: &Path) -> Settings {
     let path = settings_file_path(data_dir);
     if !path.exists() { return Settings::defaults(); }
@@ -151,6 +161,7 @@ pub fn load_settings(data_dir: &Path) -> Settings {
                 parsed.palette = normalize_palette(&parsed.palette);
                 parsed.check_scope = normalize_check_scope(&parsed.check_scope);
                 parsed.check_history_limit = normalize_history_limit(parsed.check_history_limit);
+                parsed.quick_add_shortcut = normalize_quick_add_shortcut(&parsed.quick_add_shortcut);
                 normalize_view(&mut parsed.last_view);
                 parsed
             }
@@ -170,6 +181,7 @@ pub fn save_settings(data_dir: &Path, s: &Settings) -> Result<(), String> {
     normalized.palette = normalize_palette(&normalized.palette);
     normalized.check_scope = normalize_check_scope(&normalized.check_scope);
     normalized.check_history_limit = normalize_history_limit(normalized.check_history_limit);
+    normalized.quick_add_shortcut = normalize_quick_add_shortcut(&normalized.quick_add_shortcut);
     normalize_view(&mut normalized.last_view);
     let json = serde_json::to_string_pretty(&normalized).map_err(|e| e.to_string())?;
     fs::write(&path, json).map_err(|e| e.to_string())
@@ -479,6 +491,29 @@ mod tests {
         assert!(!loaded.single_delete_undo);
         assert!(!loaded.batch_confirm);
         assert_eq!(loaded.check_history_limit, 20);
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn missing_quick_add_prefs_use_defaults() {
+        let d = tmp_dir("quick_add_missing");
+        fs::write(settings_file_path(&d), r#"{"theme":"dark","zoom":110}"#).unwrap();
+        let s = load_settings(&d);
+        assert!(!s.quick_add_enabled);
+        assert_eq!(s.quick_add_shortcut, "Ctrl+Alt+N");
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn quick_add_prefs_roundtrip_and_trim() {
+        let d = tmp_dir("quick_add_roundtrip");
+        let mut s = Settings::defaults();
+        s.quick_add_enabled = true;
+        s.quick_add_shortcut = "  Ctrl+Alt+Q  ".into();
+        save_settings(&d, &s).unwrap();
+        let loaded = load_settings(&d);
+        assert!(loaded.quick_add_enabled);
+        assert_eq!(loaded.quick_add_shortcut, "Ctrl+Alt+Q");
         let _ = fs::remove_dir_all(&d);
     }
 

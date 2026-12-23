@@ -88,6 +88,9 @@ export interface Settings {
   batchConfirm?: boolean
   /** 每站保留的最近检测轮数（默认 5）。 */
   checkHistoryLimit?: number
+  /** 全局快速收藏快捷键；桌面功能启用后生效。 */
+  quickAddEnabled?: boolean
+  quickAddShortcut?: string
   backupLimit?: number
   recordVisits?: boolean
   staleOnly?: boolean

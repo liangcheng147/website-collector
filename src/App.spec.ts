@@ -83,6 +83,20 @@ describe('App 全局命令面板快捷键', () => {
     expect(document.body.querySelector('[data-testid="command-palette"]')).toBeTruthy()
   })
 
+  it('Ctrl+N 打开单个添加，Ctrl+Shift+N 打开批量添加', async () => {
+    await mountApp()
+    pressKey('n', { ctrlKey: true })
+    await nextTick()
+    expect(document.body.querySelector('[data-testid="modal-add-edit"]')).toBeTruthy()
+    expect(document.body.querySelector('[data-testid="batch-input"]')).toBeNull()
+    pressKey('Escape')
+    await nextTick()
+    pressKey('n', { ctrlKey: true, shiftKey: true })
+    await nextTick()
+    expect(document.body.querySelector('[data-testid="modal-add-edit"]')).toBeTruthy()
+    expect(document.body.querySelector('[data-testid="batch-input"]')).toBeTruthy()
+  })
+
   it('焦点在输入框内时 Ctrl+K 仍打开命令面板', async () => {
     await mountApp()
     const input = document.createElement('input')

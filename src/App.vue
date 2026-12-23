@@ -469,16 +469,32 @@ function onKey(e: KeyboardEvent) {
 }
 function onGlobalKey(e: KeyboardEvent) {
   if (loading.value || store.loadError || modal.value === 'import') return
+  if (e.isComposing || e.keyCode === 229) return
+  const target = e.target as HTMLElement | null
+  const editable = !!target?.closest?.('input,textarea,select,[contenteditable=true]')
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'b' && !e.isComposing) {
     e.preventDefault()
     store.toggleSidebarFold()
     return
   }
   if ((e.ctrlKey || e.metaKey) && !modal.value && !paletteOpen.value && !document.querySelector('.n-modal')) {
-    if (e.key.toLowerCase() === 'n') { e.preventDefault(); openAdd(); return }
-    if (!manage.value && e.key.toLowerCase() === 'f') {
+    if (e.key.toLowerCase() === 'n' && !editable) {
       e.preventDefault()
-      document.querySelector<HTMLInputElement>('[data-testid="search-input"] input')?.focus()
+      if (e.shiftKey) openAdd({ batch: true })
+      else openAdd()
+      return
+    }
+    if (e.key.toLowerCase() === 'f') {
+      e.preventDefault()
+      const search = manage.value
+        ? document.querySelector<HTMLInputElement>('[data-testid="manage-search"] input')
+        : document.querySelector<HTMLInputElement>('[data-testid="search-input"] input')
+      search?.focus()
+      return
+    }
+    if ((e.key === ',' || e.code === 'Comma') && !editable) {
+      e.preventDefault()
+      modal.value = 'settings'
       return
     }
   }

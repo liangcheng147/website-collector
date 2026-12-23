@@ -269,7 +269,7 @@ describe('app store', () => {
     const s = useAppStore()
     await s.updateSettings({ zoom: 150 })
     expect(s.settings.zoom).toBe(150)
-    expect(api.setSettings).toHaveBeenCalledWith({ theme: 'system', palette: 'graphite', zoom: 150, sidebarCollapsed: [], collapsedCategories: [], autoCheckUpdate: true, autoFetchFavicon: true, restoreLastView: true, lastView: { kind: 'all' }, showSiteIcons: true, simplifyUrl: true, showStarColumn: true, starFirst: true, showCategoryCounts: true, hideZeroCounts: true, autoTitle: true, clipboardPrompt: true, inheritCategory: true, duplicateWarning: true, recentSearch: true, singleDeleteUndo: true, batchConfirm: true, checkHistoryLimit: 5, autoCheck: false, checkInterval: 0, checkScope: 'all', retryCount: 1, concurrency: 3 })
+    expect(api.setSettings).toHaveBeenCalledWith({ theme: 'system', palette: 'graphite', zoom: 150, sidebarCollapsed: [], collapsedCategories: [], autoCheckUpdate: true, autoFetchFavicon: true, restoreLastView: true, lastView: { kind: 'all' }, showSiteIcons: true, simplifyUrl: true, showStarColumn: true, starFirst: true, showCategoryCounts: true, hideZeroCounts: true, autoTitle: true, clipboardPrompt: true, inheritCategory: true, duplicateWarning: true, recentSearch: true, singleDeleteUndo: true, batchConfirm: true, checkHistoryLimit: 5, quickAddEnabled: false, quickAddShortcut: 'Ctrl+Alt+N', autoCheck: false, checkInterval: 0, checkScope: 'all', retryCount: 1, concurrency: 3 })
   })
 
   it('starFirst controls the default starred priority and rememberView persists the current view', async () => {
@@ -291,7 +291,7 @@ describe('app store', () => {
     const s = useAppStore()
     await s.init()
     // 旧色板 ID 在加载时映射到当前主题
-    expect(s.settings).toEqual({ theme: 'dark', palette: 'graphite', zoom: 130, sidebarCollapsed: [], collapsedCategories: [], autoCheckUpdate: true, autoFetchFavicon: false, restoreLastView: true, lastView: { kind: 'all' }, showSiteIcons: true, simplifyUrl: true, showStarColumn: true, starFirst: true, showCategoryCounts: true, hideZeroCounts: true, autoTitle: true, clipboardPrompt: true, inheritCategory: true, duplicateWarning: true, recentSearch: true, singleDeleteUndo: true, batchConfirm: true, checkHistoryLimit: 5, autoCheck: true, checkInterval: 15, checkScope: 'category', retryCount: 2, concurrency: 6 })
+    expect(s.settings).toEqual({ theme: 'dark', palette: 'graphite', zoom: 130, sidebarCollapsed: [], collapsedCategories: [], autoCheckUpdate: true, autoFetchFavicon: false, restoreLastView: true, lastView: { kind: 'all' }, showSiteIcons: true, simplifyUrl: true, showStarColumn: true, starFirst: true, showCategoryCounts: true, hideZeroCounts: true, autoTitle: true, clipboardPrompt: true, inheritCategory: true, duplicateWarning: true, recentSearch: true, singleDeleteUndo: true, batchConfirm: true, checkHistoryLimit: 5, quickAddEnabled: false, quickAddShortcut: 'Ctrl+Alt+N', autoCheck: true, checkInterval: 15, checkScope: 'category', retryCount: 2, concurrency: 6 })
   })
 
   it('init keeps defaults when getSettings omits collapsedCategories', async () => {
