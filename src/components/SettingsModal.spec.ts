@@ -611,13 +611,17 @@ describe('SettingsModal', () => {
     expect(document.body.querySelectorAll('.settings-nav .settings-nav-btn')).toHaveLength(10)
     expect(byTestId('settings-tab-general').textContent).toContain('常规')
     expect(byTestId('settings-tab-theme').textContent).toContain('外观与主题')
-    expect(byTestId('settings-tab-display').textContent).toContain('界面缩放')
+    expect(byTestId('settings-tab-display').textContent).toContain('显示')
     expect(byTestId('settings-tab-list').textContent).toContain('列表与显示')
     expect(byTestId('settings-tab-favorites').textContent).toContain('收藏与行为')
     expect(byTestId('settings-tab-shortcuts').textContent).toContain('快捷键')
     await byTestId('settings-tab-display').click()
     await nextTick()
     expect(document.body.querySelector('[data-testid="settings-content"] .settings-pane')).not.toBeNull()
+    // 导航只保留图标 + 单行名称，说明移到右侧标题下
+    expect(document.body.querySelector('.settings-nav-desc')).toBeNull()
+    expect(document.body.querySelector('.settings-pane-title')?.textContent).toContain('显示')
+    expect(document.body.querySelector('.settings-pane-desc')?.textContent).toContain('界面缩放')
   })
 
   it('renders general window and update preferences and persists toggles', async () => {

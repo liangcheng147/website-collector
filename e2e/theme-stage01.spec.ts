@@ -721,7 +721,7 @@ test.describe('Stage 01 themes', () => {
     })
     expect(settingsMetrics.modalWidth).toBeLessThanOrEqual(settingsMetrics.viewportWidth * 0.92 + 1)
     expect(settingsMetrics.modalHeight).toBeLessThanOrEqual(settingsMetrics.viewportHeight * 0.9 + 1)
-    expect(Math.abs(settingsMetrics.navWidth - 160)).toBeLessThanOrEqual(1)
+    expect(Math.abs(settingsMetrics.navWidth - 168)).toBeLessThanOrEqual(1)
     expect(settingsMetrics.scrollable).toBe(true)
     expect(settingsMetrics.scrollTop).toBeGreaterThan(0)
     await screenshot(page, 'viewport-900x600-settings-scroll')

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, shallowRef, computed, onMounted, onBeforeUnmount, watch } from 'vue'
+import { ref, shallowRef, computed, nextTick, onMounted, onBeforeUnmount, watch } from 'vue'
 import type { Component } from 'vue'
 import { getVersion } from '@tauri-apps/api/app'
 import {
@@ -7,7 +7,7 @@ import {
   NInput, NText, NSpace, NAlert, useDialog,
   NRadioGroup, NRadioButton,
 } from 'naive-ui'
-import { CircleCheck, Monitor, Moon, Sun } from 'lucide-vue-next'
+import { CircleCheck, Monitor, Moon, Sun, Settings2, Palette as PaletteIcon, Eye, List, Star, RefreshCw, Database, Wrench, Keyboard, Info } from 'lucide-vue-next'
 import * as api from '../api'
 import * as updater from '../updater'
 import { PALETTES, resolveTheme, type Palette } from '../theme'
@@ -27,19 +27,21 @@ const dialog = useDialog()
 const filePath = ref('')
 const msg = ref('')
 const section = ref('theme')
+const navEl = ref<HTMLElement | null>(null)
 const SECTIONS = [
-  { key: 'general', label: '常规', desc: '窗口记忆、浏览位置与更新' },
-  { key: 'theme', label: '外观与主题', desc: '主题、显示模式与预览' },
-  { key: 'display', label: '显示', desc: '界面缩放与站点图标' },
-  { key: 'list', label: '列表与显示', desc: '列表偏好、标签与布局' },
-  { key: 'favorites', label: '收藏与行为', desc: '自动标题、剪贴板与保护' },
-  { key: 'check', label: '检查', desc: '自动检查与检测策略' },
-  { key: 'storage', label: '数据存储', desc: '数据目录、备份与访问记录' },
-  { key: 'maintenance', label: '维护与修复', desc: '完整性检查、图标与历史清理' },
-  { key: 'shortcuts', label: '快捷键', desc: '应用内按键与全局快速收藏' },
-  { key: 'about', label: '关于', desc: '版本、更新与诊断' },
+  { key: 'general', label: '常规', desc: '窗口记忆、浏览位置与更新', icon: Settings2 },
+  { key: 'theme', label: '外观与主题', desc: '主题、显示模式与预览', icon: PaletteIcon },
+  { key: 'display', label: '显示', desc: '界面缩放与站点图标', icon: Eye },
+  { key: 'list', label: '列表与显示', desc: '列表偏好、标签与布局', icon: List },
+  { key: 'favorites', label: '收藏与行为', desc: '自动标题、剪贴板与保护', icon: Star },
+  { key: 'check', label: '检查', desc: '自动检查与检测策略', icon: RefreshCw },
+  { key: 'storage', label: '数据存储', desc: '数据目录、备份与访问记录', icon: Database },
+  { key: 'maintenance', label: '维护与修复', desc: '完整性检查、图标与历史清理', icon: Wrench },
+  { key: 'shortcuts', label: '快捷键', desc: '应用内按键与全局快速收藏', icon: Keyboard },
+  { key: 'about', label: '关于', desc: '版本、更新与诊断', icon: Info },
 ] as const
 type SectionKey = typeof SECTIONS[number]['key']
+const currentSection = computed(() => SECTIONS.find(item => item.key === section.value) ?? SECTIONS[0])
 type SliderKey = 'zoom' | 'checkInterval' | 'retryCount' | 'concurrency' | 'backupLimit' | 'checkHistoryLimit'
 const sliderDrafts = ref<Partial<Record<SliderKey, number>>>({})
 function sliderValue(key: SliderKey, fallback: number): number {
@@ -300,6 +302,12 @@ async function setAutoStart(value: boolean) {
 const quickAddDraft = ref(store.settings.quickAddShortcut ?? 'Ctrl+Alt+N')
 const quickAddError = ref('')
 watch(() => store.settings.quickAddShortcut, v => { quickAddDraft.value = v ?? 'Ctrl+Alt+N' })
+// 键盘切换后保证当前项在左栏可视区内（只做纵向滚动，不产生横向滚动）
+watch(section, async () => {
+  await nextTick()
+  navEl.value?.querySelector<HTMLElement>('[aria-current="page"]')
+    ?.scrollIntoView({ block: 'nearest' })
+})
 const RESERVED_SHORTCUTS: { keys: string; label: string }[] = [
   { keys: 'Ctrl+N', label: '单个添加' },
   { keys: 'Ctrl+Shift+N', label: '批量添加' },
@@ -732,7 +740,7 @@ function askRestore(b: BackupInfo) {
     @update:show="closeModal"
   >
     <div class="settings-shell">
-      <nav class="settings-nav" aria-label="设置分区">
+      <nav ref="navEl" class="settings-nav" aria-label="设置分区">
         <button
           v-for="item in SECTIONS"
           :key="item.key"
@@ -741,13 +749,18 @@ function askRestore(b: BackupInfo) {
           :class="{ active: section === item.key }"
           :aria-current="section === item.key ? 'page' : undefined"
           :data-testid="'settings-tab-' + item.key"
+          :title="item.label"
           @click="section = item.key"
         >
+          <component :is="item.icon" :size="17" aria-hidden="true" />
           <span class="settings-nav-name">{{ item.label }}</span>
-          <span class="settings-nav-desc">{{ item.desc }}</span>
         </button>
       </nav>
       <div class="settings-content" data-testid="settings-content">
+        <header class="settings-pane-head">
+          <h2 class="settings-pane-title">{{ currentSection.label }}</h2>
+          <p class="settings-pane-desc">{{ currentSection.desc }}</p>
+        </header>
       <!-- 常规 -->
         <div v-if="section === 'general'" class="settings-pane" data-testid="general-pane">
           <n-space vertical :size="16">
@@ -955,7 +968,7 @@ function askRestore(b: BackupInfo) {
         </div>
 
       <!-- 显示 -->
-      <div v-if="section === 'display'" class="settings-pane">
+      <div v-if="section === 'display'" class="settings-pane" data-testid="display-pane">
         <n-space vertical :size="16">
           <div class="settings-group">
             <div class="setting-row">
@@ -1207,7 +1220,7 @@ function askRestore(b: BackupInfo) {
       </div>
 
       <!-- 检查 -->
-      <div v-if="section === 'check'" class="settings-pane">
+      <div v-if="section === 'check'" class="settings-pane" data-testid="check-pane">
         <n-space vertical :size="16">
           <div class="settings-group">
             <div class="setting-row">
@@ -1355,7 +1368,7 @@ function askRestore(b: BackupInfo) {
       </div>
 
       <!-- 数据存储 -->
-      <div v-if="section === 'storage'" class="settings-pane">
+      <div v-if="section === 'storage'" class="settings-pane" data-testid="storage-pane">
         <n-space vertical :size="16">
           <div class="settings-group">
             <n-text class="group-title" depth="1">数据文件</n-text>
@@ -1614,7 +1627,7 @@ function askRestore(b: BackupInfo) {
       </div>
 
       <!-- 关于 -->
-      <div v-if="section === 'about'" class="settings-pane">
+      <div v-if="section === 'about'" class="settings-pane" data-testid="about-pane">
         <n-space vertical :size="16">
           <div class="settings-group">
             <n-text class="group-title" depth="1">应用信息</n-text>
@@ -1683,33 +1696,39 @@ function askRestore(b: BackupInfo) {
 <style scoped>
 .settings-shell {
   display: grid;
-  grid-template-columns: 160px minmax(0, 1fr);
+  grid-template-columns: 168px minmax(0, 1fr);
   height: 100%;
   min-height: 0;
 }
 .settings-nav {
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  padding: 12px 8px;
+  gap: 4px;
+  padding: 12px;
   border-right: 1px solid var(--border);
   overflow-y: auto;
+  overflow-x: hidden;
   min-height: 0;
 }
+/* 局部覆盖全局 button 的 32px 高度，并禁止 flex 压缩导致文字裁切 */
 .settings-nav-btn {
+  flex: none;
   display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  gap: 3px;
+  align-items: center;
+  gap: 9px;
+  height: 40px;
+  min-height: 40px;
   width: 100%;
   border: none;
   background: transparent;
   color: var(--text-2);
   text-align: left;
-  padding: 9px 10px;
+  padding: 0 12px;
   border-radius: var(--radius-control);
   cursor: pointer;
+  white-space: nowrap;
 }
+.settings-nav-btn svg { flex: none; }
 .settings-nav-btn:hover { background: var(--hover); color: var(--text); }
 .settings-nav-btn.active {
   background: var(--hover);
@@ -1717,8 +1736,17 @@ function askRestore(b: BackupInfo) {
   box-shadow: inset 2px 0 0 var(--primary);
 }
 .settings-nav-btn:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; }
-.settings-nav-name { font-size: 13px; font-weight: 600; line-height: 1.3; }
-.settings-nav-desc { font-size: 11px; line-height: 1.35; color: var(--text-2); }
+.settings-nav-name {
+  min-width: 0;
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1.2;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.settings-pane-head { margin-bottom: 16px; }
+.settings-pane-title { margin: 0; font-size: 16px; font-weight: 600; color: var(--text); }
+.settings-pane-desc { margin: 4px 0 0; font-size: 12px; line-height: 1.5; color: var(--text-2); }
 .settings-content {
   min-width: 0;
   min-height: 0;
