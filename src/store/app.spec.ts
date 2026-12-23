@@ -490,6 +490,51 @@ describe('app store', () => {
     expect(s.data.tags).toEqual(['新标签'])
   })
 
+  it('applyExternalChange does not discard unsaved edits', async () => {
+    const s = useAppStore()
+    s.data = baseData
+    s.revision = 5
+    s.savedRevision = 3
+    await s.applyExternalChange()
+    expect(api.loadData).not.toHaveBeenCalled()
+    expect(s.flashMsg).toContain('未保存修改')
+  })
+
+  it('applyExternalChange queues refresh while saving', async () => {
+    const s = useAppStore()
+    s.data = baseData
+    s.saving = true
+    await s.applyExternalChange()
+    expect(s.pendingRefresh).toBe(true)
+    expect(api.loadData).not.toHaveBeenCalled()
+  })
+
+  it('applyExternalChange does not refresh after a save failure', async () => {
+    const s = useAppStore()
+    s.data = baseData
+    s.saveError = 'disk'
+    await s.applyExternalChange()
+    expect(api.loadData).not.toHaveBeenCalled()
+    expect(s.flashMsg).toContain('保存失败')
+  })
+
+  it('applyExternalChange refreshes when local state is clean', async () => {
+    const s = useAppStore()
+    s.data = baseData
+    s.revision = 3
+    s.savedRevision = 3
+    await s.applyExternalChange()
+    expect(api.loadData).toHaveBeenCalled()
+  })
+
+  it('persist records the saved revision', async () => {
+    const s = useAppStore()
+    s.data = baseData
+    await s.persist()
+    expect(s.savedRevision).toBe(s.revision)
+    expect(s.dirty).toBe(false)
+  })
+
   it('replaceDataFromBackup clears stamp and bumps generation', () => {
     const s = useAppStore()
     s.data = baseData

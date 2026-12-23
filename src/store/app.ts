@@ -184,6 +184,8 @@ export const useAppStore = defineStore('app', {
       return n
     },
     deadCount(state) { return state.data.sites.filter(s => s.status === 'dead').length },
+    /** 有未保存修改：编辑后 revision 自增，成功写入后才同步 savedRevision */
+    dirty(state): boolean { return state.revision !== state.savedRevision },
     uncategorizedCount(state) { return state.data.sites.filter(s => !s.categoryId).length },
     lastCheckTime(state) {
       const times = state.data.sites.map(s => s.lastCheck).filter(Boolean) as string[]
@@ -350,8 +352,10 @@ export const useAppStore = defineStore('app', {
      */
     async runInit() {
       this.bootWarnings = []
+      // 优先用原子快照：库内容与指纹来自同一次读取，避免分别读取的竞态
+      const snapshot = 'readSnapshot' in api ? await api.readSnapshot().catch(() => null) : null
       const [dataResult, locationResult, settingsResult] = await Promise.allSettled([
-        api.loadData(),
+        snapshot ? Promise.resolve(snapshot.data) : api.loadData(),
         api.getDataLocation(),
         api.getSettings(),
       ])
@@ -367,7 +371,10 @@ export const useAppStore = defineStore('app', {
         }
         this.loadError = ''
         this.dataReady = true
-        if ('getDataStamp' in api) {
+        this.savedRevision = this.revision
+        if (snapshot) {
+          this.libraryStamp = snapshot.stamp
+        } else if ('getDataStamp' in api) {
           this.libraryStamp = await api.getDataStamp().catch(() => null)
         }
       } else {
@@ -402,8 +409,31 @@ export const useAppStore = defineStore('app', {
     },
     async persist() {
       if (this.loadError) return
-      this.revision++
+      const target = this.revision + 1
+      this.revision = target
       await writeLatest(this)
+      if (!this.saveError && this.revision === target) this.savedRevision = target
+      if (this.pendingRefresh && !this.saving && !this.saveError && !this.dirty) {
+        this.pendingRefresh = false
+        await this.init()
+      }
+    },
+    /**
+     * 其他窗口改了库：写入中先排队，保存失败或本地有未保存修改时提示冲突，
+     * 绝不静默用外部数据覆盖用户编辑。
+     */
+    async applyExternalChange() {
+      if (this.migrating) return
+      if (this.saving) { this.pendingRefresh = true; return }
+      if (this.saveError) {
+        this.flash('其他窗口修改了数据，但当前保存失败，已保留本地修改', 8000, 'warning')
+        return
+      }
+      if (this.dirty) {
+        this.flash('其他窗口修改了数据，当前有未保存修改，请先保存或重新加载', 8000, 'warning')
+        return
+      }
+      await this.init()
     },
     /**
      * 用备份返回的数据整体替换内存快照，并收敛所有引用旧数据的状态：
@@ -422,6 +452,8 @@ export const useAppStore = defineStore('app', {
       this.libraryId++
       this.libraryStamp = stamp ?? null
       this.revision++
+      // Rust 已落盘，替换后的内存快照即为已保存状态
+      this.savedRevision = this.revision
       this.undo = null
       this.undoData = null
       this.loadError = ''

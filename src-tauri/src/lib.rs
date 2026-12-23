@@ -75,6 +75,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             greet,
             commands::get_data_dir,
+            commands::read_snapshot,
             commands::get_data_location,
             commands::reconnect_data_dir,
             commands::resolve_data_dir,

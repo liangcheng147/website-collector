@@ -584,7 +584,7 @@ onMounted(async () => {
     unlistenTray = await listen('tray-action', (event) => onTrayAction(event.payload))
   } catch { /* 浏览器或旧后端没有托盘事件 */ }
   try {
-    unlistenDataChanged = await listen('data-changed', () => { void store.init() })
+    unlistenDataChanged = await listen('data-changed', () => { void store.applyExternalChange() })
   } catch { /* 浏览器或旧后端没有数据变更事件 */ }
   try {
     unlistenMigration = await listen('migration-completed', () => {

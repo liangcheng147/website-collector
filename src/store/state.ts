@@ -79,6 +79,10 @@ export const initialState = () => ({
   libraryStamp: null as import('../types').DataStamp | null,
   /** 库代次：每次整体替换数据自增，用于拒绝旧库的迟到写入回执。 */
   libraryId: 0,
+  /** 已成功写入的修订；与 revision 不同表示有未保存修改。 */
+  savedRevision: 0,
+  /** 写入期间收到外部变更，写完后补一次刷新。 */
+  pendingRefresh: false,
   sortKey: null as 'name' | 'url' | 'status' | 'category' | 'note' | 'lastCheck' | null,
   sortDir: 'asc' as 'asc' | 'desc',
 })

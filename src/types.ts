@@ -186,6 +186,8 @@ export interface Toast {
   scope?: string
 }
 export interface ActionResult { ok: boolean; reason?: string; data?: AppData; stamp?: DataStamp }
+/** 原子读取：库内容与修订指纹来自同一次读取 */
+export interface DataSnapshot { data: AppData; stamp: DataStamp }
 /** 数据目录模式：标准=系统用户目录，便携=软件旁 data/，自定义=独立文件夹 */
 export type DataMode = 'standard' | 'portable' | 'custom'
 /** 非 ok 时后端停止写入，前端展示恢复操作 */

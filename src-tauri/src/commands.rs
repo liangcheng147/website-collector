@@ -40,6 +40,14 @@ fn active_data_dir(app: &tauri::AppHandle) -> std::path::PathBuf {
     resolve(app).0
 }
 
+/// 写入前检查活动库、预期修订；指纹不可靠或不匹配时停止写入。
+fn ensure_stamp(dir: &std::path::Path, expected: &DataStamp) -> Result<(), String> {
+    if !stamp_matches(expected, &data_stamp(dir)) {
+        return Err("stale".to_string());
+    }
+    Ok(())
+}
+
 /// 写入前检查目录状态：失联、无权限、损坏或多候选未决时拒绝写入。
 fn ensure_data_ready(app: &tauri::AppHandle) -> Result<std::path::PathBuf, String> {
     let resolved = config::resolve_location(&exe_dir(), &app_data_dir(app));
@@ -52,6 +60,22 @@ fn ensure_data_ready(app: &tauri::AppHandle) -> Result<std::path::PathBuf, Strin
         return Err(message);
     }
     Ok(resolved.dir)
+}
+
+/// 原子返回当前库与修订指纹，避免分别读取时的竞态。
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DataSnapshot {
+    pub data: data::AppData,
+    pub stamp: DataStamp,
+}
+
+#[tauri::command]
+pub fn read_snapshot(app: tauri::AppHandle) -> Result<DataSnapshot, String> {
+    let _guard = ACTION_LOCK.lock().map_err(|_| "写入锁不可用".to_string())?;
+    let dir = ensure_data_ready(&app)?;
+    let data = data::read_library(&dir)?;
+    Ok(DataSnapshot { data, stamp: data_stamp(&dir) })
 }
 
 #[tauri::command]
@@ -264,10 +288,26 @@ pub fn submit_action(app: tauri::AppHandle, expected: DataStamp, action: ActionR
 }
 
 #[tauri::command]
-pub fn save_data(app: tauri::AppHandle, data: data::AppData, importing: Option<bool>) -> Result<(), String> {
-    let _guard = ACTION_LOCK.lock().map_err(|_| "写入锁不可用".to_string())?;
-    let dir = ensure_data_ready(&app)?;
-    data::save_library_in(&dir, &app_data_dir(&app), &data, importing.unwrap_or(false))
+pub fn save_data(
+    app: tauri::AppHandle,
+    data: data::AppData,
+    expected: DataStamp,
+    importing: Option<bool>,
+) -> ActionResult {
+    let _guard = match ACTION_LOCK.lock() { Ok(g) => g, Err(_) => return action_error("写入锁不可用".into()) };
+    let dir = match ensure_data_ready(&app) {
+        Ok(dir) => dir,
+        Err(e) => return action_error(e),
+    };
+    // 没有可靠指纹就停写：不允许退回无校验保存
+    let current = data_stamp(&dir);
+    if !stamp_matches(&expected, &current) {
+        return action_error("stale".into());
+    }
+    match data::save_library_in(&dir, &app_data_dir(&app), &data, importing.unwrap_or(false)) {
+        Ok(()) => ActionResult { ok: true, reason: None, data: None, stamp: Some(data_stamp(&dir)) },
+        Err(e) => action_error(e),
+    }
 }
 
 #[tauri::command]
@@ -332,21 +372,40 @@ pub fn export_json_to_file(app: tauri::AppHandle, path: String) -> Result<(), St
 }
 
 #[tauri::command]
-pub fn import_md_from_file(app: tauri::AppHandle, path: String, mode: String) -> Result<data::AppData, String> {
+pub fn import_md_from_file(
+    app: tauri::AppHandle,
+    path: String,
+    mode: String,
+    expected: DataStamp,
+) -> Result<data::AppData, String> {
+    let _guard = ACTION_LOCK.lock().map_err(|_| "写入锁不可用".to_string())?;
     let dir = ensure_data_ready(&app)?;
+    ensure_stamp(&dir, &expected)?;
     md::import_md_from_path(&dir, std::path::Path::new(&path), &mode)
 }
 
 #[tauri::command]
-pub fn import_json_from_file(app: tauri::AppHandle, path: String) -> Result<data::AppData, String> {
+pub fn import_json_from_file(
+    app: tauri::AppHandle,
+    path: String,
+    expected: DataStamp,
+) -> Result<data::AppData, String> {
+    let _guard = ACTION_LOCK.lock().map_err(|_| "写入锁不可用".to_string())?;
     let dir = ensure_data_ready(&app)?;
+    ensure_stamp(&dir, &expected)?;
     data::import_json_from_path(&dir, std::path::Path::new(&path))
 }
 
 #[tauri::command]
-pub fn import_bookmarks_html(app: tauri::AppHandle, html: String) -> Result<data::AppData, String> {
+pub fn import_bookmarks_html(
+    app: tauri::AppHandle,
+    html: String,
+    expected: DataStamp,
+) -> Result<data::AppData, String> {
+    let _guard = ACTION_LOCK.lock().map_err(|_| "写入锁不可用".to_string())?;
     let parsed = bookmarks_html::parse_bookmarks_html(&html)?;
     let dir = ensure_data_ready(&app)?;
+    ensure_stamp(&dir, &expected)?;
     let mut current = data::read_library(&dir)?;
     let incoming = bookmarks_html::to_app_data(&parsed, &current);
     data::merge_into(&mut current, &incoming);
@@ -399,8 +458,14 @@ pub fn preview_restore(app: tauri::AppHandle, path: String) -> Result<data::Rest
 
 /// 仅找回缺失项：保留当前新增与已有内容，先快照当前库。
 #[tauri::command]
-pub fn restore_missing_from_backup(app: tauri::AppHandle, path: String) -> Result<data::AppData, String> {
+pub fn restore_missing_from_backup(
+    app: tauri::AppHandle,
+    path: String,
+    expected: DataStamp,
+) -> Result<data::AppData, String> {
+    let _guard = ACTION_LOCK.lock().map_err(|_| "写入锁不可用".to_string())?;
     let dir = ensure_data_ready(&app)?;
+    ensure_stamp(&dir, &expected)?;
     let root = data::backup_root(&dir, &app_data_dir(&app));
     let canonical_root = std::fs::canonicalize(&root).map_err(|e| format!("备份目录不可用：{e}"))?;
     let canonical = std::fs::canonicalize(&path).map_err(|e| format!("备份文件不存在：{e}"))?;
@@ -422,8 +487,14 @@ pub fn restore_missing_from_backup(app: tauri::AppHandle, path: String) -> Resul
 
 /// 恢复指定备份：恢复前自动快照当前数据，返回恢复后的 AppData 供前端直接替换。
 #[tauri::command]
-pub fn restore_backup(app: tauri::AppHandle, path: String) -> Result<data::AppData, String> {
+pub fn restore_backup(
+    app: tauri::AppHandle,
+    path: String,
+    expected: DataStamp,
+) -> Result<data::AppData, String> {
+    let _guard = ACTION_LOCK.lock().map_err(|_| "写入锁不可用".to_string())?;
     let dir = ensure_data_ready(&app)?;
+    ensure_stamp(&dir, &expected)?;
     data::restore_backup_in(&dir, &app_data_dir(&app), std::path::Path::new(&path))
 }
 

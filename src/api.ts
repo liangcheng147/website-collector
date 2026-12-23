@@ -1,8 +1,9 @@
 import { invoke } from '@tauri-apps/api/core'
 import { openUrl, revealItemInDir } from '@tauri-apps/plugin-opener'
-import type { AppData, BackupInfo, CheckResult, Settings, Site, SiteCheckResult, DataStamp, ActionRequest, ActionResult, DataLocation, DataMode, DataUsage, MigrationPlan, MigrationReport, MigrationPackagePreview, RestorePreview, IntegrityReport, RepairReport } from './types'
+import type { AppData, BackupInfo, CheckResult, Settings, Site, SiteCheckResult, DataStamp, ActionRequest, ActionResult, DataLocation, DataMode, DataUsage, MigrationPlan, MigrationReport, MigrationPackagePreview, RestorePreview, IntegrityReport, RepairReport, DataSnapshot } from './types'
 
 export const loadData = () => invoke<AppData>('load_data')
+export const readSnapshot = () => invoke<DataSnapshot>('read_snapshot')
 export const saveData = (data: AppData, expected?: DataStamp, importing = false) =>
   invoke<ActionResult>('save_data', expected ? { data, expected, importing } : { data, importing })
 export const getDataStamp = () => invoke<DataStamp>('get_data_stamp')
