@@ -11,6 +11,7 @@ export function useSchedule() {
     try { localStorage.setItem(key, String(last)) } catch { /* session only */ }
   }
   function tick() {
+    if (document.visibilityState === 'hidden') return
     const { autoCheck, checkInterval } = store.settings
     if (!autoCheck || checkInterval <= 0 || store.checking || store.checkingConnection || store.loadError ||
         store.saving || store.saveError || store.migrating || document.querySelector('.n-modal')) return

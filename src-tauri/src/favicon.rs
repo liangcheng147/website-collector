@@ -18,6 +18,14 @@ pub struct FaviconResult {
 const MAX_FAVICON_BYTES: usize = 2 * 1024 * 1024;
 const MAX_PAGE_BYTES: usize = 1024 * 1024;
 const FETCH_TIMEOUT: Duration = Duration::from_secs(8);
+/// 同时进行的图标抓取上限；超出排队，避免批量导入/恢复时打满连接。
+const MAX_CONCURRENT_FETCHES: usize = 4;
+
+static FETCH_PERMITS: std::sync::OnceLock<tokio::sync::Semaphore> = std::sync::OnceLock::new();
+
+fn fetch_permits() -> &'static tokio::sync::Semaphore {
+    FETCH_PERMITS.get_or_init(|| tokio::sync::Semaphore::new(MAX_CONCURRENT_FETCHES))
+}
 const BROWSER_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36";
 
 pub fn favicon_dir(data_dir: &Path) -> PathBuf {
@@ -261,6 +269,7 @@ pub async fn fetch_favicon(data_dir: &Path, page_url: &str) -> Option<FaviconRes
     if url::Url::parse(&normalized).is_err() {
         return None;
     }
+    let _permit = fetch_permits().acquire().await.ok()?;
     let c = client();
     let html = fetch_page(&c, &normalized).await?;
     let href = extract_favicon_href(&html).unwrap_or_else(|| "/favicon.ico".to_string());

@@ -18,6 +18,7 @@ import { recycleActions } from './recycle'
 import { settingsActions } from './settings'
 import { sitesActions } from './sites'
 import { normalizePaletteId } from '../theme'
+import { clearFaviconCache } from '../composables/useFavicon'
 import type { DataLocation } from '../types'
 
 /** 旧后端只返回 dir/isFallback 时补默认值，避免误判为目录异常 */
@@ -357,6 +358,8 @@ export const useAppStore = defineStore('app', {
       if (dataResult.status === 'fulfilled') {
         if (dataResult.value) {
           this.data = dataResult.value
+          // 换库/重载后旧图标缓存可能指向已删除文件，丢弃并重新按需读取
+          clearFaviconCache()
           this.data.ignoredDuplicateKeys = Array.isArray(this.data.ignoredDuplicateKeys)
             ? this.data.ignoredDuplicateKeys.filter((x): x is string => typeof x === 'string')
             : []
