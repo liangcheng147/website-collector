@@ -111,6 +111,39 @@ describe('ImportExportModal', () => {
     expect(store.data.sites[0].starred).toBe(true)
   })
 
+  it('requires explicit confirmation for suspect CSV rows before adding', async () => {
+    const store = useAppStore()
+    await mountModal()
+    store.data.sites = [
+      { id: '1', name: 'Existing', url: 'https://a.dev', categoryId: null, tags: [], status: 'ok', lastCheck: null, note: '' },
+    ]
+    previewCsvMock.mockResolvedValueOnce({
+      rows: [
+        { id: 'csv_s', sourceLine: 2, name: 'A www', url: 'https://www.a.dev', category: '', tags: [], note: '', starred: false, valid: true, duplicate: false, duplicateKind: null, error: null },
+      ],
+      headers: ['名称', '网址'],
+      source: 'csv',
+      targetVersion: 1,
+    })
+    actionButton('导入 CSV')!.click()
+    await flushPromises()
+    expect(document.body.textContent).toContain('疑似重复')
+    actionButton('确认导入')!.click()
+    await flushPromises()
+    expect(saveDataMock).not.toHaveBeenCalled()
+    expect(document.body.querySelector('[data-testid="import-message"]')?.textContent).toContain('没有可导入')
+    expect(document.body.textContent).toContain('预计导入后 1 条')
+
+    ;(document.body.querySelector('[data-testid="csv-suspect-toggle"]') as HTMLElement).click()
+    await nextTick()
+    expect(document.body.textContent).toContain('疑似重复（已确认）')
+    expect(document.body.textContent).toContain('预计导入后 2 条')
+    actionButton('确认导入')!.click()
+    await flushPromises()
+    expect(saveDataMock).toHaveBeenCalledTimes(1)
+    expect(store.data.sites).toHaveLength(2)
+  })
+
   it('exports CSV for the selected scope', async () => {
     const store = useAppStore()
     await mountModal()

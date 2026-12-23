@@ -4,6 +4,7 @@ import { NAlert, NButton, NCheckbox, NGrid, NGi, NInput, NModal, NRadio, NRadioG
 import { useAppStore } from '../store/app'
 import { collectCategoryIds } from '../store/tree'
 import { planCsvImport } from '../services/importPlan'
+import { classifyUrlPair, urlKeys } from '../utils/url'
 import { CANCEL_FOCUS_DIALOG } from '../utils/confirm'
 import * as api from '../api'
 import type { AppData, Site } from '../types'
@@ -25,6 +26,7 @@ const dragOver = ref(false)
 const csvRows = ref<api.CsvRow[]>([])
 const csvHeaders = ref<string[]>([])
 const csvSelected = ref<Set<string>>(new Set())
+const csvConfirmedSuspects = ref<Set<string>>(new Set())
 const csvTargetVersion = ref<number | null>(null)
 const importStatus = ref<{ kind: 'idle' | 'busy' | 'success' | 'error'; text: string }>({ kind: 'idle', text: '' })
 const lastExportPath = ref('')
@@ -85,6 +87,15 @@ const csvCounts = computed(() => ({
 }))
 const csvAllSelected = computed(() => csvFiltered.value.length > 0 && csvFiltered.value.every(r => csvSelected.value.has(r.id)))
 const csvSomeSelected = computed(() => csvSelected.value.size > 0 && !csvAllSelected.value)
+const csvSuspectIds = computed(() => {
+  const exact = new Set(store.data.sites.map(s => urlKeys(s.url).exact))
+  const out = new Set<string>()
+  for (const row of csvRows.value) {
+    if (!row.valid || exact.has(urlKeys(row.url).exact)) continue
+    if (store.data.sites.some(s => classifyUrlPair(s.url, row.url) === 'suspect')) out.add(row.id)
+  }
+  return out
+})
 const csvMapping = computed(() => {
   if (!csvHeaders.value.length) return '未识别到表头，按“名称, 网址, 分类, 标签, 备注, 星标”默认列序'
   const find = (names: string[]) => {
@@ -145,6 +156,18 @@ function toggleAllCsv() {
   else csvFiltered.value.forEach(r => next.add(r.id))
   csvSelected.value = next
 }
+function toggleCsvSuspect(id: string) {
+  const next = new Set(csvConfirmedSuspects.value)
+  if (next.has(id)) next.delete(id)
+  else next.add(id)
+  csvConfirmedSuspects.value = next
+}
+function resetCsv() {
+  csvRows.value = []
+  csvSelected.value = new Set()
+  csvHeaders.value = []
+  csvConfirmedSuspects.value = new Set()
+}
 
 function formatFromPath(path: string): 'json' | 'md' | 'html' | 'csv' | null {
   const lower = path.toLowerCase()
@@ -162,6 +185,7 @@ async function loadFile(path: string, format: 'json' | 'md' | 'html' | 'csv') {
     const result = await api.previewCsvImport(path)
     csvRows.value = result.rows
     csvHeaders.value = result.headers
+    csvConfirmedSuspects.value = new Set()
     csvTargetVersion.value = result.targetVersion
     csvSelected.value = new Set(result.rows.filter(r => r.valid).map(r => r.id))
     preview.value = null
@@ -219,7 +243,7 @@ async function onDrop(event: DragEvent) {
   finally { busy.value = false }
 }
 
-function buildCsvData(): AppData {
+function buildCsvPlan() {
   return planCsvImport(
     store.data,
     csvRows.value,
@@ -227,7 +251,11 @@ function buildCsvData(): AppData {
     csvStrategy.value,
     csvTargetCategory.value,
     () => store.id_gen(),
-  ).data
+    csvConfirmedSuspects.value,
+  )
+}
+function buildCsvData(): AppData {
+  return buildCsvPlan().data
 }
 
 async function applyCsvImport() {
@@ -237,14 +265,7 @@ async function applyCsvImport() {
     msg.value = '收藏版本已变化，请重新选择文件'
     return
   }
-  const plan = planCsvImport(
-    store.data,
-    csvRows.value,
-    csvSelected.value,
-    csvStrategy.value,
-    csvTargetCategory.value,
-    () => store.id_gen(),
-  )
+  const plan = buildCsvPlan()
   if (!plan.added && !plan.updated && !plan.keptBoth) { msg.value = '没有可导入的站点'; return }
   if (csvStrategy.value === 'incoming' && plan.updated > 0) {
     dialog.warning({
@@ -270,7 +291,8 @@ async function runCsvImport(plan: ReturnType<typeof planCsvImport>) {
     store.replaceDataFromBackup(plan.data)
     store.clearSelection()
     store.setView({ kind: 'all' })
-    const text = `CSV 导入完成：新增 ${plan.added} · 合并 ${plan.updated} · 两者保留 ${plan.keptBoth} · 跳过 ${plan.skipped} · 无效 ${plan.invalid}`
+    const suspectText = plan.suspect ? ` · 疑似跳过 ${plan.suspect}` : ''
+    const text = `CSV 导入完成：新增 ${plan.added} · 合并 ${plan.updated} · 两者保留 ${plan.keptBoth} · 跳过 ${plan.skipped} · 无效 ${plan.invalid}${suspectText}`
     importStatus.value = { kind: 'success', text }
     store.flash(text + '，当前共 ' + plan.data.sites.length + ' 条')
     emit('close')
@@ -467,7 +489,7 @@ function revealExportFolder() { if (lastExportPath.value) void api.revealPath(la
         <template v-if="csvRows.length">
           <div class="csv-head">
             <strong>CSV 预览</strong>
-            <span>共 {{ csvCounts.total }} 条 · 有效 {{ csvCounts.valid }} · 重复 {{ csvCounts.duplicate }} · 无效 {{ csvCounts.invalid }} · 已选 {{ csvCounts.selected }}</span>
+            <span>共 {{ csvCounts.total }} 条 · 有效 {{ csvCounts.valid }} · 重复 {{ csvCounts.duplicate }} · 疑似 {{ csvSuspectIds.size }} · 无效 {{ csvCounts.invalid }} · 已选 {{ csvCounts.selected }}</span>
           </div>
           <p class="csv-mapping" data-testid="csv-mapping">{{ csvMapping }}</p>
           <n-input v-model:value="csvSearch" size="small" placeholder="搜索名称、网址或分类" data-testid="csv-search" />
@@ -484,7 +506,17 @@ function revealExportFolder() { if (lastExportPath.value) void api.revealPath(la
                   <td class="mono">{{ row.url }}</td>
                   <td>{{ row.category || '—' }}</td>
                   <td>{{ row.tags.join('; ') || '—' }}</td>
-                  <td>{{ !row.valid ? '无效' : row.duplicate ? '重复' : '可导入' }}</td>
+                  <td>
+                    <template v-if="!row.valid">无效</template>
+                    <template v-else-if="row.duplicate">重复</template>
+                    <template v-else-if="csvSuspectIds.has(row.id)">
+                      <span>{{ csvConfirmedSuspects.has(row.id) ? '疑似重复（已确认）' : '疑似重复' }}</span>
+                      <n-button size="tiny" secondary data-testid="csv-suspect-toggle" @click="toggleCsvSuspect(row.id)">
+                        {{ csvConfirmedSuspects.has(row.id) ? '取消确认' : '确认添加' }}
+                      </n-button>
+                    </template>
+                    <template v-else>可导入</template>
+                  </td>
                 </tr>
               </tbody>
             </table>
@@ -502,7 +534,7 @@ function revealExportFolder() { if (lastExportPath.value) void api.revealPath(la
           </div>
           <p class="muted" data-testid="csv-counts">导入前 {{ store.data.sites.length }} 条 · 预计导入后 {{ csvAfterCount }} 条</p>
           <n-space>
-            <n-button @click="csvRows = []; csvSelected = new Set(); csvHeaders = []">返回</n-button>
+            <n-button @click="resetCsv">返回</n-button>
             <n-button type="primary" :loading="busy" data-testid="csv-import-confirm" @click="applyCsvImport">确认导入</n-button>
           </n-space>
         </template>
