@@ -219,7 +219,7 @@ pub fn save_library_in(
     if exists {
         // 先校验现有库可解析：损坏时保留原文件并停止写入
         read_library(dir)?;
-        let settings = crate::settings::load_settings(app_data_dir);
+        let settings = crate::settings::load_settings(dir);
         let period = local_period_key(&settings.backup_frequency);
         let new_fingerprint = serde_json::to_vec_pretty(data)
             .map(|bytes| bytes_fingerprint(&bytes))
@@ -665,8 +665,9 @@ pub fn list_backups_in(data_dir: &Path, app_data_dir: &Path) -> Vec<BackupInfo> 
     out
 }
 
-fn prune_old_backups(dir: &Path, settings_dir: &Path) {
-    let keep = crate::settings::load_settings(settings_dir)
+fn prune_old_backups(dir: &Path, data_dir: &Path) {
+    // 策略读取自活动库所在目录的设置，而不是应用数据目录
+    let keep = crate::settings::load_settings(data_dir)
         .backup_limit
         .clamp(2, 100);
     // 只轮换自动备份；手动、操作前快照、未知历史文件与锁定文件一律保留。
@@ -725,7 +726,7 @@ fn create_backup_with_source_in(
     let target = unique_backup_path_for_kind(&dir, kind);
     copy_atomic(&src, &target)?;
     let _ = write_sidecar(&target, "source", source);
-    prune_old_backups(&dir, app_data_dir);
+    prune_old_backups(&dir, data_dir);
     backup_info(&target).ok_or_else(|| "备份已写入但读取信息失败".to_string())
 }
 
@@ -1053,7 +1054,7 @@ pub fn restore_backup_in(
         let snapshot = unique_backup_path_for_kind(&dir, BackupKind::Snapshot);
         copy_atomic(&current, &snapshot)?;
         let _ = write_sidecar(&snapshot, "source", "restore");
-        prune_old_backups(&dir, app_data_dir);
+        prune_old_backups(&dir, data_dir);
     }
     save_data(data_dir, &incoming)?;
     Ok(incoming)
@@ -1802,6 +1803,46 @@ assert_eq!(loaded.sites[0].name, "React");
         assert!(merged.tags.contains(&"旧标签".to_string()));
         assert_eq!(merged.recycle_bin.len(), 1, "回收站缺失项补回");
         let _ = fs::remove_dir_all(tmp_dir("unused"));
+    }
+
+    #[test]
+    fn auto_backup_policy_reads_active_data_dir_settings() {
+        let data = tmp_dir("policy_data");
+        let app = tmp_dir("policy_app");
+        // 活动库设置：最多 2 份；应用数据目录设置：30 份（不应被使用）
+        fs::write(data.join("settings.json"), r#"{"backupLimit":2,"backupFrequency":"daily"}"#).unwrap();
+        fs::write(app.join("settings.json"), r#"{"backupLimit":30,"backupFrequency":"monthly"}"#).unwrap();
+        save_data(&data, &backup_sample("A")).unwrap();
+        for _ in 0..5 {
+            create_auto_backup_in(&data, &app).unwrap();
+        }
+        let list = list_backups_in(&data, &app);
+        assert_eq!(
+            list.iter().filter(|i| i.kind == "auto").count(),
+            2,
+            "轮换上限必须读取活动库所在目录的设置"
+        );
+        let _ = fs::remove_dir_all(&data);
+        let _ = fs::remove_dir_all(&app);
+    }
+
+    #[test]
+    fn operation_snapshot_ignores_auto_backup_limit() {
+        let data = tmp_dir("snapshot_limit_data");
+        let app = tmp_dir("snapshot_limit_app");
+        fs::write(data.join("settings.json"), r#"{"backupLimit":2}"#).unwrap();
+        save_data(&data, &backup_sample("A")).unwrap();
+        for i in 0..5 {
+            create_auto_backup_in(&data, &app).unwrap();
+            let _ = i;
+        }
+        let snapshot = create_snapshot_in(&data, &app).unwrap();
+        assert_eq!(snapshot.kind, "snapshot");
+        let list = list_backups_in(&data, &app);
+        assert_eq!(list.iter().filter(|i| i.kind == "auto").count(), 2);
+        assert_eq!(list.iter().filter(|i| i.kind == "snapshot").count(), 1, "操作前快照不受自动上限影响");
+        let _ = fs::remove_dir_all(&data);
+        let _ = fs::remove_dir_all(&app);
     }
 
     #[test]
