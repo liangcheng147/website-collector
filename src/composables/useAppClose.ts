@@ -28,6 +28,10 @@ export function useAppClose(providedDialog?: () => DialogLike | null | undefined
   async function requestClose() {
     if (store.saving) { store.flash('正在保存，请稍后关闭'); return }
     if (store.saveError && !window.confirm('收藏尚未保存，关闭会丢失未保存的改动。仍然关闭？')) return
+    if (store.settings.closeAction === 'minimize') {
+      const available = await api.isTrayAvailable().catch(() => false)
+      if (available) { await api.hideMainWindow(); return }
+    }
     if (store.settings.closeAction !== 'ask') { await finish(); return }
     const d = getDialog()
     if (!d) { await finish(); return }

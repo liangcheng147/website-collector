@@ -92,7 +92,11 @@ export interface Settings {
   quickAddEnabled?: boolean
   quickAddShortcut?: string
   /** 关闭主窗行为；尚无托盘时只提供退出或每次询问。 */
-  closeAction?: 'exit' | 'ask'
+  closeAction?: 'exit' | 'ask' | 'minimize'
+  /** 开机启动、启动隐藏、托盘常驻；默认关闭。 */
+  autoStart?: boolean
+  startHidden?: boolean
+  trayEnabled?: boolean
   backupLimit?: number
   recordVisits?: boolean
   staleOnly?: boolean

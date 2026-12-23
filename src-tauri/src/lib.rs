@@ -24,12 +24,14 @@ pub fn run() {
         .plugin(tauri_plugin_single_instance::init(|app, _argv, _cwd| {
             let _ = commands::focus_main_window(app);
         }))
+        .plugin(tauri_plugin_autostart::init(tauri_plugin_autostart::MacosLauncher::LaunchAgent, None))
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_process::init())
         .manage(commands::BootState::default())
         .manage(commands::CloseState::default())
+        .manage(commands::TrayState::default())
         .setup(|app| {
             // 原生看门狗：前端脚本失败或卡住时，5 秒后仍要保证窗口可见，
             // 让用户看到首帧/骨架/错误态，而不是永久停在隐藏窗口。
@@ -41,16 +43,19 @@ pub fn run() {
                         commands::save_window_state_snapshot(&event_handle);
                     }
                     tauri::WindowEvent::CloseRequested { api, .. } => {
-                    let close_state = event_handle.state::<commands::CloseState>();
-                    if close_state.force.load(std::sync::atomic::Ordering::SeqCst) {
-                        commands::save_window_state_now(&event_handle);
-                    } else {
-                        api.prevent_close();
-                        let _ = event_handle.emit("app-close-requested", ());
+                        let close_state = event_handle.state::<commands::CloseState>();
+                        if close_state.force.load(std::sync::atomic::Ordering::SeqCst) {
+                            commands::save_window_state_now(&event_handle);
+                        } else {
+                            api.prevent_close();
+                            let _ = event_handle.emit("app-close-requested", ());
+                        }
                     }
-                }
                     _ => {}
                 });
+            }
+            if let Err(e) = commands::setup_tray(app) {
+                eprintln!("tray setup failed: {e}");
             }
             std::thread::spawn(move || {
                 std::thread::sleep(std::time::Duration::from_secs(5));
@@ -95,6 +100,12 @@ pub fn run() {
             commands::read_text_file,
             commands::mark_boot_started,
             commands::show_main_window,
+            commands::focus_main_window_cmd,
+            commands::refresh_tray_menu,
+            commands::is_tray_available,
+            commands::hide_main_window,
+            commands::set_autostart,
+            commands::is_autostart_enabled,
             commands::restore_window_state,
             commands::exit_app,
             commands::minimize_window,

@@ -40,6 +40,9 @@ pub struct Settings {
     #[serde(default)] pub quick_add_enabled: bool,
     #[serde(default = "default_quick_add_shortcut")] pub quick_add_shortcut: String,
     #[serde(default = "default_close_action")] pub close_action: String,
+    #[serde(default)] pub auto_start: bool,
+    #[serde(default)] pub start_hidden: bool,
+    #[serde(default)] pub tray_enabled: bool,
     #[serde(default = "backup_limit")] pub backup_limit: usize,
     #[serde(default = "default_true")] pub record_visits: bool,
     #[serde(default)] pub stale_only: bool,
@@ -94,6 +97,9 @@ impl Settings {
             quick_add_enabled: false,
             quick_add_shortcut: default_quick_add_shortcut(),
             close_action: default_close_action(),
+            auto_start: false,
+            start_hidden: false,
+            tray_enabled: false,
             backup_limit: backup_limit(), record_visits: true, stale_only: false,
             auto_check: false,
             check_interval: 0,
@@ -157,7 +163,7 @@ fn normalize_quick_add_shortcut(value: &str) -> String {
 
 fn normalize_close_action(value: &str) -> String {
     match value.trim() {
-        "exit" | "ask" => value.trim().to_string(),
+        "exit" | "ask" | "minimize" => value.trim().to_string(),
         _ => default_close_action(),
     }
 }
@@ -544,9 +550,35 @@ mod tests {
         s.close_action = "ask".into();
         save_settings(&d, &s).unwrap();
         assert_eq!(load_settings(&d).close_action, "ask");
-        s.close_action = "minimize".into();
+        s.close_action = "bogus".into();
         save_settings(&d, &s).unwrap();
         assert_eq!(load_settings(&d).close_action, "exit");
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn missing_tray_and_autostart_prefs_default_off() {
+        let d = tmp_dir("tray_autostart_missing");
+        fs::write(settings_file_path(&d), r#"{"theme":"dark","zoom":110}"#).unwrap();
+        let s = load_settings(&d);
+        assert!(!s.auto_start);
+        assert!(!s.start_hidden);
+        assert!(!s.tray_enabled);
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn tray_and_autostart_prefs_roundtrip() {
+        let d = tmp_dir("tray_autostart_roundtrip");
+        let mut s = Settings::defaults();
+        s.auto_start = true;
+        s.start_hidden = true;
+        s.tray_enabled = true;
+        save_settings(&d, &s).unwrap();
+        let loaded = load_settings(&d);
+        assert!(loaded.auto_start);
+        assert!(loaded.start_hidden);
+        assert!(loaded.tray_enabled);
         let _ = fs::remove_dir_all(&d);
     }
 

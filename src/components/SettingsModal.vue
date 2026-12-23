@@ -62,6 +62,8 @@ onMounted(async () => {
   filePath.value = await api.getDataFilePath()
   appVersion.value = await getVersion()
   await refreshBackups()
+  void api.isAutostartEnabled().then(v => { autoStart.value = v }).catch(() => {})
+  void api.isTrayAvailable().then(v => { trayAvailable.value = v }).catch(() => {})
 })
 onMounted(() => { store.startSystemThemeWatch() })
 onBeforeUnmount(() => {
@@ -124,7 +126,8 @@ function resetAppearance() {
 }
 function applySectionDefaults(key: Exclude<SectionKey, 'theme'>) {
   if (key === 'general') {
-    void store.updateSettings({ autoCheckUpdate: true, restoreLastView: true, closeAction: 'exit' })
+    void store.updateSettings({ autoCheckUpdate: true, restoreLastView: true, closeAction: 'exit', startHidden: false, trayEnabled: false })
+      .then(() => api.refreshTrayMenu()).catch(() => {})
   } else if (key === 'display') {
     clearSliderDraft('zoom')
     store.clearZoomPreview()
@@ -256,6 +259,22 @@ const quickAddEnabled = computed({
   get: () => !!store.settings.quickAddEnabled,
   set: (v: boolean) => { void store.updateSettings({ quickAddEnabled: v }) },
 })
+const autoStart = ref(false)
+const trayAvailable = ref(false)
+const trayEnabled = computed({
+  get: () => !!store.settings.trayEnabled,
+  set: (v: boolean) => {
+    void store.updateSettings({ trayEnabled: v }).then(() => api.refreshTrayMenu()).catch(() => {})
+  },
+})
+async function setAutoStart(value: boolean) {
+  try {
+    await api.setAutostart(value)
+    autoStart.value = value
+  } catch (e) {
+    store.flash('开机启动设置失败：' + e)
+  }
+}
 const quickAddDraft = ref(store.settings.quickAddShortcut ?? 'Ctrl+Alt+N')
 const quickAddError = ref('')
 watch(() => store.settings.quickAddShortcut, v => { quickAddDraft.value = v ?? 'Ctrl+Alt+N' })
@@ -530,10 +549,50 @@ function askRestore(b: BackupInfo) {
                 <div class="setting-control">
                   <n-select
                     :value="store.settings.closeAction ?? 'exit'"
-                    :options="[{ label: '退出应用', value: 'exit' }, { label: '每次询问', value: 'ask' }]"
+                    :options="[{ label: '退出应用', value: 'exit' }, { label: '每次询问', value: 'ask' }, ...(trayAvailable ? [{ label: '最小化到托盘', value: 'minimize' }] : [])]"
                     data-testid="settings-close-action"
                     @update:value="setCloseAction"
                   />
+                </div>
+              </div>
+            </div>
+            <div class="settings-group">
+              <n-text class="group-title" depth="1">启动与托盘</n-text>
+              <div class="setting-row">
+                <div class="setting-copy">
+                  <n-text class="group-title" depth="1">开机启动</n-text>
+                  <n-text class="group-hint" depth="3">登录系统后自动启动；默认关闭。</n-text>
+                </div>
+                <div class="setting-control">
+                  <div class="switch-row">
+                    <n-switch :value="autoStart" data-testid="settings-autostart" @update:value="setAutoStart" />
+                    <span @click="setAutoStart(!autoStart)">开机启动</span>
+                  </div>
+                </div>
+              </div>
+              <div class="setting-row">
+                <div class="setting-copy">
+                  <n-text class="group-title" depth="1">启动隐藏</n-text>
+                  <n-text class="group-hint" depth="3">仅在托盘可用且已启用时隐藏启动；否则仍显示主窗。</n-text>
+                </div>
+                <div class="setting-control">
+                  <div class="switch-row">
+                    <n-switch :value="store.settings.startHidden === true" :disabled="!trayAvailable || !trayEnabled" data-testid="settings-start-hidden" @update:value="v => store.updateSettings({ startHidden: v })" />
+                    <span @click="store.updateSettings({ startHidden: store.settings.startHidden !== true })">启动隐藏</span>
+                  </div>
+                </div>
+              </div>
+              <div class="setting-row">
+                <div class="setting-copy">
+                  <n-text class="group-title" depth="1">托盘常驻</n-text>
+                  <n-text class="group-hint" depth="3">显示系统托盘图标；无可用托盘时自动回退，不隐藏最后入口。</n-text>
+                </div>
+                <div class="setting-control">
+                  <div class="switch-row">
+                    <n-switch :value="trayEnabled" :disabled="!trayAvailable" data-testid="settings-tray-enabled" @update:value="v => trayEnabled = v" />
+                    <span @click="trayAvailable && (trayEnabled = !trayEnabled)">托盘常驻</span>
+                    <n-text v-if="!trayAvailable" class="group-hint" depth="3">当前环境无可用托盘</n-text>
+                  </div>
                 </div>
               </div>
             </div>

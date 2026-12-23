@@ -24,6 +24,10 @@ const listBackupsMock = vi.fn()
 const createBackupMock = vi.fn()
 const restoreBackupMock = vi.fn()
 const saveDataMock = vi.fn()
+const isAutostartEnabledMock = vi.fn()
+const setAutostartMock = vi.fn()
+const isTrayAvailableMock = vi.fn()
+const refreshTrayMenuMock = vi.fn()
 
 vi.mock('../api', () => ({
   getDataFilePath: () => getDataFilePathMock(),
@@ -34,6 +38,10 @@ vi.mock('../api', () => ({
   createBackup: () => createBackupMock(),
   restoreBackup: (...args: unknown[]) => restoreBackupMock(...args),
   saveData: () => saveDataMock(),
+  isAutostartEnabled: () => isAutostartEnabledMock(),
+  setAutostart: (...args: unknown[]) => setAutostartMock(...args),
+  isTrayAvailable: () => isTrayAvailableMock(),
+  refreshTrayMenu: () => refreshTrayMenuMock(),
 }))
 vi.mock('../updater', () => ({
   checkForUpdate: () => checkForUpdateMock(),
@@ -80,6 +88,10 @@ describe('SettingsModal', () => {
     listBackupsMock.mockReset().mockResolvedValue([])
     createBackupMock.mockReset().mockResolvedValue(backupInfo('backup-20260101-000000.json'))
     restoreBackupMock.mockReset().mockResolvedValue(seedData([]))
+    isAutostartEnabledMock.mockReset().mockResolvedValue(false)
+    setAutostartMock.mockReset().mockResolvedValue(undefined)
+    isTrayAvailableMock.mockReset().mockResolvedValue(true)
+    refreshTrayMenuMock.mockReset().mockResolvedValue(undefined)
     saveDataMock.mockReset().mockResolvedValue(undefined)
   })
 
@@ -449,7 +461,7 @@ describe('SettingsModal', () => {
     await store.updateSettings({
       zoom: 160, autoCheck: true, checkInterval: 30, checkScope: 'tag', retryCount: 4, concurrency: 6,
       checkHistoryLimit: 12, backupLimit: 30, recordVisits: false, autoCheckUpdate: false, restoreLastView: false,
-      closeAction: 'ask',
+      closeAction: 'ask', startHidden: true, trayEnabled: true,
       showSiteIcons: false, simplifyUrl: false, showStarColumn: false, starFirst: false,
       showCategoryCounts: false, hideZeroCounts: false,
       autoTitle: false, clipboardPrompt: false, inheritCategory: false, duplicateWarning: false,
@@ -475,7 +487,7 @@ describe('SettingsModal', () => {
     await openTab('settings-tab-general')
     byTestId('btn-reset-general').click()
     await confirmReset()
-    expect(store.settings).toMatchObject({ autoCheckUpdate: true, restoreLastView: true, closeAction: 'exit' })
+    expect(store.settings).toMatchObject({ autoCheckUpdate: true, restoreLastView: true, closeAction: 'exit', startHidden: false, trayEnabled: false })
     expect(store.data.sites.map(s => s.id)).toEqual(['keep-a', 'keep-b'])
 
     await openTab('settings-tab-display')
@@ -564,6 +576,14 @@ describe('SettingsModal', () => {
     closeSelect!.vm.$emit('update:value', 'ask')
     await nextTick()
     expect(store.settings.closeAction).toBe('ask')
+    byTestId('settings-autostart').click()
+    await nextTick()
+    expect(setAutostartMock).toHaveBeenCalledWith(true)
+    byTestId('settings-tray-enabled').click()
+    await nextTick()
+    await flushPromises()
+    expect(store.settings.trayEnabled).toBe(true)
+    expect(refreshTrayMenuMock).toHaveBeenCalled()
   })
 
   it('renders list preferences and resets columns, sort and sidebar layout', async () => {

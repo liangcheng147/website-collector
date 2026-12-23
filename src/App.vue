@@ -57,6 +57,8 @@ const slowBoot = ref(false)
 let skeletonTimer: number | undefined
 let slowTimer: number | undefined
 let unlistenClose: (() => void) | undefined
+let unlistenTray: (() => void) | undefined
+let trayRefreshTimer: number | undefined
 const bootStart = typeof performance !== 'undefined' ? performance.now() : Date.now()
 let viewSaveTimer: number | undefined
 watch(() => [store.view.kind, store.view.id] as const, () => {
@@ -68,6 +70,14 @@ watch(() => [store.view.kind, store.view.id] as const, () => {
     viewSaveTimer = undefined
     void store.rememberView()
   }, 250)
+})
+watch(() => store.revision, () => {
+  if (!store.settings.trayEnabled) return
+  if (trayRefreshTimer !== undefined) window.clearTimeout(trayRefreshTimer)
+  trayRefreshTimer = window.setTimeout(() => {
+    trayRefreshTimer = undefined
+    void api.refreshTrayMenu().catch(() => {})
+  }, 500)
 })
 const modal = ref<'' | 'add' | 'import' | 'settings'>('')
 const importExportTab = ref<'import' | 'export'>('import')
@@ -463,6 +473,21 @@ function onPaletteView(view: View) {
   store.setView(view)
 }
 /** 面板打开时 Esc 只由面板自己关闭，避免顺带清空后台弹窗/选择状态。 */
+function onTrayAction(payload: unknown) {
+  const action = (payload as { action?: string } | null)?.action
+  if (!action) return
+  if (action === 'open') { void api.focusMainWindow(); return }
+  if (action === 'quick-add') { openAdd(); return }
+  if (action === 'clipboard-add') { void addFromClipboard(); return }
+  if (action === 'check-all') { void store.checkAll(); return }
+  if (action === 'settings') { modal.value = 'settings'; return }
+  if (action === 'quit') { void requestClose(); return }
+  if (action === 'open-site') {
+    const id = (payload as { id?: string }).id
+    const site = id ? store.data.sites.find(s => s.id === id) : undefined
+    if (site) void store.openSites([site])
+  }
+}
 function onKey(e: KeyboardEvent) {
   if (e.key !== 'Escape' || paletteOpen.value) return
   modal.value = ''
@@ -515,6 +540,9 @@ onMounted(async () => {
   try {
     unlistenClose = await listen('app-close-requested', () => { requestClose() })
   } catch { /* 浏览器或旧后端没有原生关闭事件 */ }
+  try {
+    unlistenTray = await listen('tray-action', (event) => onTrayAction(event.payload))
+  } catch { /* 浏览器或旧后端没有托盘事件 */ }
   store.startSystemThemeWatch()
   const elapsed = typeof performance !== 'undefined' ? performance.now() - bootStart : 0
   skeletonTimer = window.setTimeout(() => { skeleton.value = true }, Math.max(0, 300 - elapsed))
@@ -536,6 +564,7 @@ onMounted(async () => {
     document.documentElement.classList.remove('startup')
     try { await api.restoreWindowState() } catch { /* 浏览器或旧后端没有窗口状态 */ }
     await showMainWindowOnce()
+    if (store.settings.trayEnabled) void api.refreshTrayMenu().catch(() => {})
   }
   if (store.settings.autoCheckUpdate) {
     // 更新检查放到首屏之后，避免和首帧绘制、收藏读取抢时间。
@@ -549,6 +578,8 @@ onMounted(async () => {
 onUnmounted(() => {
   document.removeEventListener('keydown', onGlobalKey)
   unlistenClose?.()
+  unlistenTray?.()
+  if (trayRefreshTimer !== undefined) window.clearTimeout(trayRefreshTimer)
   store.stopSystemThemeWatch()
   if (viewSaveTimer !== undefined) window.clearTimeout(viewSaveTimer)
   if (skeletonTimer !== undefined) window.clearTimeout(skeletonTimer)

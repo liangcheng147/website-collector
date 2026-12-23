@@ -1,7 +1,10 @@
 use crate::{bookmarks_html, check, config, csv, data, favicon, md, settings, window_state};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use tauri::Manager;
+use tauri::menu::{Menu, MenuItem, PredefinedMenuItem, Submenu};
+use tauri::tray::{TrayIconBuilder, TrayIconEvent};
+use tauri::{Emitter, Manager};
+use tauri_plugin_autostart::ManagerExt as _;
 
 static LAST_WINDOW_SAVE_MS: AtomicU64 = AtomicU64::new(0);
 
@@ -273,11 +276,139 @@ pub struct CloseState {
     pub force: AtomicBool,
 }
 
+/// 托盘可用性/可见性；无托盘时禁止隐藏最后入口。
+#[derive(Default)]
+pub struct TrayState {
+    pub available: AtomicBool,
+    pub visible: AtomicBool,
+}
+
+#[tauri::command]
+pub fn focus_main_window_cmd(app: tauri::AppHandle) -> Result<(), String> {
+    focus_main_window(&app)
+}
+
 pub fn focus_main_window(app: &tauri::AppHandle) -> Result<(), String> {
     let win = main_window(app)?;
     let _ = win.unminimize();
     win.show().map_err(|e| e.to_string())?;
     win.set_focus().map_err(|e| e.to_string())
+}
+
+fn tray_menu_item(app: &tauri::AppHandle, id: &str, text: &str) -> Result<MenuItem<tauri::Wry>, String> {
+    MenuItem::with_id(app, id, text, true, None::<&str>).map_err(|e| e.to_string())
+}
+
+fn build_tray_menu(app: &tauri::AppHandle) -> Result<Menu<tauri::Wry>, String> {
+    let menu = Menu::new(app).map_err(|e| e.to_string())?;
+    let open = tray_menu_item(app, "open", "打开主窗")?;
+    let quick_add = tray_menu_item(app, "quick-add", "快速添加")?;
+    let clipboard = tray_menu_item(app, "clipboard-add", "从剪贴板收藏")?;
+    let sep1 = PredefinedMenuItem::separator(app).map_err(|e| e.to_string())?;
+    let starred = Submenu::with_id(app, "starred", "星标收藏", true).map_err(|e| e.to_string())?;
+    let recent = Submenu::with_id(app, "recent", "最近访问", true).map_err(|e| e.to_string())?;
+    let sep2 = PredefinedMenuItem::separator(app).map_err(|e| e.to_string())?;
+    let check_all = tray_menu_item(app, "check-all", "检测全部")?;
+    let settings_item = tray_menu_item(app, "settings", "设置")?;
+    let quit = tray_menu_item(app, "quit", "彻底退出")?;
+
+    let library = data::read_library(&active_data_dir(app)).unwrap_or_default();
+    let mut starred_sites: Vec<_> = library.sites.iter().filter(|s| s.activity.starred).collect();
+    starred_sites.sort_by(|a, b| b.activity.updated_at.as_deref().unwrap_or("").cmp(a.activity.updated_at.as_deref().unwrap_or("")));
+    for site in starred_sites.into_iter().take(10) {
+        let item = tray_menu_item(app, &format!("open-site:{}", site.id), &site.name)?;
+        starred.append(&item).map_err(|e| e.to_string())?;
+    }
+    if starred.items().map(|items| items.is_empty()).unwrap_or(true) {
+        let empty = MenuItem::with_id(app, "starred-empty", "暂无星标", false, None::<&str>).map_err(|e| e.to_string())?;
+        starred.append(&empty).map_err(|e| e.to_string())?;
+    }
+
+    let mut recent_sites: Vec<_> = library.sites.iter().filter(|s| s.activity.last_visit.is_some()).collect();
+    recent_sites.sort_by(|a, b| b.activity.last_visit.as_deref().unwrap_or("").cmp(a.activity.last_visit.as_deref().unwrap_or("")));
+    for site in recent_sites.into_iter().take(10) {
+        let item = tray_menu_item(app, &format!("open-site:{}", site.id), &site.name)?;
+        recent.append(&item).map_err(|e| e.to_string())?;
+    }
+    if recent.items().map(|items| items.is_empty()).unwrap_or(true) {
+        let empty = MenuItem::with_id(app, "recent-empty", "暂无访问记录", false, None::<&str>).map_err(|e| e.to_string())?;
+        recent.append(&empty).map_err(|e| e.to_string())?;
+    }
+
+    for item in [&open as &dyn tauri::menu::IsMenuItem<tauri::Wry>, &quick_add, &clipboard, &sep1, &starred, &recent, &sep2, &check_all, &settings_item, &quit] {
+        menu.append(item).map_err(|e| e.to_string())?;
+    }
+    Ok(menu)
+}
+
+pub fn setup_tray(app: &tauri::App) -> Result<(), String> {
+    let icon = app.default_window_icon().cloned().ok_or_else(|| "应用图标不可用".to_string())?;
+    let menu = build_tray_menu(app.handle())?;
+    let tray = TrayIconBuilder::with_id("main")
+        .icon(icon)
+        .tooltip("SiteCollector")
+        .menu(&menu)
+        .show_menu_on_left_click(false)
+        .on_menu_event(|app, event| {
+            let id = event.id().as_ref().to_string();
+            let payload = if let Some(site_id) = id.strip_prefix("open-site:") {
+                serde_json::json!({ "action": "open-site", "id": site_id })
+            } else {
+                serde_json::json!({ "action": id })
+            };
+            let _ = app.emit("tray-action", payload);
+        })
+        .on_tray_icon_event(|tray, event| {
+            if matches!(event, TrayIconEvent::Click { .. }) {
+                let _ = focus_main_window(tray.app_handle());
+            }
+        })
+        .build(app)
+        .map_err(|e| e.to_string())?;
+    let settings = settings::load_settings(&active_data_dir(app.handle()));
+    tray.set_visible(settings.tray_enabled).map_err(|e| e.to_string())?;
+    let state = app.handle().state::<TrayState>();
+    state.available.store(true, Ordering::SeqCst);
+    state.visible.store(settings.tray_enabled, Ordering::SeqCst);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn refresh_tray_menu(app: tauri::AppHandle) -> Result<(), String> {
+    let tray = app.tray_by_id("main").ok_or_else(|| "托盘不可用".to_string())?;
+    let menu = build_tray_menu(&app)?;
+    tray.set_menu(Some(menu)).map_err(|e| e.to_string())?;
+    let settings = settings::load_settings(&active_data_dir(&app));
+    tray.set_visible(settings.tray_enabled).map_err(|e| e.to_string())?;
+    let state = app.state::<TrayState>();
+    state.available.store(true, Ordering::SeqCst);
+    state.visible.store(settings.tray_enabled, Ordering::SeqCst);
+    Ok(())
+}
+
+#[tauri::command]
+pub fn is_tray_available(app: tauri::AppHandle) -> bool {
+    app.state::<TrayState>().available.load(Ordering::SeqCst)
+}
+
+#[tauri::command]
+pub fn hide_main_window(app: tauri::AppHandle) -> Result<(), String> {
+    let state = app.state::<TrayState>();
+    if !state.available.load(Ordering::SeqCst) || !state.visible.load(Ordering::SeqCst) {
+        return Err("托盘不可用，不能隐藏主窗口".to_string());
+    }
+    main_window(&app)?.hide().map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn set_autostart(app: tauri::AppHandle, enabled: bool) -> Result<(), String> {
+    let manager = app.autolaunch();
+    if enabled { manager.enable() } else { manager.disable() }.map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+pub fn is_autostart_enabled(app: tauri::AppHandle) -> bool {
+    app.autolaunch().is_enabled().unwrap_or(false)
 }
 
 pub fn reveal_main_window(app: &tauri::AppHandle, state: &BootState) -> Result<(), String> {
@@ -286,6 +417,11 @@ pub fn reveal_main_window(app: &tauri::AppHandle, state: &BootState) -> Result<(
         return Ok(());
     }
     let win = main_window(app)?;
+    let settings = settings::load_settings(&active_data_dir(app));
+    let tray = app.state::<TrayState>();
+    if settings.start_hidden && tray.available.load(Ordering::SeqCst) && tray.visible.load(Ordering::SeqCst) {
+        return Ok(());
+    }
     // 用户已经最小化时不要强行恢复；窗口可见时也不要抢焦点。
     if win.is_minimized().unwrap_or(false) {
         return Ok(());
