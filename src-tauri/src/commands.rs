@@ -1,10 +1,14 @@
 use crate::{bookmarks_html, check, config, csv, data, favicon, md, settings, window_state};
+use serde::Deserialize;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::Mutex;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tauri::tray::{TrayIconBuilder, TrayIconEvent};
 use tauri::{Emitter, Manager};
 use tauri_plugin_autostart::ManagerExt as _;
+
+static ACTION_LOCK: Mutex<()> = Mutex::new(());
 
 static LAST_WINDOW_SAVE_MS: AtomicU64 = AtomicU64::new(0);
 
@@ -45,8 +49,188 @@ pub fn load_data(app: tauri::AppHandle) -> Result<data::AppData, String> {
     data::read_library(&active_data_dir(&app))
 }
 
+#[derive(serde::Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct DataStamp {
+    pub path: String,
+    pub mtime_ms: u64,
+    pub size: u64,
+}
+
+#[derive(Deserialize, Clone, Debug)]
+#[serde(tag = "type", rename_all = "kebab-case", rename_all_fields = "camelCase")]
+pub enum ActionRequest {
+    AddSite {
+        name: String,
+        url: String,
+        category_id: Option<String>,
+        tags: Vec<String>,
+        note: String,
+        starred: bool,
+        favicon_path: Option<String>,
+    },
+    UpdateSite {
+        id: String,
+        name: Option<String>,
+        url: Option<String>,
+        category_id: Option<String>,
+        tags: Option<Vec<String>>,
+        note: Option<String>,
+        starred: Option<bool>,
+        favicon_path: Option<String>,
+    },
+    DeleteSites { ids: Vec<String> },
+    SetStarred { ids: Vec<String>, starred: bool },
+    AddTags { ids: Vec<String>, tags: Vec<String> },
+}
+
+#[derive(serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ActionResult {
+    pub ok: bool,
+    pub reason: Option<String>,
+    pub data: Option<data::AppData>,
+    pub stamp: Option<DataStamp>,
+}
+
+fn data_stamp(dir: &std::path::Path) -> DataStamp {
+    let path = data::data_file_path(dir);
+    let meta = std::fs::metadata(&path).ok();
+    let mtime_ms = meta
+        .as_ref()
+        .and_then(|m| m.modified().ok())
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0);
+    let size = meta.map(|m| m.len()).unwrap_or(0);
+    DataStamp { path: path.to_string_lossy().to_string(), mtime_ms, size }
+}
+
+fn stamp_matches(expected: &DataStamp, current: &DataStamp) -> bool {
+    expected.path == current.path && expected.mtime_ms == current.mtime_ms && expected.size == current.size
+}
+
+fn action_error(reason: String) -> ActionResult {
+    ActionResult { ok: false, reason: Some(reason), data: None, stamp: None }
+}
+
+fn apply_action(data: &mut data::AppData, action: ActionRequest) -> Result<(), String> {
+    let now = || std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis() as u64)
+        .unwrap_or(0);
+    match action {
+        ActionRequest::AddSite { name, url, category_id, tags, note, starred, favicon_path } => {
+            let id = format!("site_{}_{}", now(), data.sites.len());
+            for tag in &tags {
+                if !data.tags.contains(tag) { data.tags.push(tag.clone()); }
+            }
+            data.sites.push(data::Site {
+                id, name, url, category_id, tags,
+                status: "unknown".into(), last_check: None, note, favicon_path,
+                activity: data::Activity { starred, ..Default::default() },
+                consecutive_failures: 0, check_history: Vec::new(), check_ignored: false,
+            });
+        }
+        ActionRequest::UpdateSite { id, name, url, category_id, tags, note, starred, favicon_path } => {
+            let site = data.sites.iter_mut().find(|s| s.id == id).ok_or_else(|| "站点不存在".to_string())?;
+            if let Some(value) = name { site.name = value; }
+            if let Some(value) = url {
+                if value != site.url {
+                    site.url = value;
+                    site.last_check = None;
+                    site.status = "unknown".into();
+                    site.activity.failures = 0;
+                    site.consecutive_failures = 0;
+                    site.check_history.clear();
+                    site.check_ignored = false;
+                    site.activity.check_reason = None;
+                    site.activity.response_ms = None;
+                }
+            }
+            if let Some(value) = category_id { site.category_id = if value.is_empty() { None } else { Some(value) }; }
+            if let Some(value) = tags { site.tags = value; }
+            if let Some(value) = note { site.note = value; }
+            if let Some(value) = starred { site.activity.starred = value; }
+            if let Some(value) = favicon_path { site.favicon_path = if value.is_empty() { None } else { Some(value) }; }
+            site.activity.updated_at = Some(now().to_string());
+        }
+        ActionRequest::DeleteSites { ids } => {
+            let set: std::collections::HashSet<_> = ids.into_iter().collect();
+            let mut removed = Vec::new();
+            data.sites.retain(|s| {
+                if set.contains(&s.id) { removed.push(s.clone()); false } else { true }
+            });
+            for site in removed {
+                data.recycle_bin.push(data::TrashedSite { site, deleted_at: now().to_string() });
+            }
+        }
+        ActionRequest::SetStarred { ids, starred } => {
+            let set: std::collections::HashSet<_> = ids.into_iter().collect();
+            for site in data.sites.iter_mut().filter(|s| set.contains(&s.id)) {
+                site.activity.starred = starred;
+                site.activity.updated_at = Some(now().to_string());
+            }
+        }
+        ActionRequest::AddTags { ids, tags } => {
+            let set: std::collections::HashSet<_> = ids.into_iter().collect();
+            for tag in &tags {
+                if !data.tags.contains(tag) { data.tags.push(tag.clone()); }
+            }
+            for site in data.sites.iter_mut().filter(|s| set.contains(&s.id)) {
+                for tag in &tags {
+                    if !site.tags.contains(tag) { site.tags.push(tag.clone()); }
+                }
+                site.activity.updated_at = Some(now().to_string());
+            }
+        }
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn get_data_stamp(app: tauri::AppHandle) -> DataStamp {
+    data_stamp(&active_data_dir(&app))
+}
+
+#[tauri::command]
+pub fn save_data_checked(app: tauri::AppHandle, data: data::AppData, expected: DataStamp) -> ActionResult {
+    let _guard = match ACTION_LOCK.lock() { Ok(g) => g, Err(_) => return action_error("写入锁不可用".into()) };
+    let dir = active_data_dir(&app);
+    let current = data_stamp(&dir);
+    if !stamp_matches(&expected, &current) {
+        return action_error("stale".into());
+    }
+    match data::save_library(&dir, &data, false) {
+        Ok(()) => ActionResult { ok: true, reason: None, data: None, stamp: Some(data_stamp(&dir)) },
+        Err(e) => action_error(e),
+    }
+}
+
+#[tauri::command]
+pub fn submit_action(app: tauri::AppHandle, expected: DataStamp, action: ActionRequest) -> ActionResult {
+    let _guard = match ACTION_LOCK.lock() { Ok(g) => g, Err(_) => return action_error("写入锁不可用".into()) };
+    let dir = active_data_dir(&app);
+    let current = data_stamp(&dir);
+    if !stamp_matches(&expected, &current) {
+        return action_error("stale".into());
+    }
+    let mut library = match data::read_library(&dir) {
+        Ok(d) => d,
+        Err(e) => return action_error(e),
+    };
+    if let Err(e) = apply_action(&mut library, action) {
+        return action_error(e);
+    }
+    match data::save_library(&dir, &library, false) {
+        Ok(()) => ActionResult { ok: true, reason: None, data: Some(library), stamp: Some(data_stamp(&dir)) },
+        Err(e) => action_error(e),
+    }
+}
+
 #[tauri::command]
 pub fn save_data(app: tauri::AppHandle, data: data::AppData, importing: Option<bool>) -> Result<(), String> {
+    let _guard = ACTION_LOCK.lock().map_err(|_| "写入锁不可用".to_string())?;
     data::save_library(&active_data_dir(&app), &data, importing.unwrap_or(false))
 }
 
@@ -689,5 +873,39 @@ mod tests {
         assert!(rows[3].conflict);
         assert_eq!(rows[3].error.as_deref(), Some("库内已存在"));
         assert_eq!(rows[0].source, "md");
+    }
+
+    #[test]
+    fn stamp_matches_requires_same_path_and_metadata() {
+        use super::DataStamp;
+        let a = DataStamp { path: "C:/data/websites.json".into(), mtime_ms: 10, size: 100 };
+        let b = DataStamp { path: "C:/data/websites.json".into(), mtime_ms: 10, size: 100 };
+        let c = DataStamp { path: "C:/data/websites.json".into(), mtime_ms: 11, size: 100 };
+        let d = DataStamp { path: "C:/other/websites.json".into(), mtime_ms: 10, size: 100 };
+        assert!(super::stamp_matches(&a, &b));
+        assert!(!super::stamp_matches(&a, &c));
+        assert!(!super::stamp_matches(&a, &d));
+    }
+
+    #[test]
+    fn apply_action_adds_updates_and_deletes_sites() {
+        use super::ActionRequest;
+        use crate::data::AppData;
+        let mut data = AppData::default();
+        super::apply_action(&mut data, ActionRequest::AddSite {
+            name: "A".into(), url: "https://a.dev".into(), category_id: None,
+            tags: vec!["t".into()], note: "".into(), starred: false, favicon_path: None,
+        }).unwrap();
+        assert_eq!(data.sites.len(), 1);
+        let id = data.sites[0].id.clone();
+        super::apply_action(&mut data, ActionRequest::UpdateSite {
+            id: id.clone(), name: Some("B".into()), url: None, category_id: None,
+            tags: None, note: Some("n".into()), starred: Some(true), favicon_path: None,
+        }).unwrap();
+        assert_eq!(data.sites[0].name, "B");
+        assert!(data.sites[0].activity.starred);
+        super::apply_action(&mut data, ActionRequest::DeleteSites { ids: vec![id] }).unwrap();
+        assert!(data.sites.is_empty());
+        assert_eq!(data.recycle_bin.len(), 1);
     }
 }

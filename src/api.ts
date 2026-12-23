@@ -1,9 +1,12 @@
 import { invoke } from '@tauri-apps/api/core'
 import { openUrl, revealItemInDir } from '@tauri-apps/plugin-opener'
-import type { AppData, BackupInfo, CheckResult, Settings, Site, SiteCheckResult } from './types'
+import type { AppData, BackupInfo, CheckResult, Settings, Site, SiteCheckResult, DataStamp, ActionRequest, ActionResult } from './types'
 
 export const loadData = () => invoke<AppData>('load_data')
 export const saveData = (data: AppData, importing = false) => invoke<void>('save_data', { data, importing })
+export const getDataStamp = () => invoke<DataStamp>('get_data_stamp')
+export const saveDataChecked = (data: AppData, expected: DataStamp) => invoke<ActionResult>('save_data_checked', { data, expected })
+export const submitAction = (expected: DataStamp, action: ActionRequest) => invoke<ActionResult>('submit_action', { expected, action })
 export interface ImportPreview { data: AppData; added: number; conflicts: number; duplicates: number; invalid: number; source: string; targetVersion: number; rows: ImportRow[] }
 export interface ImportRow { id: string; source: string; sourceLine: number | null; name: string; url: string; category: string; tags: string[]; note: string; starred: boolean; valid: boolean; duplicate: boolean; conflict: boolean; error: string | null }
 export interface CsvRow { id: string; sourceLine: number; name: string; url: string; category: string; tags: string[]; note: string; starred: boolean; valid: boolean; duplicate: boolean; duplicateKind: 'file' | 'library' | null; error: string | null }

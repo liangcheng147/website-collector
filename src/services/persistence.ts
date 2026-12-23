@@ -1,11 +1,12 @@
-import { saveData } from '../api'
-import type { AppData } from '../types'
+import * as api from '../api'
+import type { AppData, DataStamp } from '../types'
 
 interface Library {
   data: AppData
   saving: boolean
   saveError: string
   revision: number
+  libraryStamp: DataStamp | null
 }
 
 // One in-flight write per store. Consecutive changes collapse into the latest revision.
@@ -19,7 +20,22 @@ export function writeLatest(store: Library) {
       let revision: number
       do {
         revision = store.revision
-        await saveData(store.data)
+        let stamp = store.libraryStamp
+        if ('getDataStamp' in api && !stamp) {
+          stamp = await api.getDataStamp().catch(() => null)
+          store.libraryStamp = stamp
+        }
+        if ('saveDataChecked' in api && stamp) {
+          const result = await api.saveDataChecked(store.data, stamp)
+          if (!result.ok) {
+            throw new Error(result.reason === 'stale'
+              ? '数据已被其他窗口修改，请重新加载后再保存'
+              : (result.reason || '保存失败'))
+          }
+          if (result.stamp) store.libraryStamp = result.stamp
+        } else {
+          await api.saveData(store.data)
+        }
       } while (revision !== store.revision)
       store.saveError = ''
     } catch (e) {

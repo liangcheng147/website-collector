@@ -151,3 +151,12 @@ export interface DuplicateMergePreview {
   skipped: string[]
 }
 export interface ImportSummary { added: number; merged: number; duplicates: number }
+/** 数据文件指纹：路径 + 修改时间 + 大小，用于拒绝过期写入。 */
+export interface DataStamp { path: string; mtimeMs: number; size: number }
+export type ActionRequest =
+  | { type: 'add-site'; name: string; url: string; categoryId: string | null; tags: string[]; note: string; starred: boolean; faviconPath: string | null }
+  | { type: 'update-site'; id: string; name?: string; url?: string; categoryId?: string; tags?: string[]; note?: string; starred?: boolean; faviconPath?: string }
+  | { type: 'delete-sites'; ids: string[] }
+  | { type: 'set-starred'; ids: string[]; starred: boolean }
+  | { type: 'add-tags'; ids: string[]; tags: string[] }
+export interface ActionResult { ok: boolean; reason?: string; data?: AppData; stamp?: DataStamp }

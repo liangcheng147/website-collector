@@ -70,6 +70,8 @@ export const initialState = () => ({
     autoStart: false, startHidden: false, trayEnabled: false,
     autoCheck: false, checkInterval: 0, checkScope: 'all', retryCount: 1, concurrency: 3,
   } as Settings,
+  /** 数据文件指纹；写入前校验，拒绝其他窗口/切库后的过期保存。 */
+  libraryStamp: null as import('../types').DataStamp | null,
   sortKey: null as 'name' | 'url' | 'status' | 'category' | 'note' | 'lastCheck' | null,
   sortDir: 'asc' as 'asc' | 'desc',
 })

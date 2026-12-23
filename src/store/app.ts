@@ -326,6 +326,9 @@ export const useAppStore = defineStore('app', {
         }
         this.loadError = ''
         this.dataReady = true
+        if ('getDataStamp' in api) {
+          this.libraryStamp = await api.getDataStamp().catch(() => null)
+        }
       } else {
         // 保留内存中的旧快照和原文件，绝不把空库写回去。
         this.loadError = String(dataResult.reason)
@@ -407,6 +410,9 @@ export const useAppStore = defineStore('app', {
         this.progress = { done: 0, total: 0 }
       }
       this.cancelRequested = false
+      if ('getDataStamp' in api) {
+        void api.getDataStamp().then(stamp => { if (this.data === restored) this.libraryStamp = stamp }).catch(() => {})
+      }
     },
     flash(msg: string, ms: number = FLASH_DURATION_MS) {
       this.flashMsg = msg
