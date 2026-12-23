@@ -65,7 +65,7 @@ vi.mock('../updater', () => ({
 vi.mock('@tauri-apps/api/app', () => ({ getVersion: () => getVersionMock() }))
 
 function backupInfo(name: string, size = 2048, createdAt = 0): BackupInfo {
-  return { path: 'C:/data/backups/' + name, fileName: name, size, createdAt, kind: 'auto', locked: false }
+  return { path: 'C:/data/backups/' + name, fileName: name, size, createdAt, kind: 'auto', locked: false, siteCount: 0, source: 'auto', note: '' }
 }
 
 function seedData(ids: string[] = []): AppData {

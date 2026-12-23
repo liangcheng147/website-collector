@@ -225,7 +225,7 @@ pub fn save_library_in(
             .unwrap_or(0);
         let (changed, marker) = should_auto_backup(&root, &path, new_fingerprint, &period);
         if importing {
-            create_auto_backup_in(dir, app_data_dir)?;
+            create_backup_with_source_in(dir, app_data_dir, BackupKind::Auto, "import")?;
             backup_data_file(dir)?;
         } else if changed {
             create_auto_backup_in(dir, app_data_dir)?;
@@ -309,6 +309,41 @@ pub struct BackupInfo {
     pub kind: &'static str,
     /// 是否已锁定；锁定后自动轮换与删除都不处理，必须先解锁。
     pub locked: bool,
+    /// 备份时的站点数；无法解析时为 0。
+    pub site_count: usize,
+    /// 操作来源：auto / manual / import / restore / migration / operation。
+    pub source: String,
+    /// 用户备注。
+    pub note: String,
+}
+
+fn sidecar(path: &Path, ext: &str) -> PathBuf {
+    path.with_extension(format!(
+        "{}.{}",
+        path.extension().and_then(|e| e.to_str()).unwrap_or("json"),
+        ext
+    ))
+}
+
+fn read_sidecar(path: &Path, ext: &str) -> String {
+    fs::read_to_string(sidecar(path, ext)).unwrap_or_default()
+}
+
+fn write_sidecar(path: &Path, ext: &str, text: &str) -> Result<(), String> {
+    fs::write(sidecar(path, ext), text).map_err(|e| format!("写入备份元数据失败：{e}"))
+}
+
+fn library_site_count(path: &Path) -> usize {
+    fs::read_to_string(path)
+        .ok()
+        .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+        .and_then(|value| {
+            value
+                .get("sites")
+                .and_then(|s| s.as_array())
+                .map(|a| a.len())
+        })
+        .unwrap_or(0)
 }
 
 fn backup_dir(data_dir: &Path) -> PathBuf { data_dir.join(BACKUP_DIR_NAME) }
@@ -579,6 +614,16 @@ fn backup_info(path: &Path) -> Option<BackupInfo> {
         created_at,
         kind: kind_of_name(&name).as_str(),
         locked: is_locked(path),
+        site_count: library_site_count(path),
+        source: {
+            let value = read_sidecar(path, "source");
+            if value.is_empty() {
+                kind_of_name(&name).as_str().to_string()
+            } else {
+                value
+            }
+        },
+        note: read_sidecar(path, "note"),
     })
 }
 
@@ -653,6 +698,15 @@ fn create_backup_kind_in(
     app_data_dir: &Path,
     kind: BackupKind,
 ) -> Result<BackupInfo, String> {
+    create_backup_with_source_in(data_dir, app_data_dir, kind, kind.as_str())
+}
+
+fn create_backup_with_source_in(
+    data_dir: &Path,
+    app_data_dir: &Path,
+    kind: BackupKind,
+    source: &str,
+) -> Result<BackupInfo, String> {
     let src = data_file_path(data_dir);
     if !src.exists() {
         return Err("当前数据文件不存在，无法备份".to_string());
@@ -661,8 +715,63 @@ fn create_backup_kind_in(
     fs::create_dir_all(&dir).map_err(|e| format!("创建备份目录失败：{e}"))?;
     let target = unique_backup_path_for_kind(&dir, kind);
     copy_atomic(&src, &target)?;
+    let _ = write_sidecar(&target, "source", source);
     prune_old_backups(&dir, app_data_dir);
     backup_info(&target).ok_or_else(|| "备份已写入但读取信息失败".to_string())
+}
+
+/// 操作前快照并记录来源（导入、恢复、迁移等）。
+pub fn create_snapshot_with_source_in(
+    data_dir: &Path,
+    app_data_dir: &Path,
+    source: &str,
+) -> Result<BackupInfo, String> {
+    create_backup_with_source_in(data_dir, app_data_dir, BackupKind::Snapshot, source)
+}
+
+/// 预览备份内容：记录数、分类数、标签数与可解析性。
+pub fn preview_backup(path: &Path) -> Result<serde_json::Value, String> {
+    let text = fs::read_to_string(path).map_err(|e| format!("读取备份失败：{e}"))?;
+    let value: serde_json::Value =
+        serde_json::from_str(&text).map_err(|e| format!("备份内容解析失败：{e}"))?;
+    let count = |key: &str| value.get(key).and_then(|v| v.as_array()).map(|a| a.len()).unwrap_or(0);
+    Ok(serde_json::json!({
+        "siteCount": count("sites"),
+        "categoryCount": count("categories"),
+        "tagCount": count("tags"),
+        "recycleCount": count("recycleBin"),
+    }))
+}
+
+/// 导出备份到用户选择的文件路径。
+pub fn export_backup_to(path: &Path, target: &Path) -> Result<(), String> {
+    if let Some(parent) = target.parent() {
+        fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+    }
+    fs::copy(path, target).map_err(|e| format!("导出备份失败：{e}"))?;
+    Ok(())
+}
+
+/// 设置备份备注；空字符串表示清除。
+pub fn set_backup_note_in(
+    data_dir: &Path,
+    app_data_dir: &Path,
+    path: &Path,
+    note: &str,
+) -> Result<BackupInfo, String> {
+    let root = backup_root(data_dir, app_data_dir);
+    let canonical_root = fs::canonicalize(&root).map_err(|e| format!("备份目录不可用：{}", e))?;
+    let canonical = fs::canonicalize(path).map_err(|e| format!("备份文件不存在：{}", e))?;
+    if !crate::favicon::path_is_within(&canonical_root, &canonical) {
+        return Err("操作失败：目标不在备份目录内".to_string());
+    }
+    let trimmed = note.trim();
+    if trimmed.is_empty() {
+        let _ = fs::remove_file(sidecar(&canonical, "note"));
+    } else {
+        write_sidecar(&canonical, "note", trimmed)?;
+    }
+    backup_info(&canonical).ok_or_else(|| "备份信息读取失败".to_string())
 }
 
 /// 锁定或解锁备份；锁定后自动轮换和删除都不处理，必须先解锁。
@@ -734,6 +843,7 @@ pub fn restore_backup_in(
         // 操作前快照：即使当前库损坏也先另存原始文件，便于排查与救援
         let snapshot = unique_backup_path_for_kind(&dir, BackupKind::Snapshot);
         copy_atomic(&current, &snapshot)?;
+        let _ = write_sidecar(&snapshot, "source", "restore");
         prune_old_backups(&dir, app_data_dir);
     }
     save_data(data_dir, &incoming)?;
@@ -1348,6 +1458,40 @@ assert_eq!(loaded.sites[0].name, "React");
         assert!(local_period_key("weekly").contains("-W"));
         assert_eq!(local_period_key("monthly").len(), 7);
         assert_eq!(local_period_key("unknown"), local_period_key("daily"));
+    }
+
+    #[test]
+    fn backup_metadata_has_site_count_source_and_note() {
+        let d = tmp_dir("bk_meta");
+        save_data(&d, &backup_sample("A")).unwrap();
+        let info = create_snapshot_with_source_in(&d, &d, "migration").unwrap();
+        assert_eq!(info.site_count, 1);
+        assert_eq!(info.kind, "snapshot");
+        assert_eq!(info.source, "migration");
+        assert!(info.note.is_empty());
+        set_backup_note_in(&d, &d, Path::new(&info.path), "迁移前保留").unwrap();
+        let listed = list_backups(&d).into_iter().find(|i| i.path == info.path).unwrap();
+        assert_eq!(listed.note, "迁移前保留");
+        set_backup_note_in(&d, &d, Path::new(&info.path), "  ").unwrap();
+        assert!(list_backups(&d).iter().find(|i| i.path == info.path).unwrap().note.is_empty());
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn backup_preview_export_and_note_reject_outside_paths() {
+        let d = tmp_dir("bk_preview");
+        save_data(&d, &backup_sample("A")).unwrap();
+        let info = create_backup_in(&d, &d).unwrap();
+        let preview = preview_backup(Path::new(&info.path)).unwrap();
+        assert_eq!(preview["siteCount"], 1);
+        let exported = d.join("exported.json");
+        export_backup_to(Path::new(&info.path), &exported).unwrap();
+        assert!(exported.exists());
+        let outside = d.parent().unwrap().join(format!("outside_{}.json", std::process::id()));
+        fs::write(&outside, b"{}").unwrap();
+        assert!(set_backup_note_in(&d, &d, &outside, "x").is_err());
+        let _ = fs::remove_file(&outside);
+        let _ = fs::remove_dir_all(&d);
     }
 
     #[test]

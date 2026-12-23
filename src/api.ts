@@ -71,6 +71,10 @@ export const restoreBackup = (path: string) => invoke<AppData>('restore_backup',
 export const setBackupLock = (path: string, locked: boolean) =>
   invoke<BackupInfo>('set_backup_lock', { path, locked })
 export const deleteBackup = (path: string) => invoke<void>('delete_backup', { path })
+export const previewBackup = (path: string) => invoke<{ siteCount: number; categoryCount: number; tagCount: number; recycleCount: number }>('preview_backup', { path })
+export const exportBackup = (path: string, target: string) => invoke<void>('export_backup', { path, target })
+export const setBackupNote = (path: string, note: string) => invoke<BackupInfo>('set_backup_note', { path, note })
+export const revealBackup = (path: string) => invoke<void>('reveal_backup', { path })
 export const getDataUsage = () => invoke<DataUsage>('get_data_usage')
 export const previewMigration = (target: string) => invoke<MigrationPlan>('preview_migration', { target })
 export const executeMigration = (target: string, mode: 'merge' | 'use-target') =>

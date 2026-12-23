@@ -16,6 +16,7 @@ import { CANCEL_FOCUS_DIALOG } from '../utils/confirm'
 import { resetTableLayout } from '../composables/useTableLayout'
 import { resetSidebarWidth } from '../composables/useSidebarResize'
 import MigrationModal from './MigrationModal.vue'
+import BackupManagerModal from './BackupManagerModal.vue'
 import { SEARCH_HISTORY_CLEARED_EVENT } from '../store/settings'
 import appIcon from '../../src-tauri/icons/128x128.png'
 import type { BackupInfo, CheckScope, Settings, DataUsage } from '../types'
@@ -403,6 +404,7 @@ async function openDir() {
 const dataDirBusy = ref(false)
 const backupDirBusy = ref(false)
 const migrationOpen = ref(false)
+const backupManagerOpen = ref(false)
 const usage = ref<DataUsage | null>(null)
 const MODE_LABEL: Record<'standard' | 'portable' | 'custom', string> = {
   standard: '标准目录（系统用户目录）',
@@ -1366,6 +1368,7 @@ function askRestore(b: BackupInfo) {
             </div>
             <div class="backup-actions">
               <n-button size="small" type="primary" :loading="backupBusy" data-testid="btn-create-backup" @click="makeBackup">立即备份</n-button>
+              <n-button size="small" data-testid="btn-backup-manager" @click="backupManagerOpen = true">管理备份…</n-button>
               <n-button
                 size="small"
                 type="primary"
@@ -1412,6 +1415,7 @@ function askRestore(b: BackupInfo) {
               </div>
             </div>
             <n-text v-else class="group-hint" depth="3">暂无备份。点击「立即备份」创建第一份；恢复前也会自动为当前数据留一份快照。</n-text>
+            <BackupManagerModal v-if="backupManagerOpen" @close="backupManagerOpen = false" />
           </div>
           <div class="section-reset-row">
             <n-button size="small" quaternary data-testid="btn-reset-storage" @click="resetSection">恢复本页默认值</n-button>

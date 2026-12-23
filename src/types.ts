@@ -144,6 +144,9 @@ export interface BackupInfo {
   createdAt: number
   kind: 'auto' | 'manual' | 'snapshot' | 'unknown'
   locked: boolean
+  siteCount: number
+  source: string
+  note: string
 }
 export interface DuplicateGroup {
   key: string

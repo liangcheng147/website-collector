@@ -396,6 +396,52 @@ pub fn delete_backup(app: tauri::AppHandle, path: String) -> Result<(), String> 
     data::delete_backup_in(&dir, &app_data_dir(&app), std::path::Path::new(&path))
 }
 
+/// 备份详情预览：记录数、分类数、标签数、回收站数。
+#[tauri::command]
+pub fn preview_backup(app: tauri::AppHandle, path: String) -> Result<serde_json::Value, String> {
+    let dir = active_data_dir(&app);
+    let root = data::backup_root(&dir, &app_data_dir(&app));
+    let canonical_root = std::fs::canonicalize(&root).map_err(|e| format!("备份目录不可用：{e}"))?;
+    let canonical = std::fs::canonicalize(&path).map_err(|e| format!("备份文件不存在：{e}"))?;
+    if !favicon::path_is_within(&canonical_root, &canonical) {
+        return Err("预览失败：目标不在备份目录内".to_string());
+    }
+    data::preview_backup(&canonical)
+}
+
+/// 导出备份到用户选择的路径。
+#[tauri::command]
+pub fn export_backup(app: tauri::AppHandle, path: String, target: String) -> Result<(), String> {
+    let dir = active_data_dir(&app);
+    let root = data::backup_root(&dir, &app_data_dir(&app));
+    let canonical_root = std::fs::canonicalize(&root).map_err(|e| format!("备份目录不可用：{e}"))?;
+    let canonical = std::fs::canonicalize(&path).map_err(|e| format!("备份文件不存在：{e}"))?;
+    if !favicon::path_is_within(&canonical_root, &canonical) {
+        return Err("导出失败：目标不在备份目录内".to_string());
+    }
+    data::export_backup_to(&canonical, std::path::Path::new(&target))
+}
+
+/// 设置或清除备份备注。
+#[tauri::command]
+pub fn set_backup_note(app: tauri::AppHandle, path: String, note: String) -> Result<data::BackupInfo, String> {
+    let dir = active_data_dir(&app);
+    data::set_backup_note_in(&dir, &app_data_dir(&app), std::path::Path::new(&path), &note)
+}
+
+/// 在文件管理器中定位备份文件。
+#[tauri::command]
+pub fn reveal_backup(app: tauri::AppHandle, path: String) -> Result<(), String> {
+    let dir = active_data_dir(&app);
+    let root = data::backup_root(&dir, &app_data_dir(&app));
+    let canonical_root = std::fs::canonicalize(&root).map_err(|e| format!("备份目录不可用：{e}"))?;
+    let canonical = std::fs::canonicalize(&path).map_err(|e| format!("备份文件不存在：{e}"))?;
+    if !favicon::path_is_within(&canonical_root, &canonical) {
+        return Err("定位失败：目标不在备份目录内".to_string());
+    }
+    tauri_plugin_opener::reveal_item_in_dir(canonical).map_err(|e| e.to_string())
+}
+
 /// 生成迁移计划：只检查与预览，不写任何文件。
 #[tauri::command]
 pub fn preview_migration(app: tauri::AppHandle, target: String) -> Result<crate::migrate::MigrationPlan, String> {
