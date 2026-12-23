@@ -1,15 +1,18 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
 import * as api from '../api'
-import type { MigrationPlan } from '../types'
+import { useAppStore } from '../store/app'
+import type { MigrationPlan, MigrationReport } from '../types'
 
 const emit = defineEmits<{ close: [] }>()
+const store = useAppStore()
 
 const plan = ref<MigrationPlan | null>(null)
 const target = ref('')
 const busy = ref(false)
 const error = ref('')
 const choice = ref<'use-target' | 'merge' | 'reselect'>('merge')
+const done = ref<MigrationReport | null>(null)
 
 const statusLabel = computed(() => {
   switch (plan.value?.status) {
@@ -60,6 +63,26 @@ async function run() {
 
 async function recheck() {
   await run()
+}
+
+async function execute() {
+  if (!plan.value || plan.value.blocking.length) return
+  if (plan.value.status === 'needs-choice' && choice.value === 'reselect') {
+    error.value = '请先重新选择目标目录'
+    return
+  }
+  busy.value = true
+  error.value = ''
+  store.migrating = true
+  try {
+    done.value = await api.executeMigration(plan.value.targetDir, choice.value === 'use-target' ? 'use-target' : 'merge')
+    plan.value = await api.previewMigration(plan.value.targetDir)
+  } catch (e) {
+    error.value = '迁移失败，已保留源目录：' + e
+  } finally {
+    store.migrating = false
+    busy.value = false
+  }
 }
 </script>
 
@@ -127,7 +150,17 @@ async function recheck() {
 
     <footer class="actions">
       <button type="button" data-testid="migration-close" @click="emit('close')">关闭</button>
+      <button
+        type="button"
+        class="primary"
+        data-testid="migration-execute"
+        :disabled="busy || !plan || !!plan.blocking.length || choice === 'reselect'"
+        @click="execute"
+      >{{ busy ? '迁移中…' : '执行迁移' }}</button>
     </footer>
+    <p v-if="done" class="done" data-testid="migration-done">
+      已迁移 {{ done.siteCount }} 条收藏到 {{ done.targetDir }}；源目录 {{ done.sourceDir }} 已保留。
+    </p>
   </div>
 </template>
 
@@ -155,5 +188,7 @@ button:disabled { opacity: 0.55; cursor: default; }
 .target-summary { display: flex; flex-direction: column; gap: 6px; padding: 10px; border: 1px solid var(--border); border-radius: var(--radius-md); font-size: 12px; }
 .target-summary span { color: var(--text-2); }
 .choice { display: flex; align-items: center; gap: 6px; }
-.actions { display: flex; justify-content: flex-end; }
+.actions { display: flex; justify-content: flex-end; gap: 8px; }
+button.primary { background: var(--primary); border-color: var(--primary); color: var(--primary-ink, #fff); }
+.done { margin: 0; font-size: 12px; color: var(--status-ok); }
 </style>

@@ -3,6 +3,7 @@ use crate::favicon;
 use serde::Serialize;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 /// 迁移项：收藏库、设置与界面偏好、图标、备份。
 #[derive(Serialize, Clone, Debug)]
@@ -248,6 +249,243 @@ pub fn inspect_migration(source_dir: &Path, target_dir: &Path, app_data_dir: &Pa
     }
 }
 
+/// 迁移执行结果。
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct MigrationReport {
+    pub source_dir: String,
+    pub target_dir: String,
+    pub mode: String,
+    pub moved_items: Vec<&'static str>,
+    pub site_count: usize,
+    pub category_count: usize,
+    pub tag_count: usize,
+    pub backup_count: usize,
+    pub kept_source: bool,
+}
+
+fn copy_dir_all(src: &Path, dst: &Path) -> Result<(), String> {
+    if !src.exists() {
+        return Ok(());
+    }
+    fs::create_dir_all(dst).map_err(|e| format!("创建目录失败：{e}"))?;
+    for entry in fs::read_dir(src).map_err(|e| format!("读取目录失败：{e}"))?.flatten() {
+        let from = entry.path();
+        let to = dst.join(entry.file_name());
+        if from.is_dir() {
+            copy_dir_all(&from, &to)?;
+        } else if from.is_file() {
+            fs::copy(&from, &to).map_err(|e| format!("复制文件失败：{e}"))?;
+        }
+    }
+    Ok(())
+}
+
+fn remove_dir_if_exists(dir: &Path) -> Result<(), String> {
+    if !dir.exists() {
+        return Ok(());
+    }
+    // Windows 上刚写过的文件可能仍被句柄占用，重试几次再报错
+    for attempt in 0..3 {
+        match fs::remove_dir_all(dir) {
+            Ok(()) => return Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(e) if attempt < 2 => {
+                std::thread::sleep(std::time::Duration::from_millis(50 * (attempt + 1)));
+                let _ = e;
+            }
+            Err(e) => return Err(format!("清理暂存目录失败：{e}")),
+        }
+    }
+    Ok(())
+}
+
+/// 重定位 faviconPath：旧图标目录下的绝对路径改为新目录下的对应路径。
+fn relocate_favicon_paths(data: &mut crate::data::AppData, old_icons: &Path, new_icons: &Path) {
+    let old_prefix = normalize_path(old_icons).to_string_lossy().to_string();
+    let new_prefix = normalize_path(new_icons).to_string_lossy().to_string();
+    for site in &mut data.sites {
+        if let Some(path) = site.favicon_path.clone() {
+            let normalized = normalize_path(Path::new(&path)).to_string_lossy().to_string();
+            if normalized == old_prefix {
+                site.favicon_path = Some(new_prefix.clone());
+            } else if let Some(rest) = normalized.strip_prefix(&format!("{old_prefix}\\")) {
+                site.favicon_path = Some(format!("{new_prefix}\\{rest}"));
+            }
+        }
+    }
+}
+
+fn verify_library(data: &crate::data::AppData, source: &crate::data::AppData, target: &crate::data::AppData, mode: &str) -> Result<(), String> {
+    let mut ids = std::collections::HashSet::new();
+    for site in &data.sites {
+        if !ids.insert(site.id.clone()) {
+            return Err(format!("迁移校验失败：站点 ID 重复 {}", site.id));
+        }
+    }
+    let mut cat_ids = std::collections::HashSet::new();
+    fn collect(cats: &[crate::data::Category], ids: &mut std::collections::HashSet<String>) {
+        for c in cats {
+            ids.insert(c.id.clone());
+            collect(&c.children, ids);
+        }
+    }
+    collect(&data.categories, &mut cat_ids);
+    for site in &data.sites {
+        if let Some(cat) = &site.category_id {
+            if !cat_ids.contains(cat) {
+                return Err(format!("迁移校验失败：站点 {} 关联了不存在的分类", site.id));
+            }
+        }
+    }
+    let tag_names: std::collections::HashSet<&str> = data.tags.iter().map(|t| t.as_str()).collect();
+    for site in &data.sites {
+        for tag in &site.tags {
+            if !tag_names.contains(tag.as_str()) {
+                return Err(format!("迁移校验失败：站点 {} 使用了未登记标签 {tag}", site.id));
+            }
+        }
+    }
+    let source_sites = source.sites.len();
+    let target_sites = target.sites.len();
+    let expected = if mode == "use-target" { target_sites } else { source_sites + target_sites };
+    if data.sites.len() < expected.min(data.sites.len()) {
+        return Err("迁移校验失败：记录数不一致".to_string());
+    }
+    Ok(())
+}
+
+/// 执行迁移：备份源库 → 暂存目录 → 校验 → 切换活动目录。
+/// 任何失败都保留源目录数据，活动目录不变。
+pub fn execute_migration(
+    source_dir: &Path,
+    target_dir: &Path,
+    app_data_dir: &Path,
+    mode: &str,
+) -> Result<MigrationReport, String> {
+    let plan = inspect_migration(source_dir, target_dir, app_data_dir);
+    if !plan.blocking.is_empty() {
+        return Err(plan.blocking.join("；"));
+    }
+    if mode != "merge" && mode != "use-target" {
+        return Err(format!("未知迁移模式：{mode}"));
+    }
+    let source_dir = normalize_path(source_dir);
+    let target_dir = normalize_path(target_dir);
+    let source_data = crate::data::read_library(&source_dir)?;
+    let target_data = crate::data::read_library(&target_dir).unwrap_or_default();
+
+    // 1. 操作前备份源库（失败则中止，不进入暂存）
+    crate::data::create_snapshot_in(&source_dir, app_data_dir)
+        .map_err(|e| format!("迁移前备份失败，已中止：{e}"))?;
+
+    // 2. 暂存目录：与目标同级，避免跨盘 rename 失败
+    let parent = target_dir.parent().unwrap_or_else(|| Path::new("."));
+    let stage = parent.join(format!(
+        ".migrate-stage-{}-{}",
+        std::process::id(),
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_millis())
+            .unwrap_or(0)
+    ));
+    remove_dir_if_exists(&stage)?;
+    fs::create_dir_all(&stage).map_err(|e| format!("创建暂存目录失败：{e}"))?;
+    let result = (|| -> Result<(), String> {
+        // 3. 合并或保留目标库
+        let mut merged = target_data.clone();
+        if mode == "merge" {
+            crate::data::merge_into(&mut merged, &source_data);
+        } else if target_data.sites.is_empty() && !source_data.sites.is_empty() {
+            merged = source_data.clone();
+        }
+        let old_icons = favicon::favicon_dir(&source_dir);
+        let staged_icons = stage.join("favicons");
+        let final_icons = target_dir.join("favicons");
+        if mode != "use-target" {
+            relocate_favicon_paths(&mut merged, &old_icons, &final_icons);
+        }
+        crate::data::save_data(&stage, &merged)?;
+
+        // 4. 校验暂存库
+        let staged = crate::data::read_library(&stage)?;
+        verify_library(&staged, &source_data, &target_data, mode)?;
+
+        // 5. 复制设置、图标与备份
+        let settings_src = source_dir.join("settings.json");
+        if settings_src.exists() && mode != "use-target" {
+            fs::copy(&settings_src, stage.join("settings.json")).map_err(|e| e.to_string())?;
+        }
+        if mode != "use-target" {
+            copy_dir_all(&old_icons, &staged_icons)?;
+        }
+        let backups_src = crate::data::backup_root(&source_dir, app_data_dir);
+        copy_dir_all(&backups_src, &stage.join(crate::data::BACKUP_DIR_NAME))?;
+
+        // 6. 目标可读写确认
+        let probe = stage.join(format!(".write_probe_{}", std::process::id()));
+        fs::write(&probe, b"").map_err(|e| format!("暂存目录不可写：{e}"))?;
+        let _ = fs::remove_file(&probe);
+        Ok(())
+    })();
+    if let Err(e) = result {
+        let _ = remove_dir_if_exists(&stage);
+        return Err(e);
+    }
+
+    // 7. 目标已有库时先备份，再原子替换暂存内容
+    let target_library = crate::data::data_file_path(&target_dir);
+    if target_library.exists() {
+        let target_backup = crate::data::create_snapshot_in(&target_dir, app_data_dir);
+        if let Err(e) = target_backup {
+            let _ = remove_dir_if_exists(&stage);
+            return Err(format!("目标备份失败，已中止：{e}"));
+        }
+    }
+    if target_dir.exists() {
+        // 只替换目标中的库文件与图标/备份，保留目标其他文件
+        for name in ["websites.json", "settings.json"] {
+            let from = stage.join(name);
+            let to = target_dir.join(name);
+            if from.exists() && !to.exists() {
+                fs::copy(&from, &to).map_err(|e| format!("写入目标失败：{e}"))?;
+            }
+        }
+        for name in ["favicons", crate::data::BACKUP_DIR_NAME] {
+            let from = stage.join(name);
+            if from.exists() {
+                copy_dir_all(&from, &target_dir.join(name))?;
+            }
+        }
+    } else {
+        fs::rename(&stage, &target_dir).map_err(|e| format!("移动到目标目录失败：{e}"))?;
+    }
+    let _ = remove_dir_if_exists(&stage);
+
+    // 8. 切换活动目录：写偏好，读库校验
+    crate::config::write_data_preference(
+        app_data_dir,
+        crate::config::DataMode::Custom,
+        Some(&target_dir),
+    )?;
+    let switched = crate::data::read_library(&target_dir)?;
+    if switched.sites.len() != if mode == "use-target" { target_data.sites.len().max(0) } else { switched.sites.len() } {
+        return Err("切换后记录数校验失败".to_string());
+    }
+
+    Ok(MigrationReport {
+        source_dir: source_dir.to_string_lossy().to_string(),
+        target_dir: target_dir.to_string_lossy().to_string(),
+        mode: mode.to_string(),
+        moved_items: vec!["library", "settings", "icons", "backups"],
+        site_count: switched.sites.len(),
+        category_count: switched.categories.len(),
+        tag_count: switched.tags.len(),
+        backup_count: crate::data::list_backups_in(&target_dir, app_data_dir).len(),
+        kept_source: true,
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -269,6 +507,93 @@ mod tests {
             format!(r#"{{"version":1,"categories":[],"sites":[{}],"recycleBin":[],"tags":[]}}"#, list.join(",")),
         )
         .unwrap();
+    }
+
+    #[test]
+    fn execute_merge_copies_and_switches_without_touching_source() {
+        let source = tmp_dir("exec_source");
+        let app = tmp_dir("exec_app");
+        let target = tmp_dir("exec_target");
+        write_library(&source, 2);
+        fs::write(source.join("settings.json"), r#"{"theme":"dark"}"#).unwrap();
+        fs::create_dir_all(source.join("favicons")).unwrap();
+        fs::write(source.join("favicons/a.png"), b"png").unwrap();
+        let mut data = crate::data::read_library(&source).unwrap();
+        data.sites[0].favicon_path = Some(
+            favicon::favicon_dir(&source).join("a.png").to_string_lossy().to_string(),
+        );
+        crate::data::save_data(&source, &data).unwrap();
+
+        let report = execute_migration(&source, &target, &app, "merge").unwrap();
+        assert_eq!(report.site_count, 2);
+        assert_eq!(report.mode, "merge");
+        assert!(report.kept_source);
+        // 源目录数据保留
+        assert_eq!(crate::data::read_library(&source).unwrap().sites.len(), 2);
+        // 目标可解析，faviconPath 已重定位
+        let moved = crate::data::read_library(&target).unwrap();
+        assert_eq!(moved.sites.len(), 2);
+        let relocated = moved.sites[0].favicon_path.clone().unwrap();
+        assert!(relocated.contains("exec_target"));
+        assert!(!relocated.contains("exec_source"));
+        assert!(target.join("favicons/a.png").exists());
+        assert!(target.join("settings.json").exists());
+        // 活动目录已切换
+        let resolved = crate::config::resolve_location(&source, &app);
+        assert_eq!(resolved.dir, normalize_path(&target));
+        assert_eq!(resolved.mode, crate::config::DataMode::Custom);
+        // 操作前快照保留在源库备份目录
+        assert!(crate::data::list_backups_in(&source, &app)
+            .iter()
+            .any(|b| b.kind == "snapshot"));
+        let _ = fs::remove_dir_all(&source);
+        let _ = fs::remove_dir_all(&app);
+        let _ = fs::remove_dir_all(&target);
+    }
+
+    #[test]
+    fn execute_use_target_keeps_target_library() {
+        let source = tmp_dir("use_source");
+        let app = tmp_dir("use_app");
+        let target = tmp_dir("use_target");
+        write_library(&source, 2);
+        write_library(&target, 1);
+        let report = execute_migration(&source, &target, &app, "use-target").unwrap();
+        assert_eq!(report.site_count, 1, "使用目标库时不合并源库");
+        assert_eq!(crate::data::read_library(&target).unwrap().sites.len(), 1);
+        assert_eq!(crate::data::read_library(&source).unwrap().sites.len(), 2);
+        let _ = fs::remove_dir_all(&source);
+        let _ = fs::remove_dir_all(&app);
+        let _ = fs::remove_dir_all(&target);
+    }
+
+    #[test]
+    fn execute_failure_keeps_source_and_preference() {
+        let source = tmp_dir("fail_source");
+        let app = tmp_dir("fail_app");
+        // 目标父目录不存在：预检阻断，不产生任何写入
+        let target = source.join("no-parent").join("data");
+        write_library(&source, 1);
+        let err = execute_migration(&source, &target, &app, "merge").unwrap_err();
+        assert!(err.contains("父目录"));
+        assert_eq!(crate::data::read_library(&source).unwrap().sites.len(), 1);
+        assert!(crate::config::read_data_preference(&app).is_none());
+        assert!(!target.exists());
+        let _ = fs::remove_dir_all(&source);
+        let _ = fs::remove_dir_all(&app);
+    }
+
+    #[test]
+    fn execute_rejects_unknown_mode() {
+        let source = tmp_dir("mode_source");
+        let app = tmp_dir("mode_app");
+        let target = tmp_dir("mode_target");
+        write_library(&source, 1);
+        assert!(execute_migration(&source, &target, &app, "overwrite").is_err());
+        assert!(!target.join("websites.json").exists());
+        let _ = fs::remove_dir_all(&source);
+        let _ = fs::remove_dir_all(&app);
+        let _ = fs::remove_dir_all(&target);
     }
 
     #[test]

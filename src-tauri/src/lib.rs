@@ -110,6 +110,7 @@ pub fn run() {
             commands::restore_backup,
             commands::get_data_usage,
             commands::preview_migration,
+            commands::execute_migration,
             commands::set_backup_dir,
             commands::open_backup_dir,
             commands::set_backup_lock,

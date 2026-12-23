@@ -408,6 +408,28 @@ pub fn preview_migration(app: tauri::AppHandle, target: String) -> Result<crate:
     ))
 }
 
+/// 执行迁移：暂停写入 → 备份源库 → 暂存 → 校验 → 切换活动目录。
+/// 持有 ACTION_LOCK，期间所有写命令排队等待，失败继续用源目录。
+#[tauri::command]
+pub fn execute_migration(
+    app: tauri::AppHandle,
+    target: String,
+    mode: String,
+) -> Result<crate::migrate::MigrationReport, String> {
+    let _guard = ACTION_LOCK.lock().map_err(|_| "写入锁不可用".to_string())?;
+    let source = active_data_dir(&app);
+    let app_dir = app_data_dir(&app);
+    let report = crate::migrate::execute_migration(
+        &source,
+        std::path::Path::new(&target),
+        &app_dir,
+        &mode,
+    )?;
+    let _ = app.emit("data-changed", ());
+    let _ = app.emit("migration-completed", report.site_count);
+    Ok(report)
+}
+
 /// 数据占用：活动库、图标、备份与合计；用于数据与备份页展示。
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]

@@ -13,7 +13,7 @@ export function useSchedule() {
   function tick() {
     const { autoCheck, checkInterval } = store.settings
     if (!autoCheck || checkInterval <= 0 || store.checking || store.checkingConnection || store.loadError ||
-        store.saving || store.saveError || document.querySelector('.n-modal')) return
+        store.saving || store.saveError || store.migrating || document.querySelector('.n-modal')) return
     if (Date.now() - last < checkInterval * 60_000) return
     rememberTime()
     void store.checkByScope('stale', undefined, true)

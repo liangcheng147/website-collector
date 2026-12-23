@@ -1,6 +1,6 @@
 import { invoke } from '@tauri-apps/api/core'
 import { openUrl, revealItemInDir } from '@tauri-apps/plugin-opener'
-import type { AppData, BackupInfo, CheckResult, Settings, Site, SiteCheckResult, DataStamp, ActionRequest, ActionResult, DataLocation, DataMode, DataUsage, MigrationPlan } from './types'
+import type { AppData, BackupInfo, CheckResult, Settings, Site, SiteCheckResult, DataStamp, ActionRequest, ActionResult, DataLocation, DataMode, DataUsage, MigrationPlan, MigrationReport } from './types'
 
 export const loadData = () => invoke<AppData>('load_data')
 export const saveData = (data: AppData, importing = false) => invoke<void>('save_data', { data, importing })
@@ -73,6 +73,8 @@ export const setBackupLock = (path: string, locked: boolean) =>
 export const deleteBackup = (path: string) => invoke<void>('delete_backup', { path })
 export const getDataUsage = () => invoke<DataUsage>('get_data_usage')
 export const previewMigration = (target: string) => invoke<MigrationPlan>('preview_migration', { target })
+export const executeMigration = (target: string, mode: 'merge' | 'use-target') =>
+  invoke<MigrationReport>('execute_migration', { target, mode })
 /** 设置独立备份目录；dir 为 null 时恢复默认（活动数据目录下的 backups/） */
 export const setBackupDir = (dir: string | null) => invoke<DataUsage>('set_backup_dir', { dir })
 export const openBackupDir = () => invoke<void>('open_backup_dir')

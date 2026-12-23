@@ -227,3 +227,14 @@ export interface MigrationPlan {
   warnings: string[]
   status: 'blocked' | 'needs-choice' | 'ready'
 }
+export interface MigrationReport {
+  sourceDir: string
+  targetDir: string
+  mode: 'merge' | 'use-target'
+  movedItems: string[]
+  siteCount: number
+  categoryCount: number
+  tagCount: number
+  backupCount: number
+  keptSource: boolean
+}

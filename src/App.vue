@@ -62,6 +62,7 @@ let slowTimer: number | undefined
 let unlistenClose: (() => void) | undefined
 let unlistenTray: (() => void) | undefined
 let unlistenDataChanged: (() => void) | undefined
+let unlistenMigration: (() => void) | undefined
 let trayRefreshTimer: number | undefined
 const bootStart = typeof performance !== 'undefined' ? performance.now() : Date.now()
 let viewSaveTimer: number | undefined
@@ -577,6 +578,12 @@ onMounted(async () => {
   try {
     unlistenDataChanged = await listen('data-changed', () => { void store.init() })
   } catch { /* 浏览器或旧后端没有数据变更事件 */ }
+  try {
+    unlistenMigration = await listen('migration-completed', () => {
+      void store.init()
+      void store.refreshLocation()
+    })
+  } catch { /* 旧后端没有迁移事件 */ }
   store.startSystemThemeWatch()
   const elapsed = typeof performance !== 'undefined' ? performance.now() - bootStart : 0
   skeletonTimer = window.setTimeout(() => { skeleton.value = true }, Math.max(0, 300 - elapsed))
@@ -614,6 +621,7 @@ onUnmounted(() => {
   unlistenClose?.()
   unlistenTray?.()
   unlistenDataChanged?.()
+  unlistenMigration?.()
   if (trayRefreshTimer !== undefined) window.clearTimeout(trayRefreshTimer)
   store.stopSystemThemeWatch()
   if (viewSaveTimer !== undefined) window.clearTimeout(viewSaveTimer)

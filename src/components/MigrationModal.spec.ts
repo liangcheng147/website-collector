@@ -1,13 +1,16 @@
 // @vitest-environment happy-dom
 import { mount, flushPromises } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { createPinia, setActivePinia } from 'pinia'
 import MigrationModal from './MigrationModal.vue'
 import type { MigrationPlan } from '../types'
 
 const previewMigrationMock = vi.fn()
+const executeMigrationMock = vi.fn()
 
 vi.mock('../api', () => ({
   previewMigration: (...args: unknown[]) => previewMigrationMock(...args),
+  executeMigration: (...args: unknown[]) => executeMigrationMock(...args),
 }))
 
 function plan(overrides: Partial<MigrationPlan> = {}): MigrationPlan {
@@ -33,7 +36,19 @@ function plan(overrides: Partial<MigrationPlan> = {}): MigrationPlan {
 
 describe('MigrationModal', () => {
   beforeEach(() => {
+    setActivePinia(createPinia())
     previewMigrationMock.mockReset().mockResolvedValue(plan())
+    executeMigrationMock.mockReset().mockResolvedValue({
+      sourceDir: 'C:/old-data',
+      targetDir: 'D:/new-data',
+      mode: 'merge',
+      movedItems: ['library'],
+      siteCount: 2,
+      categoryCount: 0,
+      tagCount: 0,
+      backupCount: 0,
+      keptSource: true,
+    })
   })
 
   it('预检展示源、目标、大小、迁移项且不执行写入', async () => {
@@ -91,5 +106,26 @@ describe('MigrationModal', () => {
     await flushPromises()
     expect(wrapper.get('[data-testid="migration-error"]').text()).toContain('目录不可读')
     expect(wrapper.find('[data-testid="migration-target-summary"]').exists()).toBe(false)
+  })
+
+  it('阻断时不能执行迁移', async () => {
+    previewMigrationMock.mockResolvedValue(plan({ status: 'blocked', blocking: ['目标不可写'] }))
+    const wrapper = mount(MigrationModal)
+    await wrapper.get('[data-testid="migration-target"]').setValue('D:/bad')
+    await wrapper.get('[data-testid="migration-recheck"]').trigger('click')
+    await flushPromises()
+    expect((wrapper.get('[data-testid="migration-execute"]').element as HTMLButtonElement).disabled).toBe(true)
+    expect(executeMigrationMock).not.toHaveBeenCalled()
+  })
+
+  it('执行成功后展示结果并刷新计划', async () => {
+    const wrapper = mount(MigrationModal)
+    await wrapper.get('[data-testid="migration-target"]').setValue('D:/new-data')
+    await wrapper.get('[data-testid="migration-recheck"]').trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-testid="migration-execute"]').trigger('click')
+    await flushPromises()
+    expect(executeMigrationMock).toHaveBeenCalledWith('D:/new-data', 'merge')
+    expect(wrapper.get('[data-testid="migration-done"]').text()).toContain('已迁移 2 条收藏')
   })
 })

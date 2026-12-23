@@ -71,6 +71,8 @@ export const initialState = () => ({
     backupLimit: 30, backupFrequency: 'daily',
     autoCheck: false, checkInterval: 0, checkScope: 'all', retryCount: 1, concurrency: 3,
   } as Settings,
+  /** 迁移执行中：暂停检测调度与新写入。 */
+  migrating: false,
   /** 数据文件指纹；写入前校验，拒绝其他窗口/切库后的过期保存。 */
   libraryStamp: null as import('../types').DataStamp | null,
   sortKey: null as 'name' | 'url' | 'status' | 'category' | 'note' | 'lastCheck' | null,
