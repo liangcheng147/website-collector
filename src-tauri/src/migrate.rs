@@ -4,7 +4,11 @@ use crate::zipw;
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
+
+/// 暂存目录序号：同一毫秒内并发的迁移也不能共用路径。
+static STAGE_SEQ: AtomicU64 = AtomicU64::new(0);
 
 /// 迁移项：收藏库、设置与界面偏好、图标、备份。
 #[derive(Serialize, Clone, Debug)]
@@ -410,7 +414,12 @@ fn relocate_favicon_paths(data: &mut crate::data::AppData, old_icons: &Path, new
     }
 }
 
-fn verify_library(data: &crate::data::AppData, source: &crate::data::AppData, target: &crate::data::AppData, mode: &str) -> Result<(), String> {
+fn verify_library(
+    data: &crate::data::AppData,
+    source: &crate::data::AppData,
+    target: &crate::data::AppData,
+    mode: &str,
+) -> Result<(), String> {
     let mut ids = std::collections::HashSet::new();
     for site in &data.sites {
         if !ids.insert(site.id.clone()) {
@@ -440,11 +449,43 @@ fn verify_library(data: &crate::data::AppData, source: &crate::data::AppData, ta
             }
         }
     }
-    let source_sites = source.sites.len();
-    let target_sites = target.sites.len();
-    let expected = if mode == "use-target" { target_sites } else { source_sites + target_sites };
-    if data.sites.len() < expected.min(data.sites.len()) {
-        return Err("迁移校验失败：记录数不一致".to_string());
+
+    if mode == "use-target" {
+        // 直接使用目标：站点集合与字段必须与目标完全一致
+        let expected: std::collections::HashMap<&str, &crate::data::Site> =
+            target.sites.iter().map(|s| (s.id.as_str(), s)).collect();
+        let actual: std::collections::HashMap<&str, &crate::data::Site> =
+            data.sites.iter().map(|s| (s.id.as_str(), s)).collect();
+        if expected.len() != actual.len() {
+            return Err("迁移校验失败：直接使用目标后记录数不一致".to_string());
+        }
+        for (id, site) in expected {
+            let Some(actual_site) = actual.get(id) else {
+                return Err(format!("迁移校验失败：目标站点 {id} 丢失"));
+            };
+            if crate::data::site_signature(site) != crate::data::site_signature(actual_site) {
+                return Err(format!("迁移校验失败：目标站点 {id} 内容被改动"));
+            }
+        }
+        return Ok(());
+    }
+
+    // 合并：目标记录必须全部保留，源站点的规范化网址必须都能在结果中找到
+    let staged_ids: std::collections::HashSet<&str> = data.sites.iter().map(|s| s.id.as_str()).collect();
+    for site in &target.sites {
+        if !staged_ids.contains(site.id.as_str()) {
+            return Err(format!("迁移校验失败：目标站点 {} 在合并后丢失", site.id));
+        }
+    }
+    let staged_urls: std::collections::HashSet<String> =
+        data.sites.iter().map(|s| crate::data::normalize_url(&s.url)).collect();
+    for site in &source.sites {
+        if !staged_urls.contains(&crate::data::normalize_url(&site.url)) {
+            return Err(format!("迁移校验失败：源站点 {} 未进入合并结果", site.id));
+        }
+    }
+    if data.sites.len() < target.sites.len() {
+        return Err("迁移校验失败：合并后记录数少于目标".to_string());
     }
     Ok(())
 }
@@ -467,7 +508,18 @@ pub fn execute_migration(
     let source_dir = normalize_path(source_dir);
     let target_dir = normalize_path(target_dir);
     let source_data = crate::data::read_library(&source_dir)?;
-    let target_data = crate::data::read_library(&target_dir).unwrap_or_default();
+    // 目标已有库但读不出来时必须报错，不能默认成空库后覆盖
+    let target_library = crate::data::data_file_path(&target_dir);
+    let target_exists = target_dir.exists();
+    let target_data = if target_library.exists() {
+        crate::data::read_library(&target_dir)
+            .map_err(|e| format!("目标收藏库无法解析，已中止迁移：{e}"))?
+    } else {
+        crate::data::AppData::default()
+    };
+    // 切换失败时恢复原活动路径
+    let previous_preference = crate::config::read_data_preference(app_data_dir);
+    let target_library_backup = fs::read(&target_library).ok();
 
     // 1. 操作前备份源库（失败则中止，不进入暂存）
     crate::data::create_snapshot_in(&source_dir, app_data_dir)
@@ -476,12 +528,13 @@ pub fn execute_migration(
     // 2. 暂存目录：与目标同级，避免跨盘 rename 失败
     let parent = target_dir.parent().unwrap_or_else(|| Path::new("."));
     let stage = parent.join(format!(
-        ".migrate-stage-{}-{}",
+        ".migrate-stage-{}-{}-{}",
         std::process::id(),
         SystemTime::now()
             .duration_since(UNIX_EPOCH)
-            .map(|d| d.as_millis())
-            .unwrap_or(0)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0),
+        STAGE_SEQ.fetch_add(1, Ordering::Relaxed)
     ));
     remove_dir_if_exists(&stage)?;
     fs::create_dir_all(&stage).map_err(|e| format!("创建暂存目录失败：{e}"))?;
@@ -490,9 +543,8 @@ pub fn execute_migration(
         let mut merged = target_data.clone();
         if mode == "merge" {
             crate::data::merge_into(&mut merged, &source_data);
-        } else if target_data.sites.is_empty() && !source_data.sites.is_empty() {
-            merged = source_data.clone();
         }
+        // use-target 直接使用目标库，绝不把源库内容写进去
         let old_icons = favicon::favicon_dir(&source_dir);
         let staged_icons = stage.join("favicons");
         let final_icons = target_dir.join("favicons");
@@ -527,44 +579,107 @@ pub fn execute_migration(
         return Err(e);
     }
 
-    // 7. 目标已有库时先备份，再原子替换暂存内容
-    let target_library = crate::data::data_file_path(&target_dir);
+    // 7. 目标已有库时先快照，再替换；失败回滚目标库与偏好
     if target_library.exists() {
-        let target_backup = crate::data::create_snapshot_in(&target_dir, app_data_dir);
-        if let Err(e) = target_backup {
+        if let Err(e) = crate::data::create_snapshot_in(&target_dir, app_data_dir) {
             let _ = remove_dir_if_exists(&stage);
             return Err(format!("目标备份失败，已中止：{e}"));
         }
     }
-    if target_dir.exists() {
-        // 只替换目标中的库文件与图标/备份，保留目标其他文件
-        for name in ["websites.json", "settings.json"] {
-            let from = stage.join(name);
-            let to = target_dir.join(name);
-            if from.exists() && !to.exists() {
-                fs::copy(&from, &to).map_err(|e| format!("写入目标失败：{e}"))?;
+    let restore_target = || {
+        if let Some(bytes) = &target_library_backup {
+            let _ = fs::write(&target_library, bytes);
+        } else if target_library.exists() {
+            let _ = fs::remove_file(&target_library);
+        }
+    };
+    let restore_preference = || {
+        match &previous_preference {
+            Some((mode, dir)) => {
+                let _ = crate::config::write_data_preference(app_data_dir, *mode, dir.as_deref());
+            }
+            None => {
+                let _ = crate::config::clear_data_override(app_data_dir);
             }
         }
-        for name in ["favicons", crate::data::BACKUP_DIR_NAME] {
-            let from = stage.join(name);
-            if from.exists() {
-                copy_dir_all(&from, &target_dir.join(name))?;
+    };
+    let mut replaced = false;
+    let replace_result = (|| -> Result<(), String> {
+        if target_exists {
+            // 合并结果必须落盘：始终替换目标库文件
+            let from = stage.join("websites.json");
+            fs::copy(&from, &target_library).map_err(|e| format!("写入目标库失败：{e}"))?;
+            replaced = true;
+            let settings_from = stage.join("settings.json");
+            if mode != "use-target" && settings_from.exists() {
+                fs::copy(&settings_from, target_dir.join("settings.json"))
+                    .map_err(|e| format!("写入目标设置失败：{e}"))?;
             }
+            for name in ["favicons", crate::data::BACKUP_DIR_NAME] {
+                let from = stage.join(name);
+                if from.exists() {
+                    copy_dir_all(&from, &target_dir.join(name))?;
+                }
+            }
+        } else {
+            fs::rename(&stage, &target_dir).map_err(|e| format!("移动到目标目录失败：{e}"))?;
+            replaced = true;
         }
-    } else {
-        fs::rename(&stage, &target_dir).map_err(|e| format!("移动到目标目录失败：{e}"))?;
+        Ok(())
+    })();
+    if let Err(e) = replace_result {
+        if replaced {
+            restore_target();
+        }
+        if !target_exists && target_dir.exists() {
+            let _ = fs::remove_dir_all(&target_dir);
+        }
+        let _ = remove_dir_if_exists(&stage);
+        return Err(e);
     }
     let _ = remove_dir_if_exists(&stage);
 
-    // 8. 切换活动目录：写偏好，读库校验
-    crate::config::write_data_preference(
+    // 8. 切换活动目录：先读目标验证，再写偏好，再复读；失败还原原路径与目标
+    let switched = match crate::data::read_library(&target_dir) {
+        Ok(data) => data,
+        Err(e) => {
+            restore_target();
+            if !target_exists {
+                let _ = fs::remove_dir_all(&target_dir);
+            }
+            return Err(format!("切换前目标库校验失败：{e}"));
+        }
+    };
+    if let Err(e) = verify_library(&switched, &source_data, &target_data, mode) {
+        restore_target();
+        if !target_exists {
+            let _ = fs::remove_dir_all(&target_dir);
+        }
+        return Err(e);
+    }
+    if let Err(e) = crate::config::write_data_preference(
         app_data_dir,
         crate::config::DataMode::Custom,
         Some(&target_dir),
-    )?;
-    let switched = crate::data::read_library(&target_dir)?;
-    if switched.sites.len() != if mode == "use-target" { target_data.sites.len().max(0) } else { switched.sites.len() } {
-        return Err("切换后记录数校验失败".to_string());
+    ) {
+        restore_target();
+        if !target_exists {
+            let _ = fs::remove_dir_all(&target_dir);
+        }
+        return Err(format!("切换活动目录失败，已还原：{e}"));
+    }
+    // 偏好必须真正指向目标；复读失败则还原
+    let preference_ok = crate::config::read_data_preference(app_data_dir)
+        .map(|(mode, dir)| mode == crate::config::DataMode::Custom && dir.as_deref() == Some(target_dir.as_path()))
+        .unwrap_or(false);
+    let recheck = crate::data::read_library(&target_dir);
+    if !preference_ok || recheck.is_err() {
+        restore_preference();
+        restore_target();
+        if !target_exists {
+            let _ = fs::remove_dir_all(&target_dir);
+        }
+        return Err("切换后校验失败，已还原原活动路径与目标".to_string());
     }
 
     Ok(MigrationReport {
@@ -844,6 +959,136 @@ mod tests {
             format!(r#"{{"version":1,"categories":[],"sites":[{}],"recycleBin":[],"tags":[]}}"#, list.join(",")),
         )
         .unwrap();
+    }
+
+    fn write_library_prefixed(dir: &Path, prefix: &str, sites: usize) {
+        fs::create_dir_all(dir).unwrap();
+        let list: Vec<String> = (0..sites)
+            .map(|i| format!(r#"{{"id":"{prefix}{i}","name":"{prefix}-{i}","url":"https://{prefix}{i}.dev","note":"{prefix} note"}}"#))
+            .collect();
+        fs::write(
+            dir.join("websites.json"),
+            format!(r#"{{"version":1,"categories":[],"sites":[{}],"recycleBin":[],"tags":[]}}"#, list.join(",")),
+        )
+        .unwrap();
+    }
+
+    #[test]
+    fn execute_merge_combines_two_non_empty_libraries_and_keeps_source() {
+        let source = tmp_dir("merge_a");
+        let app = tmp_dir("merge_app");
+        let target = tmp_dir("merge_b");
+        write_library_prefixed(&source, "a", 2);
+        write_library_prefixed(&target, "b", 2);
+
+        let report = execute_migration(&source, &target, &app, "merge").unwrap();
+        assert_eq!(report.site_count, 4, "A+B 合并后应为 4 条");
+        let merged = crate::data::read_library(&target).unwrap();
+        let ids: std::collections::HashSet<&str> = merged.sites.iter().map(|s| s.id.as_str()).collect();
+        assert!(ids.contains("a0") && ids.contains("a1"), "源站点必须进入目标");
+        assert!(ids.contains("b0") && ids.contains("b1"), "目标站点必须保留");
+        // 重启可读：重新读一次并校验条数
+        assert_eq!(crate::data::read_library(&target).unwrap().sites.len(), 4);
+        // 源仍为 A
+        let source_after = crate::data::read_library(&source).unwrap();
+        assert_eq!(source_after.sites.len(), 2);
+        assert!(source_after.sites.iter().all(|s| s.id.starts_with('a')));
+        let _ = fs::remove_dir_all(&source);
+        let _ = fs::remove_dir_all(&app);
+        let _ = fs::remove_dir_all(&target);
+    }
+
+    #[test]
+    fn execute_merge_dedupes_same_url_and_keeps_target_content() {
+        let source = tmp_dir("dup_a");
+        let app = tmp_dir("dup_app");
+        let target = tmp_dir("dup_b");
+        write_library_prefixed(&target, "b", 1);
+        // 源站点与目标同 URL、不同 ID
+        fs::create_dir_all(&source).unwrap();
+        fs::write(
+            source.join("websites.json"),
+            r#"{"version":1,"categories":[],"sites":[{"id":"a0","name":"A","url":"https://b0.dev","note":"source"}],"recycleBin":[],"tags":[]}"#,
+        )
+        .unwrap();
+
+        execute_migration(&source, &target, &app, "merge").unwrap();
+        let merged = crate::data::read_library(&target).unwrap();
+        assert_eq!(merged.sites.len(), 1, "同 URL 不应重复新增");
+        assert_eq!(merged.sites[0].id, "b0", "应保留目标记录");
+        assert_eq!(merged.sites[0].note, "b note", "目标备注不应被源覆盖");
+        let _ = fs::remove_dir_all(&source);
+        let _ = fs::remove_dir_all(&app);
+        let _ = fs::remove_dir_all(&target);
+    }
+
+    #[test]
+    fn execute_merge_same_count_different_content_keeps_both() {
+        let source = tmp_dir("same_a");
+        let app = tmp_dir("same_app");
+        let target = tmp_dir("same_b");
+        write_library_prefixed(&source, "a", 2);
+        write_library_prefixed(&target, "b", 2);
+        execute_migration(&source, &target, &app, "merge").unwrap();
+        let merged = crate::data::read_library(&target).unwrap();
+        assert_eq!(merged.sites.len(), 4, "同数量不同内容必须都保留");
+        let _ = fs::remove_dir_all(&source);
+        let _ = fs::remove_dir_all(&app);
+        let _ = fs::remove_dir_all(&target);
+    }
+
+    #[test]
+    fn execute_migration_target_corrupt_keeps_bytes_and_preference() {
+        let source = tmp_dir("corrupt_a");
+        let app = tmp_dir("corrupt_app");
+        let target = tmp_dir("corrupt_b");
+        write_library_prefixed(&source, "a", 1);
+        fs::write(target.join("websites.json"), b"{broken").unwrap();
+        let before = fs::read(target.join("websites.json")).unwrap();
+        let err = execute_migration(&source, &target, &app, "merge").unwrap_err();
+        assert!(err.contains("无法解析"), "目标损坏必须报错：{err}");
+        assert_eq!(fs::read(target.join("websites.json")).unwrap(), before, "目标原字节必须保留");
+        assert!(crate::config::read_data_preference(&app).is_none(), "失败不得切换偏好");
+        let _ = fs::remove_dir_all(&source);
+        let _ = fs::remove_dir_all(&app);
+        let _ = fs::remove_dir_all(&target);
+    }
+
+    #[test]
+    fn execute_migration_switch_failure_restores_target_and_preference() {
+        let source = tmp_dir("switch_a");
+        let app = tmp_dir("switch_app");
+        let target = tmp_dir("switch_b");
+        write_library_prefixed(&source, "a", 1);
+        write_library_prefixed(&target, "b", 1);
+        let before = fs::read(target.join("websites.json")).unwrap();
+        // 让偏好文件写入失败：data-dir.json 是目录
+        fs::create_dir_all(app.join("data-dir.json")).unwrap();
+
+        let err = execute_migration(&source, &target, &app, "merge").unwrap_err();
+        assert!(err.contains("切换"), "切换失败必须报错：{err}");
+        assert_eq!(fs::read(target.join("websites.json")).unwrap(), before, "切换失败必须还原目标库");
+        assert!(crate::config::read_data_preference(&app).is_none(), "切换失败不得留下新偏好");
+        let _ = fs::remove_dir_all(&source);
+        let _ = fs::remove_dir_all(&app);
+        let _ = fs::remove_dir_all(&target);
+    }
+
+    #[test]
+    fn execute_use_target_does_not_change_target_favorites() {
+        let source = tmp_dir("use_a");
+        let app = tmp_dir("use_app2");
+        let target = tmp_dir("use_b");
+        write_library_prefixed(&source, "a", 2);
+        write_library_prefixed(&target, "b", 2);
+        execute_migration(&source, &target, &app, "use-target").unwrap();
+        let after = crate::data::read_library(&target).unwrap();
+        assert_eq!(after.sites.len(), 2, "直接使用目标不得新增源站点");
+        assert!(after.sites.iter().all(|s| s.id.starts_with('b')), "目标站点集合不得变化");
+        assert!(after.sites.iter().all(|s| s.note == "b note"), "目标备注不得变化");
+        let _ = fs::remove_dir_all(&source);
+        let _ = fs::remove_dir_all(&app);
+        let _ = fs::remove_dir_all(&target);
     }
 
     #[test]

@@ -884,7 +884,7 @@ fn counts(data: &AppData) -> RestoreCounts {
     }
 }
 
-fn site_signature(site: &Site) -> String {
+pub(crate) fn site_signature(site: &Site) -> String {
     serde_json::json!({
         "name": site.name,
         "url": site.url,
