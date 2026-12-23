@@ -98,6 +98,8 @@ export interface Settings {
   startHidden?: boolean
   trayEnabled?: boolean
   backupLimit?: number
+  /** 自动备份频率：daily / weekly / monthly，默认每日 */
+  backupFrequency?: 'daily' | 'weekly' | 'monthly'
   recordVisits?: boolean
   staleOnly?: boolean
   autoCheck: boolean

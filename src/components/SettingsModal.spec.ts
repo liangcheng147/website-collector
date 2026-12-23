@@ -575,7 +575,7 @@ describe('SettingsModal', () => {
     await openTab('settings-tab-storage')
     byTestId('btn-reset-storage').click()
     await confirmReset()
-    expect(store.settings).toMatchObject({ backupLimit: 10 })
+    expect(store.settings).toMatchObject({ backupLimit: 30, backupFrequency: 'daily' })
     expect(store.data.sites.map(s => s.id)).toEqual(['keep-a', 'keep-b'])
 
     await openTab('settings-tab-shortcuts')
@@ -884,7 +884,9 @@ describe('SettingsModal', () => {
     await openTab('settings-tab-storage')
     const text = document.body.textContent || ''
     expect(text).toContain('本地备份')
-    expect(text).toContain('最近 10 份')
+    expect(text).toContain('最近 30 份')
+    expect(text).toContain('备份频率')
+    expect(document.body.querySelector('[data-testid="backup-frequency"]')).not.toBeNull()
     expect(text).toContain('暂无备份')
     expect(listBackupsMock).toHaveBeenCalled()
     expect(document.body.querySelector('[data-testid="data-dir-mode"]')).not.toBeNull()

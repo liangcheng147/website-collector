@@ -68,6 +68,7 @@ export const initialState = () => ({
     recentSearch: true, singleDeleteUndo: true, batchConfirm: true, checkHistoryLimit: 5,
     quickAddEnabled: false, quickAddShortcut: 'Ctrl+Alt+N', closeAction: 'exit',
     autoStart: false, startHidden: false, trayEnabled: false,
+    backupLimit: 30, backupFrequency: 'daily',
     autoCheck: false, checkInterval: 0, checkScope: 'all', retryCount: 1, concurrency: 3,
   } as Settings,
   /** 数据文件指纹；写入前校验，拒绝其他窗口/切库后的过期保存。 */

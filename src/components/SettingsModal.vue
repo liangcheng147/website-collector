@@ -166,7 +166,7 @@ function applySectionDefaults(key: Exclude<SectionKey, 'theme'>) {
     })
   } else if (key === 'storage') {
     clearSliderDraft('backupLimit')
-    void store.updateSettings({ backupLimit: 10, recordVisits: true })
+    void store.updateSettings({ backupLimit: 30, backupFrequency: 'daily', recordVisits: true })
   } else if (key === 'shortcuts') {
     void store.updateSettings({ quickAddEnabled: false, quickAddShortcut: 'Ctrl+Alt+N' })
   }
@@ -525,7 +525,12 @@ async function copyDiagnostics() {
 }
 
 /** 与 Rust `data::MAX_BACKUPS` 保持一致；保留策略在备份目录侧强制执行。 */
-const MAX_LOCAL_BACKUPS = computed(() => store.settings.backupLimit ?? 10)
+const MAX_LOCAL_BACKUPS = computed(() => store.settings.backupLimit ?? 30)
+const BACKUP_FREQUENCY_OPTIONS = [
+  { label: '每天', value: 'daily' },
+  { label: '每周', value: 'weekly' },
+  { label: '每月', value: 'monthly' },
+]
 function clearVisits() {
   dialog.warning({
     ...CANCEL_FOCUS_DIALOG,
@@ -1332,7 +1337,17 @@ function askRestore(b: BackupInfo) {
               备份保存在生效备份目录，仅保留最近 {{ MAX_LOCAL_BACKUPS }} 份，超出自动删除最旧的一份。
               可把备份目录设到网盘或移动盘；活动收藏库本身不建议直接放在同步目录，避免与云同步冲突。
             </n-text>
-            <n-text>每天首次修改已有收藏库前备份（UTC），保留 2 至 100 份</n-text>
+            <n-text>每天/每周/每月首次有效修改已有收藏库前备份（本地自然周期），内容无变化不重复创建。</n-text>
+            <div class="frequency-row">
+              <n-text depth="3">备份频率</n-text>
+              <n-select
+                :value="store.settings.backupFrequency ?? 'daily'"
+                :options="BACKUP_FREQUENCY_OPTIONS"
+                data-testid="backup-frequency"
+                @update:value="v => store.updateSettings({ backupFrequency: v as 'daily' | 'weekly' | 'monthly' })"
+              />
+            </div>
+            <n-text depth="3">保留 2 至 100 份自动备份，手动、操作前与锁定备份不计入。</n-text>
             <div class="slider-row" @keyup="commitSlider('backupLimit')">
               <n-slider
                 :value="sliderValue('backupLimit', MAX_LOCAL_BACKUPS)"
@@ -1629,6 +1644,8 @@ function askRestore(b: BackupInfo) {
 .path-row .n-button { flex: none; }
 .mode-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .mode-line { display: block; }
+.frequency-row { display: flex; align-items: center; gap: 10px; }
+.frequency-row .n-select { width: 140px; }
 .backup-dir-actions { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .candidate-list { display: flex; flex-direction: column; gap: 4px; }
 .candidate-row { display: flex; align-items: center; gap: 8px; font-size: 12px; min-width: 0; }

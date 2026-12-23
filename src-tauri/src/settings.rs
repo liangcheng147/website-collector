@@ -44,6 +44,8 @@ pub struct Settings {
     #[serde(default)] pub start_hidden: bool,
     #[serde(default)] pub tray_enabled: bool,
     #[serde(default = "backup_limit")] pub backup_limit: usize,
+    /// 自动备份频率：daily / weekly / monthly；默认每日首次有效修改前备份。
+    #[serde(default = "backup_frequency")] pub backup_frequency: String,
     #[serde(default = "default_true")] pub record_visits: bool,
     #[serde(default)] pub stale_only: bool,
     #[serde(default)] pub auto_check: bool,
@@ -58,6 +60,7 @@ pub struct Settings {
 }
 
 fn backup_limit() -> usize { crate::data::MAX_BACKUPS }
+fn backup_frequency() -> String { "daily".into() }
 fn default_palette() -> String { "graphite".into() }
 
 fn default_true() -> bool { true }
@@ -100,7 +103,7 @@ impl Settings {
             auto_start: false,
             start_hidden: false,
             tray_enabled: false,
-            backup_limit: backup_limit(), record_visits: true, stale_only: false,
+            backup_limit: backup_limit(), backup_frequency: backup_frequency(), record_visits: true, stale_only: false,
             auto_check: false,
             check_interval: 0,
             check_scope: default_check_scope(),
@@ -131,6 +134,15 @@ pub fn normalize_palette(id: &str) -> String {
 }
 
 /// 检测范围合法值；旧库缺省/未知值回退到 all，新增 stale（长期未检测）原样保留。
+/// 自动备份频率合法值；未知值回退 daily。
+pub fn normalize_backup_frequency(value: &str) -> String {
+    match value.trim() {
+        "weekly" => "weekly".into(),
+        "monthly" => "monthly".into(),
+        _ => "daily".into(),
+    }
+}
+
 pub fn normalize_check_scope(scope: &str) -> String {
     match scope.trim() {
         "all" | "category" | "tag" | "selected" | "stale" => scope.trim().to_string(),
@@ -174,7 +186,17 @@ pub fn load_settings(data_dir: &Path) -> Settings {
     match fs::read_to_string(&path) {
         Ok(s) => match serde_json::from_str::<Settings>(&s) {
             Ok(mut parsed) => {
+                // 旧设置没有 backupLimit 时，升级前实际生效的是 10 份；保留既有偏好，
+                // 不把老用户的自动备份上限悄悄改成新默认 30。
+                let explicit_limit = serde_json::from_str::<serde_json::Value>(&s)
+                    .ok()
+                    .and_then(|v| v.get("backupLimit").cloned())
+                    .is_some();
+                if !explicit_limit {
+                    parsed.backup_limit = 10;
+                }
                 parsed.palette = normalize_palette(&parsed.palette);
+                parsed.backup_frequency = normalize_backup_frequency(&parsed.backup_frequency);
                 parsed.check_scope = normalize_check_scope(&parsed.check_scope);
                 parsed.check_history_limit = normalize_history_limit(parsed.check_history_limit);
                 parsed.quick_add_shortcut = normalize_quick_add_shortcut(&parsed.quick_add_shortcut);
@@ -197,6 +219,7 @@ pub fn save_settings(data_dir: &Path, s: &Settings) -> Result<(), String> {
     let mut normalized = s.clone();
     normalized.palette = normalize_palette(&normalized.palette);
     normalized.check_scope = normalize_check_scope(&normalized.check_scope);
+    normalized.backup_frequency = normalize_backup_frequency(&normalized.backup_frequency);
     normalized.check_history_limit = normalize_history_limit(normalized.check_history_limit);
     normalized.quick_add_shortcut = normalize_quick_add_shortcut(&normalized.quick_add_shortcut);
     normalized.close_action = normalize_close_action(&normalized.close_action);
@@ -214,6 +237,33 @@ mod tests {
         let _ = fs::remove_dir_all(&d);
         fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    #[test]
+    fn legacy_settings_without_backup_limit_keep_effective_ten() {
+        let d = tmp_dir("legacy_limit");
+        fs::write(settings_file_path(&d), r#"{"theme":"dark"}"#).unwrap();
+        let s = load_settings(&d);
+        assert_eq!(s.backup_limit, 10, "旧设置缺省时应保留升级前的 10 份");
+        assert_eq!(s.backup_frequency, "daily");
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn new_settings_default_to_thirty_auto_backups() {
+        let d = tmp_dir("new_limit");
+        let s = Settings::defaults();
+        assert_eq!(s.backup_limit, 30);
+        assert_eq!(s.backup_frequency, "daily");
+        fs::write(
+            settings_file_path(&d),
+            r#"{"theme":"dark","backupLimit":7,"backupFrequency":"weekly"}"#,
+        )
+        .unwrap();
+        let parsed = load_settings(&d);
+        assert_eq!(parsed.backup_limit, 7, "用户明确的自定义数量必须保留");
+        assert_eq!(parsed.backup_frequency, "weekly");
+        let _ = fs::remove_dir_all(&d);
     }
 
     #[test]

@@ -1,7 +1,76 @@
 use serde::{Deserialize, Serialize};
 use std::fs;
+use std::collections::hash_map::DefaultHasher;
+use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
+
+/// 自动备份标记：本地自然周期 + 文件指纹，跨重启不重复。
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+struct AutoBackupMarker {
+    period: String,
+    fingerprint: u64,
+}
+
+fn marker_path(root: &Path) -> PathBuf {
+    root.join(".last-auto")
+}
+
+fn read_auto_marker(root: &Path) -> Option<AutoBackupMarker> {
+    let text = fs::read_to_string(marker_path(root)).ok()?;
+    serde_json::from_str(&text).ok()
+}
+
+fn write_auto_marker(root: &Path, marker: &AutoBackupMarker) -> Result<(), String> {
+    fs::create_dir_all(root).map_err(|e| e.to_string())?;
+    let text = serde_json::to_string(marker).map_err(|e| e.to_string())?;
+    fs::write(marker_path(root), text).map_err(|e| e.to_string())
+}
+
+/// 本地自然周期键：daily=YYYY-MM-DD，weekly=ISO 周，monthly=YYYY-MM。
+fn local_period_key(frequency: &str) -> String {
+    use chrono::Local;
+    let now = Local::now();
+    match frequency {
+        "weekly" => now.format("%G-W%V").to_string(),
+        "monthly" => now.format("%Y-%m").to_string(),
+        _ => now.format("%Y-%m-%d").to_string(),
+    }
+}
+
+fn file_fingerprint(path: &Path) -> Option<u64> {
+    let bytes = fs::read(path).ok()?;
+    let mut hasher = DefaultHasher::new();
+    bytes.hash(&mut hasher);
+    Some(hasher.finish())
+}
+
+/// 是否应创建自动备份：内容有变化且本周期尚未备份时创建，跨重启不重复。
+/// 返回 `(是否备份, 新标记)`。
+fn should_auto_backup(
+    root: &Path,
+    file: &Path,
+    new_fingerprint: u64,
+    period: &str,
+) -> (bool, AutoBackupMarker) {
+    let old_fingerprint = file_fingerprint(file);
+    let content_changed = old_fingerprint != Some(new_fingerprint);
+    let marker = read_auto_marker(root);
+    let period_due = marker.as_ref().map(|m| m.period != period).unwrap_or(true);
+    (
+        content_changed && period_due,
+        AutoBackupMarker {
+            period: period.to_string(),
+            fingerprint: new_fingerprint,
+        },
+    )
+}
+
+fn bytes_fingerprint(bytes: &[u8]) -> u64 {
+    let mut hasher = DefaultHasher::new();
+    bytes.hash(&mut hasher);
+    hasher.finish()
+}
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
@@ -149,16 +218,19 @@ pub fn save_library_in(
     if exists {
         // 先校验现有库可解析：损坏时保留原文件并停止写入
         read_library(dir)?;
-        let day = now_millis().div_euclid(86_400_000).to_string();
-        let marker = root.join(".last-auto-day");
-        if importing || fs::read_to_string(&marker).ok().as_ref() != Some(&day) {
-            create_auto_backup_in(dir, app_data_dir)?;
-            fs::create_dir_all(&root).map_err(|e| e.to_string())?;
-            fs::write(marker, day).map_err(|e| e.to_string())?;
-        }
+        let settings = crate::settings::load_settings(app_data_dir);
+        let period = local_period_key(&settings.backup_frequency);
+        let new_fingerprint = serde_json::to_vec_pretty(data)
+            .map(|bytes| bytes_fingerprint(&bytes))
+            .unwrap_or(0);
+        let (changed, marker) = should_auto_backup(&root, &path, new_fingerprint, &period);
         if importing {
+            create_auto_backup_in(dir, app_data_dir)?;
             backup_data_file(dir)?;
+        } else if changed {
+            create_auto_backup_in(dir, app_data_dir)?;
         }
+        write_auto_marker(&root, &marker)?;
     }
     save_data(dir, data)
 }
@@ -222,8 +294,8 @@ pub fn import_json_from_path(app_data_dir: &Path, path: &Path) -> Result<AppData
 pub const BACKUP_DIR_NAME: &str = "backups";
 pub const BACKUP_FILE_PREFIX: &str = "backup-";
 pub const BACKUP_FILE_SUFFIX: &str = ".json";
-/// 最多保留的备份份数，超出删除最旧。前端设置页文案需与此保持一致。
-pub const MAX_BACKUPS: usize = 10;
+/// 最多保留的自动备份份数，超出删除最旧。手动、操作前快照与锁定备份不计入。
+pub const MAX_BACKUPS: usize = 30;
 
 #[derive(Serialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
@@ -1241,13 +1313,51 @@ assert_eq!(loaded.sites[0].name, "React");
     }
 
     #[test]
+    fn auto_backup_skips_unchanged_content_and_repeats_per_period() {
+        let d = tmp_dir("daily_local");
+        let mut a = AppData::default();
+        merge_into(&mut a, &crate::md::import_from_md("# A\n- [A](https://a.dev)"));
+        save_library(&d, &a, false).unwrap();
+        assert_eq!(list_backups(&d).len(), 0, "首次创建无原文件，不备份");
+
+        merge_into(&mut a, &crate::md::import_from_md("# B\n- [B](https://b.dev)"));
+        save_library(&d, &a, false).unwrap();
+        save_library(&d, &a, false).unwrap();
+        assert_eq!(list_backups(&d).len(), 1, "同周期内无变更不重复备份");
+
+        // 模拟进入新的本地周期（无法改系统时钟，直接改标记周期）
+        let marker = d.join(BACKUP_DIR_NAME).join(".last-auto");
+        let mut value: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(&marker).unwrap()).unwrap();
+        value["period"] = serde_json::Value::String("1999-01-01".into());
+        fs::write(&marker, serde_json::to_string(&value).unwrap()).unwrap();
+
+        merge_into(&mut a, &crate::md::import_from_md("# C\n- [C](https://c.dev)"));
+        save_library(&d, &a, false).unwrap();
+        assert_eq!(
+            list_backups(&d).iter().filter(|i| i.kind == "auto").count(),
+            2,
+            "新周期首次有效修改前应再备份一次"
+        );
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn backup_frequency_period_keys_use_local_calendar() {
+        assert_eq!(local_period_key("daily").len(), 10);
+        assert!(local_period_key("weekly").contains("-W"));
+        assert_eq!(local_period_key("monthly").len(), 7);
+        assert_eq!(local_period_key("unknown"), local_period_key("daily"));
+    }
+
+    #[test]
     fn manual_backups_survive_auto_rotation() {
         let d = tmp_dir("bk_manual_keep");
         save_data(&d, &backup_sample("A")).unwrap();
         let manual = create_backup_in(&d, &d).unwrap();
-        for _ in 0..12 { create_auto_backup_in(&d, &d).unwrap(); }
+        for _ in 0..32 { create_auto_backup_in(&d, &d).unwrap(); }
         let list = list_backups(&d);
-        assert_eq!(list.iter().filter(|i| i.kind == "auto").count(), 10);
+        assert_eq!(list.iter().filter(|i| i.kind == "auto").count(), 30);
         assert!(list.iter().any(|i| i.file_name == manual.file_name), "手动备份不参与自动清理");
         assert_eq!(list.iter().filter(|i| i.kind == "manual").count(), 1);
     }
@@ -1258,11 +1368,11 @@ assert_eq!(loaded.sites[0].name, "React");
         save_data(&d, &backup_sample("A")).unwrap();
         let first = create_auto_backup_in(&d, &d).unwrap();
         set_backup_lock_in(&d, &d, Path::new(&first.path), true).unwrap();
-        for _ in 0..12 { create_auto_backup_in(&d, &d).unwrap(); }
+        for _ in 0..32 { create_auto_backup_in(&d, &d).unwrap(); }
         let list = list_backups(&d);
         let kept = list.iter().find(|i| i.file_name == first.file_name).expect("锁定备份必须保留");
         assert!(kept.locked);
-        assert_eq!(list.iter().filter(|i| i.kind == "auto").count(), 11);
+        assert_eq!(list.iter().filter(|i| i.kind == "auto").count(), 31);
         let err = delete_backup_in(&d, &d, Path::new(&first.path)).unwrap_err();
         assert!(err.contains("锁定"));
         set_backup_lock_in(&d, &d, Path::new(&first.path), false).unwrap();
@@ -1290,19 +1400,19 @@ assert_eq!(loaded.sites[0].name, "React");
     }
 
     #[test]
-    fn backup_retention_keeps_newest_ten() {
+    fn backup_retention_keeps_newest_thirty() {
         let d = tmp_dir("bk_prune");
         save_data(&d, &backup_sample("A")).unwrap();
         let mut names = Vec::new();
-        for _ in 0..12 {
+        for _ in 0..32 {
             names.push(create_auto_backup_in(&d, &d).unwrap().file_name);
         }
         let list = list_backups(&d);
-        assert_eq!(list.len(), 10, "默认最多保留 10 份");
+        assert_eq!(list.len(), 30, "默认最多保留 30 份");
         let listed: Vec<&str> = list.iter().map(|i| i.file_name.as_str()).collect();
         assert!(!listed.contains(&names[0].as_str()), "最早的两份应被删除");
         assert!(!listed.contains(&names[1].as_str()));
-        assert!(listed.contains(&names[11].as_str()), "最新一份必须保留");
+        assert!(listed.contains(&names[31].as_str()), "最新一份必须保留");
     }
 
     #[test]
