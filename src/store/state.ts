@@ -1,4 +1,4 @@
-import type { AppData, View, Settings, CombinedFilters, SavedFilter, Site, DuplicateGroup } from '../types'
+import type { AppData, View, Settings, CombinedFilters, SavedFilter, Site, DuplicateGroup, DataLocation } from '../types'
 
 export const DEFAULT_FILTERS: CombinedFilters = { categoryId: null, tags: [], status: 'all', timeRange: 'all' }
 
@@ -50,7 +50,7 @@ export const initialState = () => ({
   progress: { done: 0, total: 0 },
   connectivityError: false,
   flashMsg: '',
-  location: { dir: '', isFallback: false },
+  location: { dir: '', isFallback: false, mode: 'standard', status: 'ok', message: '', ambiguous: false, candidates: [] } as DataLocation,
   /** 外观预览（主题/显示模式）：不写入设置文件，关闭或取消时清除。 */
   appearancePreview: null as null | { theme?: Settings['theme']; palette?: string },
   /** 缩放拖动预览值：不写入设置，释放滑条后才保存。 */

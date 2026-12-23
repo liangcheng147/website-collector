@@ -2,7 +2,7 @@ import { defineStore } from 'pinia'
 import type {
   AppData, Category, Site, TrashedSite, View, DuplicateGroup,
   CombinedFilters, FilterStatus, FilterTimeRange, SavedFilter,
-  CategoryStat, TagStat, TagColorId,
+  CategoryStat, TagStat, TagColorId, DataMode,
 } from '../types'
 import * as api from '../api'
 import { writeLatest } from '../services/persistence'
@@ -18,6 +18,20 @@ import { recycleActions } from './recycle'
 import { settingsActions } from './settings'
 import { sitesActions } from './sites'
 import { normalizePaletteId } from '../theme'
+import type { DataLocation } from '../types'
+
+/** 旧后端只返回 dir/isFallback 时补默认值，避免误判为目录异常 */
+function normalizeLocation(raw: Partial<DataLocation> | null | undefined): DataLocation {
+  return {
+    dir: typeof raw?.dir === 'string' ? raw.dir : '',
+    isFallback: !!raw?.isFallback,
+    mode: raw?.mode === 'portable' || raw?.mode === 'custom' ? raw.mode : 'standard',
+    status: raw?.status ?? 'ok',
+    message: typeof raw?.message === 'string' ? raw.message : '',
+    ambiguous: !!raw?.ambiguous,
+    candidates: Array.isArray(raw?.candidates) ? raw.candidates : [],
+  }
+}
 import { normalizeTagColors } from '../utils/tagColors'
 
 export { resolveScopeIds } from './checker'
@@ -79,6 +93,10 @@ function sanitizeLastView(raw: View | undefined, data: AppData): View {
 export const useAppStore = defineStore('app', {
   state: initialState,
   getters: {
+    /** 数据目录失联、无权限、损坏或多候选未决时禁止写入 */
+    dataBlocked(state): boolean {
+      return state.location.status !== 'ok'
+    },
     /**
      * 组合筛选优先级（全部 AND）：
      * view 决定基础集合 → search 关键词 → selectedTag（仅在 filters.tags 为空时生效）→
@@ -305,6 +323,24 @@ export const useAppStore = defineStore('app', {
       initPromise = this.runInit()
       try { await initPromise } finally { initPromise = null }
     },
+    /** 重新检测数据目录；用于断线重连或目录恢复后解除停写。 */
+    async refreshLocation(): Promise<void> {
+      this.location = normalizeLocation(await api.getDataLocation())
+    },
+    /** 选择数据目录模式或具体文件夹；偏好保存在应用数据目录，不依赖目标库。 */
+    async chooseDataDir(mode: DataMode, dir?: string | null): Promise<void> {
+      this.location = normalizeLocation(await api.resolveDataDir(mode, dir))
+      if (this.location.status === 'ok') await this.init()
+    },
+    /** 重新检测并重新读取数据；失败时保留错误态，不覆盖原库。 */
+    async reconnectDataDir(): Promise<void> {
+      try {
+        this.location = normalizeLocation(await api.reconnectDataDir())
+        if (this.location.status === 'ok' || this.location.status === 'unwritable') await this.init()
+      } catch (e) {
+        this.location = { ...this.location, status: 'missing', message: String(e) }
+      }
+    },
     /**
      * 启动读取：数据、设置、目录相互独立，并发发起，单项失败只影响自己。
      * 数据失败进入可恢复错误态并停写；设置失败保留首帧缓存的明暗/主题，
@@ -335,7 +371,7 @@ export const useAppStore = defineStore('app', {
         this.dataReady = false
       }
       if (locationResult.status === 'fulfilled') {
-        this.location = locationResult.value ?? this.location
+        this.location = normalizeLocation(locationResult.value)
       } else {
         this.bootWarnings.push('读取数据位置失败：' + locationResult.reason)
       }

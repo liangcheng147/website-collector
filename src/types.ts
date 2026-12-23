@@ -160,3 +160,23 @@ export type ActionRequest =
   | { type: 'set-starred'; ids: string[]; starred: boolean }
   | { type: 'add-tags'; ids: string[]; tags: string[] }
 export interface ActionResult { ok: boolean; reason?: string; data?: AppData; stamp?: DataStamp }
+/** 数据目录模式：标准=系统用户目录，便携=软件旁 data/，自定义=独立文件夹 */
+export type DataMode = 'standard' | 'portable' | 'custom'
+/** 非 ok 时后端停止写入，前端展示恢复操作 */
+export type DataStatus = 'ok' | 'ambiguous' | 'missing' | 'unwritable' | 'corrupt'
+export interface DataCandidate {
+  path: string
+  mode: DataMode
+  hasLibrary: boolean
+  siteCount: number
+  modifiedMs: number
+}
+export interface DataLocation {
+  dir: string
+  isFallback: boolean
+  mode: DataMode
+  status: DataStatus
+  message: string
+  ambiguous: boolean
+  candidates: DataCandidate[]
+}

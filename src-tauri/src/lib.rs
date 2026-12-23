@@ -73,6 +73,8 @@ pub fn run() {
             greet,
             commands::get_data_dir,
             commands::get_data_location,
+            commands::reconnect_data_dir,
+            commands::resolve_data_dir,
             commands::open_data_dir,
             commands::set_data_dir,
             commands::clear_data_dir,

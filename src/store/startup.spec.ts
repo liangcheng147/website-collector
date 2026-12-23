@@ -135,7 +135,7 @@ describe('stage 02 startup store', () => {
     expect(store.dataReady).toBe(true)
     expect(store.bootWarnings.join(' ')).toContain('设置损坏')
     expect(store.bootWarnings.join(' ')).toContain('目录不可读')
-    expect(store.location).toEqual({ dir: '', isFallback: false })
+    expect(store.location).toMatchObject({ dir: '', isFallback: false, status: 'ok' })
     await store.persist()
     expect(mocks.saveData).toHaveBeenCalledTimes(1)
   })

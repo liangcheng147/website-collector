@@ -118,7 +118,15 @@ describe('SettingsModal', () => {
 
   async function mountModal() {
     const store = useAppStore()
-    store.location = { dir: 'C:/data', isFallback: false }
+    store.location = {
+      dir: 'C:/data',
+      isFallback: false,
+      mode: 'standard',
+      status: 'ok',
+      message: '',
+      ambiguous: false,
+      candidates: [],
+    }
     mountWithProvider(SettingsModal)
     await nextTick()
     await nextTick()
@@ -848,6 +856,10 @@ describe('SettingsModal', () => {
     expect(text).toContain('最近 10 份')
     expect(text).toContain('暂无备份')
     expect(listBackupsMock).toHaveBeenCalled()
+    expect(document.body.querySelector('[data-testid="data-dir-mode"]')).not.toBeNull()
+    expect(document.body.querySelector('[data-testid="data-dir-pick"]')).not.toBeNull()
+    expect(text).toContain('标准目录')
+    expect(text).toContain('便携目录')
   })
 
   it('lists backups with file name and size', async () => {

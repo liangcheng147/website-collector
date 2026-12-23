@@ -673,7 +673,7 @@ describe('app store', () => {
   it('init loads data and location', async () => {
     const s = useAppStore()
     await s.init()
-    expect(s.location).toEqual({ dir: 'C:\\data', isFallback: false })
+    expect(s.location).toMatchObject({ dir: 'C:\\data', isFallback: false, status: 'ok' })
   })
 
   it('selectOne resets selection and records anchor', () => {

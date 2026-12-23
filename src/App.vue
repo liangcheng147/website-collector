@@ -32,7 +32,8 @@ import DeadCleanupModal from './components/DeadCleanupModal.vue'
 const ManageView = defineAsyncComponent(() => import('./components/ManageView.vue'))
 import CommandPalette from './components/CommandPalette.vue'
 import QuickAddWindow from './components/QuickAddWindow.vue'
-import type { Category, Site, View } from './types'
+import DataDirPanel from './components/DataDirPanel.vue'
+import type { Category, Site, View, DataMode } from './types'
 import { checkForUpdate } from './updater'
 import { CANCEL_FOCUS_DIALOG } from './utils/confirm'
 import { useRiskConfirm } from './composables/useRiskConfirm'
@@ -152,6 +153,32 @@ async function switchDataDir() {
     await store.init()
   } catch (e) {
     store.flash('切换数据目录失败：' + e, 8000)
+  }
+}
+const dataDirBusy = ref(false)
+async function chooseDataDir(mode: DataMode, dir: string | null) {
+  dataDirBusy.value = true
+  try {
+    await store.chooseDataDir(mode, dir)
+  } catch (e) {
+    store.flash('切换数据目录失败：' + e, 8000)
+  } finally {
+    dataDirBusy.value = false
+  }
+}
+async function reconnectDataDir() {
+  dataDirBusy.value = true
+  try {
+    await store.reconnectDataDir()
+  } finally {
+    dataDirBusy.value = false
+  }
+}
+async function exitAfterDataError() {
+  try {
+    await api.exitApp()
+  } catch {
+    window.close()
   }
 }
 async function openDataDir() {
@@ -636,6 +663,13 @@ onUnmounted(() => {
             <div v-else-if="store.loadError" role="alert" class="load-error" data-testid="load-error">
               <b>读取失败，已停止写入。</b>
               <span>{{ store.loadError }}</span>
+              <DataDirPanel
+                :location="store.location"
+                :busy="dataDirBusy"
+                @choose="chooseDataDir"
+                @reconnect="reconnectDataDir"
+                @exit="exitAfterDataError"
+              />
               <div class="load-error-actions">
                 <button data-testid="btn-retry-load" @click="store.init()">重试</button>
                 <button data-testid="btn-switch-data-dir" @click="switchDataDir">切换数据目录</button>
@@ -646,6 +680,14 @@ onUnmounted(() => {
             <template v-else>
               <Sidebar @manage="openManage" @cleanup="deadCleanup = true" />
               <main class="content">
+                <DataDirPanel
+                  v-if="store.dataBlocked"
+                  :location="store.location"
+                  :busy="dataDirBusy"
+                  @choose="chooseDataDir"
+                  @reconnect="reconnectDataDir"
+                  @exit="exitAfterDataError"
+                />
                 <RecycleView v-if="store.view.kind === 'recycle'" />
                 <SiteTable v-else @import="modal = 'import'" @edit="openEdit" @check-site="(ids: string[]) => ids.length === 1 ? store.checkOne(ids[0]) : store.checkSelected(ids)" @move="pickIds = $event" @tag="tagIds = $event" @cleanup="deadCleanup = true" />
               </main>

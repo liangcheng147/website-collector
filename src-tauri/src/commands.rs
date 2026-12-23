@@ -32,12 +32,26 @@ fn app_data_dir(app: &tauri::AppHandle) -> PathBuf {
 }
 
 fn resolve(app: &tauri::AppHandle) -> (std::path::PathBuf, bool) {
-    let exe = exe_dir();
-    config::resolve_with_override(&exe, &app_data_dir(app), config::exe_dir_writable(&exe))
+    let resolved = config::resolve_location(&exe_dir(), &app_data_dir(app));
+    (resolved.dir, resolved.is_fallback)
 }
 
 fn active_data_dir(app: &tauri::AppHandle) -> std::path::PathBuf {
     resolve(app).0
+}
+
+/// 写入前检查目录状态：失联、无权限、损坏或多候选未决时拒绝写入。
+fn ensure_data_ready(app: &tauri::AppHandle) -> Result<std::path::PathBuf, String> {
+    let resolved = config::resolve_location(&exe_dir(), &app_data_dir(app));
+    if resolved.status != "ok" {
+        let message = if resolved.message.is_empty() {
+            "数据目录不可用，已停止写入".to_string()
+        } else {
+            resolved.message
+        };
+        return Err(message);
+    }
+    Ok(resolved.dir)
 }
 
 #[tauri::command]
@@ -47,7 +61,17 @@ pub fn get_data_dir(app: tauri::AppHandle) -> String {
 
 #[tauri::command]
 pub fn load_data(app: tauri::AppHandle) -> Result<data::AppData, String> {
-    data::read_library(&active_data_dir(&app))
+    let resolved = config::resolve_location(&exe_dir(), &app_data_dir(&app));
+    // 目录失联或多候选未决时无法确定真实库，禁止用空库继续
+    if resolved.status == "missing" || resolved.status == "ambiguous" {
+        let message = if resolved.message.is_empty() {
+            "数据目录不可用，已停止读取".to_string()
+        } else {
+            resolved.message
+        };
+        return Err(message);
+    }
+    data::read_library(&resolved.dir)
 }
 
 #[derive(serde::Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
@@ -197,7 +221,10 @@ pub fn get_data_stamp(app: tauri::AppHandle) -> DataStamp {
 #[tauri::command]
 pub fn save_data_checked(app: tauri::AppHandle, data: data::AppData, expected: DataStamp) -> ActionResult {
     let _guard = match ACTION_LOCK.lock() { Ok(g) => g, Err(_) => return action_error("写入锁不可用".into()) };
-    let dir = active_data_dir(&app);
+    let dir = match ensure_data_ready(&app) {
+        Ok(dir) => dir,
+        Err(e) => return action_error(e),
+    };
     let current = data_stamp(&dir);
     if !stamp_matches(&expected, &current) {
         return action_error("stale".into());
@@ -211,7 +238,10 @@ pub fn save_data_checked(app: tauri::AppHandle, data: data::AppData, expected: D
 #[tauri::command]
 pub fn submit_action(app: tauri::AppHandle, expected: DataStamp, action: ActionRequest) -> ActionResult {
     let _guard = match ACTION_LOCK.lock() { Ok(g) => g, Err(_) => return action_error("写入锁不可用".into()) };
-    let dir = active_data_dir(&app);
+    let dir = match ensure_data_ready(&app) {
+        Ok(dir) => dir,
+        Err(e) => return action_error(e),
+    };
     let current = data_stamp(&dir);
     if !stamp_matches(&expected, &current) {
         return action_error("stale".into());
@@ -236,7 +266,8 @@ pub fn submit_action(app: tauri::AppHandle, expected: DataStamp, action: ActionR
 #[tauri::command]
 pub fn save_data(app: tauri::AppHandle, data: data::AppData, importing: Option<bool>) -> Result<(), String> {
     let _guard = ACTION_LOCK.lock().map_err(|_| "写入锁不可用".to_string())?;
-    data::save_library(&active_data_dir(&app), &data, importing.unwrap_or(false))
+    let dir = ensure_data_ready(&app)?;
+    data::save_library(&dir, &data, importing.unwrap_or(false))
 }
 
 #[tauri::command]
@@ -302,21 +333,24 @@ pub fn export_json_to_file(app: tauri::AppHandle, path: String) -> Result<(), St
 
 #[tauri::command]
 pub fn import_md_from_file(app: tauri::AppHandle, path: String, mode: String) -> Result<data::AppData, String> {
-    md::import_md_from_path(&active_data_dir(&app), std::path::Path::new(&path), &mode)
+    let dir = ensure_data_ready(&app)?;
+    md::import_md_from_path(&dir, std::path::Path::new(&path), &mode)
 }
 
 #[tauri::command]
 pub fn import_json_from_file(app: tauri::AppHandle, path: String) -> Result<data::AppData, String> {
-    data::import_json_from_path(&active_data_dir(&app), std::path::Path::new(&path))
+    let dir = ensure_data_ready(&app)?;
+    data::import_json_from_path(&dir, std::path::Path::new(&path))
 }
 
 #[tauri::command]
 pub fn import_bookmarks_html(app: tauri::AppHandle, html: String) -> Result<data::AppData, String> {
     let parsed = bookmarks_html::parse_bookmarks_html(&html)?;
-    let mut current = data::read_library(&active_data_dir(&app))?;
+    let dir = ensure_data_ready(&app)?;
+    let mut current = data::read_library(&dir)?;
     let incoming = bookmarks_html::to_app_data(&parsed, &current);
     data::merge_into(&mut current, &incoming);
-    data::save_data(&active_data_dir(&app), &current)?;
+    data::save_data(&dir, &current)?;
     Ok(current)
 }
 
@@ -337,13 +371,15 @@ pub fn list_backups(app: tauri::AppHandle) -> Vec<data::BackupInfo> {
 /// 手动备份：复制当前数据文件到 backups/，并应用保留策略。
 #[tauri::command]
 pub fn create_backup(app: tauri::AppHandle) -> Result<data::BackupInfo, String> {
-    data::create_backup(&active_data_dir(&app))
+    let dir = ensure_data_ready(&app)?;
+    data::create_backup(&dir)
 }
 
 /// 恢复指定备份：恢复前自动快照当前数据，返回恢复后的 AppData 供前端直接替换。
 #[tauri::command]
 pub fn restore_backup(app: tauri::AppHandle, path: String) -> Result<data::AppData, String> {
-    data::restore_backup(&active_data_dir(&app), std::path::Path::new(&path))
+    let dir = ensure_data_ready(&app)?;
+    data::restore_backup(&dir, std::path::Path::new(&path))
 }
 
 #[tauri::command]
@@ -353,12 +389,54 @@ pub fn read_text_file(path: String) -> Result<String, String> {
 
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct DataLocation { pub dir: String, pub is_fallback: bool }
+pub struct DataLocation {
+    pub dir: String,
+    pub is_fallback: bool,
+    pub mode: String,
+    pub status: String,
+    pub message: String,
+    pub ambiguous: bool,
+    pub candidates: Vec<config::Candidate>,
+}
 
 #[tauri::command]
 pub fn get_data_location(app: tauri::AppHandle) -> DataLocation {
-    let (dir, fallback) = resolve(&app);
-    DataLocation { dir: dir.to_string_lossy().to_string(), is_fallback: fallback }
+    location_view(config::resolve_location(&exe_dir(), &app_data_dir(&app)))
+}
+
+fn location_view(r: config::Resolved) -> DataLocation {
+    DataLocation {
+        dir: r.dir.to_string_lossy().to_string(),
+        is_fallback: r.is_fallback,
+        mode: r.mode.as_str().to_string(),
+        status: r.status.to_string(),
+        message: r.message,
+        ambiguous: r.ambiguous,
+        candidates: r.candidates,
+    }
+}
+
+/// 重新检测数据目录：用于断线重连或目录恢复后解除停写。
+#[tauri::command]
+pub fn reconnect_data_dir(app: tauri::AppHandle) -> DataLocation {
+    location_view(config::resolve_location(&exe_dir(), &app_data_dir(&app)))
+}
+
+/// 保存数据目录模式偏好。偏好写在应用数据目录，可在读库前定位。
+#[tauri::command]
+pub fn resolve_data_dir(
+    app: tauri::AppHandle,
+    mode: String,
+    dir: Option<String>,
+) -> Result<DataLocation, String> {
+    let parsed = config::DataMode::parse(&mode).ok_or_else(|| format!("未知数据目录模式：{mode}"))?;
+    let target = dir
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(std::path::PathBuf::from);
+    config::write_data_preference(&app_data_dir(&app), parsed, target.as_deref())?;
+    Ok(location_view(config::resolve_location(&exe_dir(), &app_data_dir(&app))))
 }
 
 #[tauri::command]
@@ -738,13 +816,16 @@ pub fn exit_app(app: tauri::AppHandle, state: tauri::State<'_, CloseState>) {
 }
 
 #[tauri::command]
-pub fn set_data_dir(app: tauri::AppHandle, path: String) -> Result<(), String> {
-    config::write_data_override(&app_data_dir(&app), std::path::Path::new(&path))
+pub fn set_data_dir(app: tauri::AppHandle, path: String) -> Result<DataLocation, String> {
+    let target = std::path::PathBuf::from(&path);
+    config::write_data_preference(&app_data_dir(&app), config::DataMode::Custom, Some(&target))?;
+    Ok(location_view(config::resolve_location(&exe_dir(), &app_data_dir(&app))))
 }
 
 #[tauri::command]
-pub fn clear_data_dir(app: tauri::AppHandle) -> Result<(), String> {
-    config::clear_data_override(&app_data_dir(&app))
+pub fn clear_data_dir(app: tauri::AppHandle) -> Result<DataLocation, String> {
+    config::clear_data_override(&app_data_dir(&app))?;
+    Ok(location_view(config::resolve_location(&exe_dir(), &app_data_dir(&app))))
 }
 
 #[tauri::command]

@@ -132,22 +132,49 @@ pub fn read_library(dir: &Path) -> Result<AppData, String> {
 // Back up the previous on-disk state once per UTC day, even across restarts.
 pub fn save_library(dir: &Path, data: &AppData, importing: bool) -> Result<(), String> {
     let path = data_file_path(dir);
-    if path.try_exists().map_err(|e| e.to_string())? {
+    let exists = path
+        .try_exists()
+        .map_err(|e| format!("无法访问数据文件，已停止写入：{e}"))?;
+    if exists {
+        // 先校验现有库可解析：损坏时保留原文件并停止写入
+        read_library(dir)?;
         let day = now_millis().div_euclid(86_400_000).to_string();
         let marker = backup_dir(dir).join(".last-auto-day");
         if importing || fs::read_to_string(&marker).ok().as_ref() != Some(&day) {
-            read_library(dir)?;
             create_backup(dir)?;
             fs::write(marker, day).map_err(|e| e.to_string())?;
         }
-        if importing { backup_data_file(dir)?; }
+        if importing {
+            backup_data_file(dir)?;
+        }
     }
     save_data(dir, data)
 }
 
-pub fn data_file_path(app_data_dir: &Path) -> PathBuf { app_data_dir.join("websites.json") }
+pub fn data_file_path(app_data_dir: &Path) -> PathBuf {
+    app_data_dir.join("websites.json")
+}
+
+/// 写入前确认目录可用：目录失联或不可写时拒绝写入，避免在错误位置新建空库。
+pub fn ensure_writable(dir: &Path) -> Result<(), String> {
+    if !dir.try_exists().map_err(|e| e.to_string())? {
+        let parent_ok = dir
+            .parent()
+            .map(|p| p.try_exists().unwrap_or(false))
+            .unwrap_or(false);
+        if !parent_ok {
+            return Err(format!("数据目录不可用，已停止写入：{}", dir.display()));
+        }
+        fs::create_dir_all(dir).map_err(|e| format!("数据目录不可写，已停止写入：{e}"))?;
+    }
+    let probe = dir.join(format!(".write_probe_{}", std::process::id()));
+    fs::write(&probe, b"").map_err(|e| format!("数据目录不可写，已停止写入：{e}"))?;
+    let _ = fs::remove_file(&probe);
+    Ok(())
+}
 
 pub fn save_data(app_data_dir: &Path, data: &AppData) -> Result<(), String> {
+    ensure_writable(app_data_dir)?;
     let path = data_file_path(app_data_dir);
     if let Some(parent) = path.parent() { fs::create_dir_all(parent).map_err(|e| e.to_string())?; }
     let json = serde_json::to_string_pretty(data).map_err(|e| e.to_string())?;

@@ -1,6 +1,6 @@
 import { invoke } from '@tauri-apps/api/core'
 import { openUrl, revealItemInDir } from '@tauri-apps/plugin-opener'
-import type { AppData, BackupInfo, CheckResult, Settings, Site, SiteCheckResult, DataStamp, ActionRequest, ActionResult } from './types'
+import type { AppData, BackupInfo, CheckResult, Settings, Site, SiteCheckResult, DataStamp, ActionRequest, ActionResult, DataLocation, DataMode } from './types'
 
 export const loadData = () => invoke<AppData>('load_data')
 export const saveData = (data: AppData, importing = false) => invoke<void>('save_data', { data, importing })
@@ -31,11 +31,15 @@ export const fetchFavicon = (url: string) => invoke<{ faviconPath: string } | nu
 export const readFavicon = (path: string) => invoke<string | null>('read_favicon_cmd', { path })
 export const getDataDir = () => invoke<string>('get_data_dir')
 export const getDataFilePath = () => invoke<string>('get_data_file_path')
-export const getDataLocation = () => invoke<{ dir: string; isFallback: boolean }>('get_data_location')
+export const getDataLocation = () => invoke<DataLocation>('get_data_location')
+export const reconnectDataDir = () => invoke<DataLocation>('reconnect_data_dir')
+/** 保存数据目录模式偏好（standard/portable/custom），可在读库前定位 */
+export const resolveDataDir = (mode: DataMode, dir?: string | null) =>
+  invoke<DataLocation>('resolve_data_dir', { mode, dir: dir ?? null })
 export const openDataDir = () => invoke<void>('open_data_dir')
 /** 显式切换数据目录；写入应用数据目录下的指针文件，下次启动继续生效。 */
-export const setDataDir = (path: string) => invoke<void>('set_data_dir', { path })
-export const clearDataDir = () => invoke<void>('clear_data_dir')
+export const setDataDir = (path: string) => invoke<DataLocation>('set_data_dir', { path })
+export const clearDataDir = () => invoke<DataLocation>('clear_data_dir')
 /** 启动流程：前端脚本开始执行 / 首帧就绪后请求显示主窗口。 */
 export const markBootStarted = () => invoke<void>('mark_boot_started')
 export const showMainWindow = () => invoke<void>('show_main_window')

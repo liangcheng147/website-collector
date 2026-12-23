@@ -5,6 +5,7 @@ import { getVersion } from '@tauri-apps/api/app'
 import {
   NModal, NSelect, NSlider, NSwitch, NProgress, NButton,
   NInput, NText, NSpace, NAlert, useDialog,
+  NRadioGroup, NRadioButton,
 } from 'naive-ui'
 import { CircleCheck, Monitor, Moon, Sun } from 'lucide-vue-next'
 import * as api from '../api'
@@ -61,6 +62,7 @@ function commitSlider(key: SliderKey) {
 onMounted(async () => {
   filePath.value = await api.getDataFilePath()
   appVersion.value = await getVersion()
+  void store.refreshLocation().catch(() => {})
   await refreshBackups()
   void api.isAutostartEnabled().then(v => { autoStart.value = v }).catch(() => {})
   void api.isTrayAvailable().then(v => { trayAvailable.value = v }).catch(() => {})
@@ -395,6 +397,43 @@ async function installNow() {
 async function doRelaunch() { await updater.relaunchApp() }
 async function openDir() {
   try { await api.openDataDir(); msg.value = '已打开数据目录' } catch (e) { msg.value = '打开失败：' + e }
+}
+const dataDirBusy = ref(false)
+async function onModeChange(mode: 'standard' | 'portable' | 'custom') {
+  if (mode === 'custom') { await chooseCustomDir(); return }
+  dataDirBusy.value = true
+  try {
+    await store.chooseDataDir(mode, null)
+    msg.value = mode === 'standard' ? '已切换到标准目录' : '已切换到便携目录'
+  } catch (e) { msg.value = '切换失败：' + e } finally { dataDirBusy.value = false }
+}
+async function chooseCustomDir() {
+  try {
+    const { open } = await import('@tauri-apps/plugin-dialog')
+    const path = await open({ directory: true })
+    if (!path) return
+    dataDirBusy.value = true
+    await store.chooseDataDir('custom', String(path))
+    msg.value = '已切换到自定义目录'
+  } catch (e) { msg.value = '选择目录失败：' + e } finally { dataDirBusy.value = false }
+}
+async function useCandidate(path: string) {
+  dataDirBusy.value = true
+  try {
+    await store.chooseDataDir('custom', path)
+    msg.value = '已使用该目录'
+  } catch (e) { msg.value = '切换失败：' + e } finally { dataDirBusy.value = false }
+}
+async function reconnectDataDir() {
+  dataDirBusy.value = true
+  try {
+    await store.reconnectDataDir()
+    msg.value = store.location.status === 'ok' ? '数据目录已恢复' : store.location.message
+  } catch (e) { msg.value = '重连失败：' + e } finally { dataDirBusy.value = false }
+}
+function formatTime(ms: number): string {
+  if (!ms) return '未知'
+  try { return new Date(ms).toLocaleString() } catch { return '未知' }
 }
 const APP_NAME = 'SiteCollector'
 const REPO_URL = 'https://github.com/liangcheng147/website-collector'
@@ -1120,10 +1159,36 @@ function askRestore(b: BackupInfo) {
               <n-input :value="filePath" readonly />
               <n-button @click="openDir">打开数据目录</n-button>
             </div>
+            <div class="mode-row">
+              <n-radio-group
+                :value="store.location.mode"
+                data-testid="data-dir-mode"
+                @update:value="v => void onModeChange(v as 'standard' | 'portable' | 'custom')"
+              >
+                <n-radio-button value="standard">标准目录</n-radio-button>
+                <n-radio-button value="portable">便携目录</n-radio-button>
+                <n-radio-button value="custom">自定义</n-radio-button>
+              </n-radio-group>
+              <n-button size="small" data-testid="data-dir-pick" :disabled="dataDirBusy" @click="chooseCustomDir">选择文件夹</n-button>
+              <n-button size="small" data-testid="data-dir-reconnect" :disabled="dataDirBusy" @click="reconnectDataDir">重连检测</n-button>
+            </div>
+            <n-alert v-if="store.location.status !== 'ok'" type="error" :bordered="false" data-testid="data-dir-alert">
+              {{ store.location.message }}
+            </n-alert>
+            <div v-if="store.location.candidates.some(c => c.hasLibrary)" class="candidate-list">
+              <n-text class="group-hint" depth="3">发现的历史收藏库：</n-text>
+              <div v-for="c in store.location.candidates" :key="c.path" class="candidate-row">
+                <code :title="c.path">{{ c.path }}</code>
+                <span class="candidate-meta">
+                  {{ c.hasLibrary ? `${c.siteCount} 条 · ${formatTime(c.modifiedMs)}` : '无收藏库' }}
+                </span>
+                <n-button v-if="c.hasLibrary" size="tiny" quaternary :disabled="dataDirBusy" @click="useCandidate(c.path)">使用此目录</n-button>
+              </div>
+            </div>
           </div>
-          <n-text class="group-hint" depth="3">数据固定存储在软件目录下 <code>./data/</code>，与软件一起，便携易备份。若安装目录无写入权限，自动回退到系统用户目录。</n-text>
+          <n-text class="group-hint" depth="3">数据固定存储在所选数据目录的 <code>websites.json</code>。新安装默认使用系统用户目录；便携模式使用软件旁 <code>./data/</code>；自定义模式使用你选择的独立文件夹。</n-text>
           <n-alert v-if="store.location.isFallback" type="warning" :bordered="false">
-            当前正使用系统目录（安装位置无写入权限）。
+            便携目录不可写，当前正使用系统目录。
           </n-alert>
           <n-text v-if="msg" class="group-hint" depth="3">{{ msg }}</n-text>
           <div class="settings-group">
@@ -1408,6 +1473,11 @@ function askRestore(b: BackupInfo) {
 .path-row { display: flex; gap: 8px; align-items: center; width: 100%; }
 .path-row .n-input { flex: 1; min-width: 0; width: auto; }
 .path-row .n-button { flex: none; }
+.mode-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.candidate-list { display: flex; flex-direction: column; gap: 4px; }
+.candidate-row { display: flex; align-items: center; gap: 8px; font-size: 12px; min-width: 0; }
+.candidate-row code { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.candidate-meta { color: var(--text-2); white-space: nowrap; }
 .backup-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .backup-list {
   display: flex;
