@@ -25,6 +25,14 @@ export function useAppClose(providedDialog?: () => DialogLike | null | undefined
     await api.closeWindow()
   }
 
+  /** 明确退出：不受 closeAction 影响，保存/错误检查与普通关闭一致。 */
+  async function requestExit() {
+    if (store.saving) { store.flash('正在保存，请稍后退出'); return }
+    if (store.saveError && !window.confirm('收藏尚未保存，退出会丢失未保存的改动。仍然退出？')) return
+    if (store.settings.restoreLastView !== false) await store.rememberView()
+    await api.exitApp()
+  }
+
   async function requestClose() {
     if (store.saving) { store.flash('正在保存，请稍后关闭'); return }
     if (store.saveError && !window.confirm('收藏尚未保存，关闭会丢失未保存的改动。仍然关闭？')) return
@@ -55,5 +63,5 @@ export function useAppClose(providedDialog?: () => DialogLike | null | undefined
     })
   }
 
-  return { requestClose }
+  return { requestClose, requestExit }
 }

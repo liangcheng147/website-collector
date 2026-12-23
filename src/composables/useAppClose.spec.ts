@@ -7,10 +7,12 @@ import { useAppClose } from './useAppClose'
 const closeWindowMock = vi.fn()
 const hideMainWindowMock = vi.fn()
 const isTrayAvailableMock = vi.fn()
+const exitAppMock = vi.fn()
 vi.mock('../api', () => ({
   closeWindow: (...args: unknown[]) => closeWindowMock(...args),
   hideMainWindow: (...args: unknown[]) => hideMainWindowMock(...args),
   isTrayAvailable: (...args: unknown[]) => isTrayAvailableMock(...args),
+  exitApp: (...args: unknown[]) => exitAppMock(...args),
   setSettings: vi.fn().mockResolvedValue(undefined),
 }))
 
@@ -20,6 +22,7 @@ describe('useAppClose', () => {
     closeWindowMock.mockReset().mockResolvedValue(undefined)
     hideMainWindowMock.mockReset().mockResolvedValue(undefined)
     isTrayAvailableMock.mockReset().mockResolvedValue(true)
+    exitAppMock.mockReset().mockResolvedValue(undefined)
   })
 
   it('直接退出并保存上次浏览位置', async () => {
@@ -66,5 +69,35 @@ describe('useAppClose', () => {
     isTrayAvailableMock.mockResolvedValue(false)
     await requestClose()
     expect(closeWindowMock).toHaveBeenCalledTimes(1)
+  })
+
+  it('托盘退出不受最小化偏好影响', async () => {
+    const store = useAppStore()
+    store.settings.closeAction = 'minimize'
+    isTrayAvailableMock.mockResolvedValue(true)
+    const { requestExit } = useAppClose(() => null)
+    await requestExit()
+    expect(exitAppMock).toHaveBeenCalledTimes(1)
+    expect(hideMainWindowMock).not.toHaveBeenCalled()
+    expect(closeWindowMock).not.toHaveBeenCalled()
+  })
+
+  it('托盘退出在保存失败取消时不退出', async () => {
+    const store = useAppStore()
+    store.settings.closeAction = 'exit'
+    store.saveError = 'disk full'
+    vi.spyOn(window, 'confirm').mockReturnValue(false)
+    const { requestExit } = useAppClose(() => null)
+    await requestExit()
+    expect(exitAppMock).not.toHaveBeenCalled()
+  })
+
+  it('托盘退出在保存中不退出', async () => {
+    const store = useAppStore()
+    store.settings.closeAction = 'exit'
+    store.saving = true
+    const { requestExit } = useAppClose(() => null)
+    await requestExit()
+    expect(exitAppMock).not.toHaveBeenCalled()
   })
 })

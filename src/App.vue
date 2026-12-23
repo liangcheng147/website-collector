@@ -50,7 +50,7 @@ const store = useAppStore()
 const quickAddMode = typeof window !== 'undefined' && new URLSearchParams(window.location.search).get('quick') === '1'
 const dialogProvider = ref<DialogProviderInst | null>(null)
 const { requestDelete, requestStar } = useRiskConfirm(dialog)
-const { requestClose } = useAppClose(dialog)
+const { requestClose, requestExit } = useAppClose(dialog)
 if (!quickAddMode) useSchedule()
 // 与 store.applyAppearance 读同一个 resolveTheme 与系统偏好，保证 data-theme 与 Naive 主题一致
 const theme = computed(() => resolveTheme(store.appearanceSettings, store.systemDark))
@@ -520,7 +520,7 @@ function onTrayAction(payload: unknown) {
   if (action === 'clipboard-add') { void api.openQuickAdd(true); return }
   if (action === 'check-all') { void store.checkAll(); return }
   if (action === 'settings') { modal.value = 'settings'; return }
-  if (action === 'quit') { void requestClose(); return }
+  if (action === 'quit') { void requestExit(); return }
   if (action === 'open-site') {
     const id = (payload as { id?: string }).id
     const site = id ? store.data.sites.find(s => s.id === id) : undefined

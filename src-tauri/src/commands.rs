@@ -1150,6 +1150,11 @@ pub fn show_main_window(app: tauri::AppHandle, state: tauri::State<'_, BootState
 #[tauri::command]
 pub fn exit_app(app: tauri::AppHandle, state: tauri::State<'_, CloseState>) {
     save_window_state_now(&app);
+    // 明确退出：先释放全局快捷键与托盘，再退出进程
+    let _ = app.global_shortcut().unregister_all();
+    if let Some(tray) = app.tray_by_id("main") {
+        let _ = tray.set_visible(false);
+    }
     state.force.store(true, Ordering::SeqCst);
     app.exit(0);
 }
