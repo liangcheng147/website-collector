@@ -32,6 +32,7 @@ import DeadCleanupModal from './components/DeadCleanupModal.vue'
 const ManageView = defineAsyncComponent(() => import('./components/ManageView.vue'))
 import CommandPalette from './components/CommandPalette.vue'
 import QuickAddWindow from './components/QuickAddWindow.vue'
+import ToastHost from './components/ToastHost.vue'
 import DataDirPanel from './components/DataDirPanel.vue'
 import type { Category, Site, View, DataMode } from './types'
 import { checkForUpdate } from './updater'
@@ -719,6 +720,7 @@ onUnmounted(() => {
             </template>
           </div>
           <StatusBar v-if="!loading && !store.loadError" />
+          <ToastHost />
           <AddEditModal
             v-if="modal === 'add'"
             :editing="editing"

@@ -73,6 +73,8 @@ export const initialState = () => ({
   } as Settings,
   /** 迁移执行中：暂停检测调度与新写入。 */
   migrating: false,
+  /** 底部提示队列；最多三条，同类合并。 */
+  toasts: [] as import('../types').Toast[],
   /** 数据文件指纹；写入前校验，拒绝其他窗口/切库后的过期保存。 */
   libraryStamp: null as import('../types').DataStamp | null,
   sortKey: null as 'name' | 'url' | 'status' | 'category' | 'note' | 'lastCheck' | null,
@@ -81,7 +83,11 @@ export const initialState = () => ({
 
 // Shared dependencies of action groups. Pinia supplies this context at runtime.
 interface Shared {
-  flash(msg: string, ms?: number): void
+  flash(msg: string, ms?: number, kind?: 'success' | 'warning' | 'error' | 'info', undo?: () => void, scope?: string): void
+  dismissToast(id: number): void
+  pauseToast(id: number): void
+  resumeToast(id: number): void
+  tickToasts(deltaMs: number): void
   persist(): Promise<void>
   refreshTags(): Promise<void>
   deleteSites(ids: string[]): void

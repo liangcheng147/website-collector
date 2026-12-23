@@ -14,7 +14,7 @@ export const sitesActions = actionsFor({
     site.updatedAt = new Date().toISOString()
     this.undo = { kind: 'star', items: [[site.id, prev]] }
     this.undoData = this.data
-    this.flash('星标已更新，按 Ctrl+Z 撤销', 5000)
+    // 星标是即时可见的轻操作，不额外弹成功提示；Ctrl+Z 仍可撤销
     void this.persist()
   },
   setStarredSites(ids: string[], starred: boolean) {
@@ -32,7 +32,7 @@ export const sitesActions = actionsFor({
     if (!items.length) return
     this.undo = { kind: 'star', items }
     this.undoData = this.data
-    this.flash('星标已更新，按 Ctrl+Z 撤销', 5000)
+    // 批量星标同样只更新列表，不弹成功提示；撤销范围由 Ctrl+Z 覆盖本次批量
     void this.persist()
   },
   async openSites(sites: Site[]) {
@@ -112,7 +112,7 @@ export const sitesActions = actionsFor({
     if (options?.undo !== false) {
       this.undo = { kind: 'delete', ids: removed.map(s => s.id) }
       this.undoData = this.data
-      this.flash('已移入回收站，按 Ctrl+Z 撤销', 5000)
+      this.flash(`已移入回收站 ${removed.length} 个，按 Ctrl+Z 撤销`, 5000)
     } else {
       this.undo = null
       this.undoData = null

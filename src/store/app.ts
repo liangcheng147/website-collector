@@ -39,6 +39,7 @@ export { DUPLICATE_TAG } from './sites'
 export { normalizeUrl, UNCATEGORIZED_ID }
 
 const FLASH_DURATION_MS = 2500
+let toastSeq = 0
 /** 常用筛选存 localStorage：纯前端偏好，不参与 Rust JSON 持久化 */
 export const SAVED_FILTERS_STORAGE_KEY = 'site-collector-saved-filters'
 /** 启动读取只允许一份在途任务；重试必须等上一次结束后再开始。 */
@@ -450,9 +451,53 @@ export const useAppStore = defineStore('app', {
         void api.getDataStamp().then(stamp => { if (this.data === restored) this.libraryStamp = stamp }).catch(() => {})
       }
     },
-    flash(msg: string, ms: number = FLASH_DURATION_MS) {
+    flash(msg: string, ms: number = FLASH_DURATION_MS, kind: 'success' | 'warning' | 'error' | 'info' = 'success', undo?: () => void, scope?: string) {
+      const existing = this.toasts.find(t => t.message === msg && t.kind === kind)
+      if (existing) {
+        // 同类合并：累加次数并重置剩余时间，撤销范围以最新一次为准
+        existing.count += 1
+        existing.remaining = ms
+        existing.duration = ms
+        existing.paused = false
+        if (undo) existing.undo = undo
+        if (scope) existing.scope = scope
+        return
+      }
+      if (this.toasts.length >= 3) this.toasts.shift()
+      this.toasts.push({
+        id: ++toastSeq,
+        message: msg,
+        kind,
+        duration: ms,
+        remaining: ms,
+        count: 1,
+        paused: false,
+        undo,
+        scope,
+      })
       this.flashMsg = msg
+      // 保留 flashMsg 作为旧界面/测试兼容字段，与队列同寿命
       setTimeout(() => { if (this.flashMsg === msg) this.flashMsg = '' }, ms)
+    },
+    dismissToast(id: number) {
+      this.toasts = this.toasts.filter(t => t.id !== id)
+    },
+    pauseToast(id: number) {
+      const toast = this.toasts.find(t => t.id === id)
+      if (toast) toast.paused = true
+    },
+    resumeToast(id: number) {
+      const toast = this.toasts.find(t => t.id === id)
+      if (toast) toast.paused = false
+    },
+    tickToasts(deltaMs: number) {
+      const expired: number[] = []
+      for (const toast of this.toasts) {
+        if (toast.paused) continue
+        toast.remaining -= deltaMs
+        if (toast.remaining <= 0) expired.push(toast.id)
+      }
+      if (expired.length) this.toasts = this.toasts.filter(t => !expired.includes(t.id))
     },
     async refreshTags() {
       // 独立标签允许零引用：只并集，不丢已有标签；显式删除/合并时才移除。
