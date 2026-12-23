@@ -286,6 +286,7 @@ function onMoreMenu(key: string) {
         :value="store.settings.checkScope"
         :options="scopeOptions"
         :disabled="store.checking"
+        :menu-props="{ class: 'scope-menu' }"
         aria-label="检测范围"
         @update:value="setCheckScope"
       />
@@ -348,8 +349,10 @@ function onMoreMenu(key: string) {
 .segmented { display:inline-flex; align-items:center; flex:none; }
 .segmented .seg-main { border-top-right-radius:0; border-bottom-right-radius:0; }
 .segmented .seg-arrow { border-top-left-radius:0; border-bottom-left-radius:0; padding:0 7px; margin-left:1px; }
-.scope-select { width:96px; margin-left:1px; }
-.scope-select :deep(.n-base-selection) { border-top-left-radius:0; border-bottom-left-radius:0; }
+.scope-select { width:120px; margin-left:1px; flex:none; }
+.scope-select :deep(.n-base-selection) { border-top-left-radius:0; border-bottom-left-radius:0; height:28px; }
+.scope-select :deep(.n-base-selection-label) { font-size:12px; }
+:global(.scope-menu) { min-width:144px; }
 .topbar-btn { flex:none; }
 .filter-active { font-size:12px; color:var(--text-2); margin-right:auto; margin-left:8px; }
 .filter-panel :deep(.n-select) { width:100%; }
@@ -359,6 +362,8 @@ function onMoreMenu(key: string) {
 }
 @media (max-width: 999px) {
   .filter-btn .btn-label, .manage-btn .btn-label, .more-btn .btn-label { display:none; }
-  .scope-select { width:84px; }
+  /* 窄窗先缩搜索区，不缩小检测范围文字 */
+  .search-wrap { min-width: 80px; }
+  .scope-select { width: 120px; }
 }
 </style>
