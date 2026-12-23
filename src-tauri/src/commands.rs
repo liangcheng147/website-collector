@@ -382,6 +382,20 @@ pub fn restore_backup(app: tauri::AppHandle, path: String) -> Result<data::AppDa
     data::restore_backup_in(&dir, &app_data_dir(&app), std::path::Path::new(&path))
 }
 
+/// 锁定/解锁备份；锁定后自动轮换与删除都不处理。
+#[tauri::command]
+pub fn set_backup_lock(app: tauri::AppHandle, path: String, locked: bool) -> Result<data::BackupInfo, String> {
+    let dir = active_data_dir(&app);
+    data::set_backup_lock_in(&dir, &app_data_dir(&app), std::path::Path::new(&path), locked)
+}
+
+/// 删除单个备份；锁定备份必须先解锁。
+#[tauri::command]
+pub fn delete_backup(app: tauri::AppHandle, path: String) -> Result<(), String> {
+    let dir = active_data_dir(&app);
+    data::delete_backup_in(&dir, &app_data_dir(&app), std::path::Path::new(&path))
+}
+
 /// 数据占用：活动库、图标、备份与合计；用于数据与备份页展示。
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]

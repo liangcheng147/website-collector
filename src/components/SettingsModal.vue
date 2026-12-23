@@ -537,6 +537,51 @@ function clearVisits() {
 const backups = ref<BackupInfo[]>([])
 const backupBusy = ref(false)
 const backupMsg = ref('')
+const BACKUP_KIND_LABEL: Record<string, string> = {
+  auto: '自动',
+  manual: '手动',
+  snapshot: '操作前',
+  unknown: '未知',
+}
+function backupKindLabel(kind: string): string {
+  return BACKUP_KIND_LABEL[kind] ?? kind
+}
+async function toggleBackupLock(b: BackupInfo) {
+  try {
+    backupBusy.value = true
+    await api.setBackupLock(b.path, !b.locked)
+    await refreshBackups()
+    backupMsg.value = b.locked ? '已解锁备份' : '已锁定备份，自动清理不会删除'
+  } catch (e) {
+    backupMsg.value = '操作失败：' + e
+  } finally {
+    backupBusy.value = false
+  }
+}
+function removeBackup(b: BackupInfo) {
+  if (b.locked) {
+    backupMsg.value = '该备份已锁定，请先解锁再删除'
+    return
+  }
+  dialog.warning({
+    title: '删除备份',
+    content: `删除 ${b.fileName}？删除后无法恢复。`,
+    positiveText: '删除',
+    negativeText: '取消',
+    onPositiveClick: async () => {
+      try {
+        backupBusy.value = true
+        await api.deleteBackup(b.path)
+        await refreshBackups()
+        backupMsg.value = '已删除备份'
+      } catch (e) {
+        backupMsg.value = '删除失败：' + e
+      } finally {
+        backupBusy.value = false
+      }
+    },
+  })
+}
 /** 恢复确认/执行保护：防止重复点击弹多个确认框或并发恢复。 */
 const restoreBusy = ref(false)
 const restoringPath = ref('')
@@ -1316,8 +1361,26 @@ function askRestore(b: BackupInfo) {
               <div v-for="b in backups" :key="b.path" class="backup-row" data-testid="backup-row">
                 <div class="backup-meta">
                   <span class="backup-name" :title="b.fileName">{{ b.fileName }}</span>
-                  <span class="backup-sub">{{ formatBackupTime(b.createdAt) }} · {{ formatSize(b.size) }}</span>
+                  <span class="backup-sub">
+                    {{ backupKindLabel(b.kind) }} · {{ formatBackupTime(b.createdAt) }} · {{ formatSize(b.size) }}
+                    <template v-if="b.locked"> · 已锁定</template>
+                  </span>
                 </div>
+                <n-button
+                  size="tiny"
+                  quaternary
+                  data-testid="backup-lock"
+                  :disabled="restoreBusy"
+                  @click="toggleBackupLock(b)"
+                >{{ b.locked ? '解锁' : '锁定' }}</n-button>
+                <n-button
+                  size="tiny"
+                  quaternary
+                  type="error"
+                  data-testid="backup-delete"
+                  :disabled="restoreBusy || backupBusy"
+                  @click="removeBackup(b)"
+                >删除</n-button>
                 <n-button
                   size="tiny"
                   quaternary

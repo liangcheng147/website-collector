@@ -33,6 +33,8 @@ const isGlobalShortcutRegisteredMock = vi.fn()
 const getDataUsageMock = vi.fn()
 const setBackupDirMock = vi.fn()
 const openBackupDirMock = vi.fn()
+const setBackupLockMock = vi.fn()
+const deleteBackupMock = vi.fn()
 
 vi.mock('../api', () => ({
   getDataFilePath: () => getDataFilePathMock(),
@@ -52,6 +54,8 @@ vi.mock('../api', () => ({
   getDataUsage: () => getDataUsageMock(),
   setBackupDir: (...args: unknown[]) => setBackupDirMock(...args),
   openBackupDir: () => openBackupDirMock(),
+  setBackupLock: (...args: unknown[]) => setBackupLockMock(...args),
+  deleteBackup: (...args: unknown[]) => deleteBackupMock(...args),
 }))
 vi.mock('../updater', () => ({
   checkForUpdate: () => checkForUpdateMock(),
@@ -61,7 +65,7 @@ vi.mock('../updater', () => ({
 vi.mock('@tauri-apps/api/app', () => ({ getVersion: () => getVersionMock() }))
 
 function backupInfo(name: string, size = 2048, createdAt = 0): BackupInfo {
-  return { path: 'C:/data/backups/' + name, fileName: name, size, createdAt }
+  return { path: 'C:/data/backups/' + name, fileName: name, size, createdAt, kind: 'auto', locked: false }
 }
 
 function seedData(ids: string[] = []): AppData {
@@ -123,6 +127,8 @@ describe('SettingsModal', () => {
       backupIsCustom: false,
     })
     openBackupDirMock.mockReset().mockResolvedValue(undefined)
+    setBackupLockMock.mockReset().mockResolvedValue({})
+    deleteBackupMock.mockReset().mockResolvedValue(undefined)
     saveDataMock.mockReset().mockResolvedValue(undefined)
   })
 
@@ -914,6 +920,9 @@ describe('SettingsModal', () => {
     expect(text).toContain('backup-20260101-000000.json')
     expect(text).toContain('2 KB')
     expect(text).toContain('512 B')
+    expect(text).toContain('自动')
+    expect(document.body.querySelectorAll('[data-testid="backup-lock"]')).toHaveLength(2)
+    expect(document.body.querySelectorAll('[data-testid="backup-delete"]')).toHaveLength(2)
     expect(document.body.querySelectorAll('[data-testid="backup-row"]')).toHaveLength(2)
   })
 

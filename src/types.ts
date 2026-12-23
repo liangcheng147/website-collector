@@ -135,7 +135,14 @@ export interface CheckResult { status: SiteStatus; usedUrl: string; reason?: str
 /** 批量检测单项结果：请求 URL + 最终状态 + 实际生效 URL */
 export interface SiteCheckResult { url: string; status: 'ok' | 'dead'; usedUrl: string }
 /** 本地备份条目；createdAt 为 Unix 毫秒（UTC），前端按本地时区展示 */
-export interface BackupInfo { path: string; fileName: string; size: number; createdAt: number }
+export interface BackupInfo {
+  path: string
+  fileName: string
+  size: number
+  createdAt: number
+  kind: 'auto' | 'manual' | 'snapshot' | 'unknown'
+  locked: boolean
+}
 export interface DuplicateGroup {
   key: string
   sites: Site[]

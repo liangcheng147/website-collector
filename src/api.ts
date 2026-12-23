@@ -68,6 +68,9 @@ export const exportBookmarksHtmlToFile = (path: string) => invoke<void>('export_
 export const listBackups = () => invoke<BackupInfo[]>('list_backups')
 export const createBackup = () => invoke<BackupInfo>('create_backup')
 export const restoreBackup = (path: string) => invoke<AppData>('restore_backup', { path })
+export const setBackupLock = (path: string, locked: boolean) =>
+  invoke<BackupInfo>('set_backup_lock', { path, locked })
+export const deleteBackup = (path: string) => invoke<void>('delete_backup', { path })
 export const getDataUsage = () => invoke<DataUsage>('get_data_usage')
 /** 设置独立备份目录；dir 为 null 时恢复默认（活动数据目录下的 backups/） */
 export const setBackupDir = (dir: string | null) => invoke<DataUsage>('set_backup_dir', { dir })

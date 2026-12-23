@@ -21,7 +21,7 @@ function data(sites: Site[]): AppData {
 describe('阶段 05 重复链接', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
-    vi.mocked(api.createBackup).mockResolvedValue({ path: 'backup.json', fileName: 'backup.json', size: 1, createdAt: 1 })
+    vi.mocked(api.createBackup).mockResolvedValue({ path: 'backup.json', fileName: 'backup.json', size: 1, createdAt: 1, kind: 'manual', locked: false })
   })
 
   it('区分确定重复、疑似重复与独立收藏', () => {

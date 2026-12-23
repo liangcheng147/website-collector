@@ -152,7 +152,7 @@ pub fn save_library_in(
         let day = now_millis().div_euclid(86_400_000).to_string();
         let marker = root.join(".last-auto-day");
         if importing || fs::read_to_string(&marker).ok().as_ref() != Some(&day) {
-            create_backup_in(dir, app_data_dir)?;
+            create_auto_backup_in(dir, app_data_dir)?;
             fs::create_dir_all(&root).map_err(|e| e.to_string())?;
             fs::write(marker, day).map_err(|e| e.to_string())?;
         }
@@ -233,6 +233,10 @@ pub struct BackupInfo {
     pub size: u64,
     /// 创建时间（Unix 毫秒）。由文件名时间戳解析，保证排序稳定、跨语言易格式化。
     pub created_at: i64,
+    /// 分类：auto / manual / snapshot / unknown。
+    pub kind: &'static str,
+    /// 是否已锁定；锁定后自动轮换与删除都不处理，必须先解锁。
+    pub locked: bool,
 }
 
 fn backup_dir(data_dir: &Path) -> PathBuf { data_dir.join(BACKUP_DIR_NAME) }
@@ -351,13 +355,62 @@ fn backup_stem() -> String {
 
 fn is_backup_file_name(name: &std::ffi::OsStr) -> bool {
     let s = name.to_string_lossy();
-    s.starts_with(BACKUP_FILE_PREFIX) && s.ends_with(BACKUP_FILE_SUFFIX)
+    BACKUP_KIND_PREFIXES.iter().any(|prefix| {
+        s.starts_with(&format!("{prefix}-")) && s.ends_with(BACKUP_FILE_SUFFIX)
+    })
+}
+
+/// 备份分类：自动、手动、操作前快照；未知历史文件保守保留。
+#[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "kebab-case")]
+pub enum BackupKind {
+    Auto,
+    Manual,
+    Snapshot,
+    Unknown,
+}
+
+impl BackupKind {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            BackupKind::Auto => "auto",
+            BackupKind::Manual => "manual",
+            BackupKind::Snapshot => "snapshot",
+            BackupKind::Unknown => "unknown",
+        }
+    }
+}
+
+/// 文件名前缀到分类；`backup-` 为旧版自动备份命名。
+const BACKUP_KIND_PREFIXES: [&str; 3] = ["backup", "manual", "snapshot"];
+
+fn kind_of_name(name: &str) -> BackupKind {
+    if name.starts_with("backup-") {
+        BackupKind::Auto
+    } else if name.starts_with("manual-") {
+        BackupKind::Manual
+    } else if name.starts_with("snapshot-") {
+        BackupKind::Snapshot
+    } else {
+        BackupKind::Unknown
+    }
+}
+
+fn lock_path(path: &Path) -> PathBuf {
+    path.with_extension(format!(
+        "{}.lock",
+        path.extension().and_then(|e| e.to_str()).unwrap_or("json")
+    ))
+}
+
+fn is_locked(path: &Path) -> bool {
+    lock_path(path).exists()
 }
 
 /// 解析备份文件名，返回 `(创建时间毫秒, 同毫秒序号)`。
-/// 支持 `backup-<ts>.json`、`backup-<ts>-<mmm>.json` 与可选的 `-NN` 冲突后缀。
+/// 支持 `<kind>-<ts>.json`、`<kind>-<ts>-<mmm>.json` 与可选的 `-NN` 冲突后缀。
 fn parse_backup_name(name: &str) -> Option<(i64, u32)> {
-    let rest = name.strip_prefix(BACKUP_FILE_PREFIX)?;
+    let (_, rest) = name.split_once('-')?;
     let dot = rest.find(BACKUP_FILE_SUFFIX)?;
     let body = &rest[..dot];
     if body.len() < 15 || body.as_bytes()[8] != b'-' { return None; }
@@ -397,8 +450,16 @@ fn parse_backup_name(name: &str) -> Option<(i64, u32)> {
 /// 在同一时间戳基础上递增序号；即使旧文件已被保留策略删除也不复用序号，
 /// 保证按 (时间, 序号) 排序始终与创建顺序一致。
 fn unique_backup_path(dir: &Path) -> PathBuf {
-    let head = format!("{}{}", BACKUP_FILE_PREFIX, backup_stem());
-    unique_backup_path_for_head(dir, &head)
+    unique_backup_path_for_head(dir, &format!("{}{}", BACKUP_FILE_PREFIX, backup_stem()))
+}
+
+fn unique_backup_path_for_kind(dir: &Path, kind: BackupKind) -> PathBuf {
+    let prefix = match kind {
+        BackupKind::Manual => "manual-",
+        BackupKind::Snapshot => "snapshot-",
+        _ => BACKUP_FILE_PREFIX,
+    };
+    unique_backup_path_for_head(dir, &format!("{prefix}{}", backup_stem()))
 }
 
 /// `unique_backup_path` 的核心：按目录内同 head 的最大序号 +1 选择路径。
@@ -441,9 +502,11 @@ fn backup_info(path: &Path) -> Option<BackupInfo> {
         .or_else(|| meta.modified().ok()?.duration_since(UNIX_EPOCH).ok().map(|d| d.as_millis() as i64))?;
     Some(BackupInfo {
         path: path.to_string_lossy().to_string(),
-        file_name: name,
+        file_name: name.clone(),
         size: meta.len(),
         created_at,
+        kind: kind_of_name(&name).as_str(),
+        locked: is_locked(path),
     })
 }
 
@@ -481,30 +544,97 @@ fn prune_old_backups(dir: &Path, settings_dir: &Path) {
     let keep = crate::settings::load_settings(settings_dir)
         .backup_limit
         .clamp(2, 100);
-    let mut all = scan_backups(dir);
-    sort_newest_first(&mut all);
-    for info in all.into_iter().skip(keep) {
+    // 只轮换自动备份；手动、操作前快照、未知历史文件与锁定文件一律保留。
+    let mut auto: Vec<BackupInfo> = scan_backups(dir)
+        .into_iter()
+        .filter(|info| info.kind == BackupKind::Auto.as_str() && !info.locked)
+        .collect();
+    sort_newest_first(&mut auto);
+    for info in auto.into_iter().skip(keep) {
         let _ = fs::remove_file(&info.path);
     }
 }
 
-/// 手动备份：把当前数据文件原子复制到生效备份目录，并应用保留策略。
+/// 手动备份：把当前数据文件原子复制到生效备份目录，并应用自动轮换。
 /// 当前数据文件不存在时报错，避免生成无意义的空备份。
 pub fn create_backup(app_data_dir: &Path) -> Result<BackupInfo, String> {
     create_backup_in(app_data_dir, app_data_dir)
 }
 
+/// 手动备份（用户点击）：分类为 manual，不计入自动清理。
 pub fn create_backup_in(data_dir: &Path, app_data_dir: &Path) -> Result<BackupInfo, String> {
+    create_backup_kind_in(data_dir, app_data_dir, BackupKind::Manual)
+}
+
+/// 自动备份（UTC 日界首次修改前）：分类为 auto，参与自动轮换。
+pub fn create_auto_backup_in(data_dir: &Path, app_data_dir: &Path) -> Result<BackupInfo, String> {
+    create_backup_kind_in(data_dir, app_data_dir, BackupKind::Auto)
+}
+
+/// 操作前快照（恢复/导入前）：分类为 snapshot，不计入自动清理。
+pub fn create_snapshot_in(data_dir: &Path, app_data_dir: &Path) -> Result<BackupInfo, String> {
+    create_backup_kind_in(data_dir, app_data_dir, BackupKind::Snapshot)
+}
+
+fn create_backup_kind_in(
+    data_dir: &Path,
+    app_data_dir: &Path,
+    kind: BackupKind,
+) -> Result<BackupInfo, String> {
     let src = data_file_path(data_dir);
     if !src.exists() {
         return Err("当前数据文件不存在，无法备份".to_string());
     }
     let dir = backup_root(data_dir, app_data_dir);
     fs::create_dir_all(&dir).map_err(|e| format!("创建备份目录失败：{e}"))?;
-    let target = unique_backup_path(&dir);
+    let target = unique_backup_path_for_kind(&dir, kind);
     copy_atomic(&src, &target)?;
     prune_old_backups(&dir, app_data_dir);
     backup_info(&target).ok_or_else(|| "备份已写入但读取信息失败".to_string())
+}
+
+/// 锁定或解锁备份；锁定后自动轮换和删除都不处理，必须先解锁。
+pub fn set_backup_lock_in(
+    data_dir: &Path,
+    app_data_dir: &Path,
+    path: &Path,
+    locked: bool,
+) -> Result<BackupInfo, String> {
+    let root = backup_root(data_dir, app_data_dir);
+    let canonical_root = fs::canonicalize(&root).map_err(|e| format!("备份目录不可用：{}", e))?;
+    let canonical = fs::canonicalize(path).map_err(|e| format!("备份文件不存在：{}", e))?;
+    if !crate::favicon::path_is_within(&canonical_root, &canonical) {
+        return Err("操作失败：目标不在备份目录内".to_string());
+    }
+    let marker = lock_path(&canonical);
+    if locked {
+        fs::write(&marker, b"").map_err(|e| format!("锁定备份失败：{e}"))?;
+    } else {
+        match fs::remove_file(&marker) {
+            Ok(()) => {}
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(format!("解锁备份失败：{e}")),
+        }
+    }
+    backup_info(&canonical).ok_or_else(|| "备份信息读取失败".to_string())
+}
+
+/// 删除单个备份；锁定备份必须先解锁，未知文件与目录外路径一律拒绝。
+pub fn delete_backup_in(
+    data_dir: &Path,
+    app_data_dir: &Path,
+    path: &Path,
+) -> Result<(), String> {
+    let root = backup_root(data_dir, app_data_dir);
+    let canonical_root = fs::canonicalize(&root).map_err(|e| format!("备份目录不可用：{}", e))?;
+    let canonical = fs::canonicalize(path).map_err(|e| format!("备份文件不存在：{}", e))?;
+    if !crate::favicon::path_is_within(&canonical_root, &canonical) {
+        return Err("删除失败：目标不在备份目录内".to_string());
+    }
+    if is_locked(&canonical) {
+        return Err("删除失败：备份已锁定，请先解锁".to_string());
+    }
+    fs::remove_file(&canonical).map_err(|e| format!("删除备份失败：{e}"))
 }
 
 /// 恢复备份：先校验目标真实位于生效备份目录内（拒绝 `../` 穿越与目录外绝对路径），
@@ -529,7 +659,8 @@ pub fn restore_backup_in(
     repair_ids(&mut incoming);
     let current = data_file_path(data_dir);
     if current.exists() {
-        let snapshot = unique_backup_path(&dir);
+        // 操作前快照：即使当前库损坏也先另存原始文件，便于排查与救援
+        let snapshot = unique_backup_path_for_kind(&dir, BackupKind::Snapshot);
         copy_atomic(&current, &snapshot)?;
         prune_old_backups(&dir, app_data_dir);
     }
@@ -1110,12 +1241,61 @@ assert_eq!(loaded.sites[0].name, "React");
     }
 
     #[test]
+    fn manual_backups_survive_auto_rotation() {
+        let d = tmp_dir("bk_manual_keep");
+        save_data(&d, &backup_sample("A")).unwrap();
+        let manual = create_backup_in(&d, &d).unwrap();
+        for _ in 0..12 { create_auto_backup_in(&d, &d).unwrap(); }
+        let list = list_backups(&d);
+        assert_eq!(list.iter().filter(|i| i.kind == "auto").count(), 10);
+        assert!(list.iter().any(|i| i.file_name == manual.file_name), "手动备份不参与自动清理");
+        assert_eq!(list.iter().filter(|i| i.kind == "manual").count(), 1);
+    }
+
+    #[test]
+    fn locked_auto_backup_survives_rotation_and_delete_is_blocked() {
+        let d = tmp_dir("bk_locked");
+        save_data(&d, &backup_sample("A")).unwrap();
+        let first = create_auto_backup_in(&d, &d).unwrap();
+        set_backup_lock_in(&d, &d, Path::new(&first.path), true).unwrap();
+        for _ in 0..12 { create_auto_backup_in(&d, &d).unwrap(); }
+        let list = list_backups(&d);
+        let kept = list.iter().find(|i| i.file_name == first.file_name).expect("锁定备份必须保留");
+        assert!(kept.locked);
+        assert_eq!(list.iter().filter(|i| i.kind == "auto").count(), 11);
+        let err = delete_backup_in(&d, &d, Path::new(&first.path)).unwrap_err();
+        assert!(err.contains("锁定"));
+        set_backup_lock_in(&d, &d, Path::new(&first.path), false).unwrap();
+        delete_backup_in(&d, &d, Path::new(&first.path)).unwrap();
+        assert!(list_backups(&d).iter().all(|i| i.file_name != first.file_name));
+    }
+
+    #[test]
+    fn restore_snapshots_corrupt_library_without_parsing_it() {
+        let d = tmp_dir("bk_corrupt_rescue");
+        save_data(&d, &backup_sample("A")).unwrap();
+        let good = create_auto_backup_in(&d, &d).unwrap();
+        // 损坏库：无法解析，但恢复前仍应另存原始文件
+        std::fs::write(data_file_path(&d), b"{broken").unwrap();
+        restore_backup_in(&d, &d, Path::new(&good.path)).unwrap();
+        let snapshots: Vec<_> = list_backups(&d)
+            .into_iter()
+            .filter(|i| i.kind == "snapshot")
+            .collect();
+        assert_eq!(snapshots.len(), 1, "损坏库也应先留快照");
+        let rescued = std::fs::read_to_string(&snapshots[0].path).unwrap();
+        assert_eq!(rescued, "{broken");
+        let restored = read_library(&d).unwrap();
+        assert_eq!(restored.sites.len(), 1);
+    }
+
+    #[test]
     fn backup_retention_keeps_newest_ten() {
         let d = tmp_dir("bk_prune");
         save_data(&d, &backup_sample("A")).unwrap();
         let mut names = Vec::new();
         for _ in 0..12 {
-            names.push(create_backup(&d).unwrap().file_name);
+            names.push(create_auto_backup_in(&d, &d).unwrap().file_name);
         }
         let list = list_backups(&d);
         assert_eq!(list.len(), 10, "默认最多保留 10 份");
@@ -1129,14 +1309,15 @@ assert_eq!(loaded.sites[0].name, "React");
     fn backup_restore_snapshot_respects_retention() {
         let d = tmp_dir("bk_restore_prune");
         save_data(&d, &backup_sample("A")).unwrap();
-        for _ in 0..10 { create_backup(&d).unwrap(); }
+        for _ in 0..10 { create_auto_backup_in(&d, &d).unwrap(); }
         let oldest_before = list_backups(&d).last().unwrap().file_name.clone();
         let target = list_backups(&d).last().unwrap().path.clone();
         save_data(&d, &backup_sample("B")).unwrap();
         restore_backup(&d, Path::new(&target)).unwrap();
         let list = list_backups(&d);
-        assert_eq!(list.len(), 10, "恢复产生快照后仍受保留上限约束");
-        assert!(!list.iter().any(|i| i.file_name == oldest_before), "超限时最旧快照应被删除");
+        assert_eq!(list.len(), 11, "自动备份 10 份 + 快照 1 份");
+        assert_eq!(list.iter().filter(|i| i.kind == "auto").count(), 10);
+        assert!(list.iter().any(|i| i.kind == "snapshot"), "快照必须保留");
     }
 
     #[test]

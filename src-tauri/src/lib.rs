@@ -110,6 +110,8 @@ pub fn run() {
             commands::get_data_usage,
             commands::set_backup_dir,
             commands::open_backup_dir,
+            commands::set_backup_lock,
+            commands::delete_backup,
             commands::read_text_file,
             commands::mark_boot_started,
             commands::show_main_window,
