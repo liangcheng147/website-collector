@@ -1439,6 +1439,73 @@ mod tests {
     }
 
     #[test]
+    fn full_roundtrip_preserves_all_business_fields() {
+        let d = tmp_dir("full_roundtrip");
+        let mut data = AppData::default();
+        data.version = 1;
+        data.categories = vec![Category {
+            id: "c1".into(), name: "开发".into(),
+            children: vec![Category { id: "c2".into(), name: "前端".into(), children: vec![] }],
+        }];
+        data.tags = vec!["前端".into(), "文档".into()];
+        data.tag_colors.insert("前端".into(), "blue".into());
+        data.tag_colors.insert("文档".into(), "green".into());
+        data.ignored_duplicate_keys = vec!["sig-1".into()];
+        data.sites.push(Site {
+            id: "s1".into(), name: "文档".into(), url: "https://docs.example.org/guide".into(),
+            category_id: Some("c2".into()), tags: vec!["前端".into(), "文档".into()],
+            status: "ok".into(), last_check: Some("2026-12-20T08:00:00.000Z".into()),
+            note: "主站".into(), favicon_path: Some("C:/data/favicons/abc.png".into()),
+            activity: Activity {
+                starred: true, created_at: Some("2026-01-01T00:00:00.000Z".into()),
+                updated_at: Some("2026-12-20T08:00:00.000Z".into()),
+                last_visit: Some("2026-12-21T08:00:00.000Z".into()),
+                visits: 7, failures: 0, check_reason: None, response_ms: Some(42),
+            },
+            consecutive_failures: 0,
+            check_history: vec![CheckHistory {
+                at: "2026-12-20T08:00:00.000Z".into(), status: "ok".into(),
+                reason: None, http_status: Some(200), response_ms: Some(42),
+            }],
+            check_ignored: false,
+        });
+        data.sites.push(Site {
+            id: "s2".into(), name: "受限".into(), url: "https://restricted.example.org".into(),
+            category_id: None, tags: vec![], status: "restricted".into(),
+            last_check: Some("2026-12-19T08:00:00.000Z".into()), note: "".into(),
+            favicon_path: None, activity: Activity { failures: 2, ..Default::default() },
+            consecutive_failures: 2, check_history: vec![], check_ignored: true,
+        });
+        data.recycle_bin.push(TrashedSite {
+            site: Site {
+                id: "s3".into(), name: "回收".into(), url: "https://trash.example.org".into(),
+                category_id: None, tags: vec![], status: "unknown".into(), last_check: None,
+                note: "".into(), favicon_path: None, activity: Default::default(),
+                consecutive_failures: 0, check_history: vec![], check_ignored: false,
+            },
+            deleted_at: "2026-12-18T08:00:00.000Z".into(),
+        });
+        save_data(&d, &data).unwrap();
+        // 模拟重启后重新读取
+        let loaded = read_library(&d).unwrap();
+        assert_eq!(loaded.categories[0].children[0].id, "c2");
+        assert_eq!(loaded.tag_colors.get("前端").map(String::as_str), Some("blue"));
+        assert_eq!(loaded.ignored_duplicate_keys, vec!["sig-1".to_string()]);
+        let s1 = &loaded.sites[0];
+        assert_eq!(s1.category_id.as_deref(), Some("c2"));
+        assert!(s1.activity.starred);
+        assert_eq!(s1.last_check.as_deref(), Some("2026-12-20T08:00:00.000Z"));
+        assert_eq!(s1.activity.visits, 7);
+        assert_eq!(s1.check_history[0].response_ms, Some(42));
+        let s2 = &loaded.sites[1];
+        assert!(s2.check_ignored);
+        assert_eq!(s2.consecutive_failures, 2);
+        assert_eq!(loaded.recycle_bin[0].site.id, "s3");
+        assert_eq!(loaded.recycle_bin[0].deleted_at, "2026-12-18T08:00:00.000Z");
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
     fn save_then_load_roundtrip() {
         let d = tmp_dir("roundtrip");
         let mut data = AppData { version: 1, categories: vec![], sites: vec![], recycle_bin: vec![], tags: vec![], tag_colors: Default::default(), ignored_duplicate_keys: Vec::new() };
