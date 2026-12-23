@@ -253,3 +253,26 @@ export interface MigrationPackagePreview {
   tempDir: string
   warnings: string[]
 }
+export interface RestoreCounts {
+  sites: number
+  categories: number
+  tags: number
+  starred: number
+  recycle: number
+}
+export interface RestoreDiff {
+  change: 'added' | 'missing' | 'modified' | 'duplicate' | 'category-missing'
+  kind: string
+  id: string
+  name: string
+  url: string
+}
+export interface RestorePreview {
+  current: RestoreCounts
+  backup: RestoreCounts
+  added: RestoreDiff[]
+  missing: RestoreDiff[]
+  modified: RestoreDiff[]
+  duplicates: RestoreDiff[]
+  categoryMissing: RestoreDiff[]
+}

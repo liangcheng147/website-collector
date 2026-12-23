@@ -1,6 +1,6 @@
 import { invoke } from '@tauri-apps/api/core'
 import { openUrl, revealItemInDir } from '@tauri-apps/plugin-opener'
-import type { AppData, BackupInfo, CheckResult, Settings, Site, SiteCheckResult, DataStamp, ActionRequest, ActionResult, DataLocation, DataMode, DataUsage, MigrationPlan, MigrationReport, MigrationPackagePreview } from './types'
+import type { AppData, BackupInfo, CheckResult, Settings, Site, SiteCheckResult, DataStamp, ActionRequest, ActionResult, DataLocation, DataMode, DataUsage, MigrationPlan, MigrationReport, MigrationPackagePreview, RestorePreview } from './types'
 
 export const loadData = () => invoke<AppData>('load_data')
 export const saveData = (data: AppData, importing = false) => invoke<void>('save_data', { data, importing })
@@ -75,6 +75,8 @@ export const previewBackup = (path: string) => invoke<{ siteCount: number; categ
 export const exportBackup = (path: string, target: string) => invoke<void>('export_backup', { path, target })
 export const setBackupNote = (path: string, note: string) => invoke<BackupInfo>('set_backup_note', { path, note })
 export const revealBackup = (path: string) => invoke<void>('reveal_backup', { path })
+export const previewRestore = (path: string) => invoke<RestorePreview>('preview_restore', { path })
+export const restoreMissingFromBackup = (path: string) => invoke<AppData>('restore_missing_from_backup', { path })
 export const getDataUsage = () => invoke<DataUsage>('get_data_usage')
 export const previewMigration = (target: string) => invoke<MigrationPlan>('preview_migration', { target })
 export const executeMigration = (target: string, mode: 'merge' | 'use-target') =>

@@ -109,6 +109,8 @@ pub fn run() {
             commands::list_backups,
             commands::create_backup,
             commands::restore_backup,
+            commands::preview_restore,
+            commands::restore_missing_from_backup,
             commands::get_data_usage,
             commands::preview_migration,
             commands::execute_migration,

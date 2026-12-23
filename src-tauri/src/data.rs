@@ -824,6 +824,204 @@ pub fn restore_backup(app_data_dir: &Path, target: &Path) -> Result<AppData, Str
     restore_backup_in(app_data_dir, app_data_dir, target)
 }
 
+/// 恢复差异预览：当前值、备份值与具体新增/缺失/修改/重复。
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct RestoreCounts {
+    pub sites: usize,
+    pub categories: usize,
+    pub tags: usize,
+    pub starred: usize,
+    pub recycle: usize,
+}
+
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct RestoreDiff {
+    pub change: &'static str,
+    pub kind: &'static str,
+    pub id: String,
+    pub name: String,
+    pub url: String,
+}
+
+#[derive(Serialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct RestorePreview {
+    pub current: RestoreCounts,
+    pub backup: RestoreCounts,
+    pub added: Vec<RestoreDiff>,
+    pub missing: Vec<RestoreDiff>,
+    pub modified: Vec<RestoreDiff>,
+    pub duplicates: Vec<RestoreDiff>,
+    pub category_missing: Vec<RestoreDiff>,
+}
+
+fn count_categories(cats: &[Category]) -> usize {
+    cats.iter().map(|c| 1 + count_categories(&c.children)).sum()
+}
+
+fn collect_categories(cats: &[Category], out: &mut Vec<(String, String)>) {
+    for c in cats {
+        out.push((c.id.clone(), c.name.clone()));
+        collect_categories(&c.children, out);
+    }
+}
+
+fn counts(data: &AppData) -> RestoreCounts {
+    RestoreCounts {
+        sites: data.sites.len(),
+        categories: count_categories(&data.categories),
+        tags: data.tags.len(),
+        starred: data.sites.iter().filter(|s| s.activity.starred).count(),
+        recycle: data.recycle_bin.len(),
+    }
+}
+
+fn site_signature(site: &Site) -> String {
+    serde_json::json!({
+        "name": site.name,
+        "url": site.url,
+        "categoryId": site.category_id,
+        "tags": site.tags,
+        "status": site.status,
+        "lastCheck": site.last_check,
+        "note": site.note,
+        "starred": site.activity.starred,
+        "faviconPath": site.favicon_path,
+    })
+    .to_string()
+}
+
+fn diff(change: &'static str, kind: &'static str, site: &Site) -> RestoreDiff {
+    RestoreDiff {
+        change,
+        kind,
+        id: site.id.clone(),
+        name: site.name.clone(),
+        url: site.url.clone(),
+    }
+}
+
+/// 生成恢复预览，不写入任何数据。
+pub fn restore_preview(current: &AppData, backup: &AppData) -> RestorePreview {
+    let current_by_id: std::collections::HashMap<&str, &Site> =
+        current.sites.iter().map(|s| (s.id.as_str(), s)).collect();
+    let current_urls: std::collections::HashSet<String> =
+        current.sites.iter().map(|s| normalize_url(&s.url)).collect();
+    let backup_urls: std::collections::HashSet<String> =
+        backup.sites.iter().map(|s| normalize_url(&s.url)).collect();
+    let mut added = Vec::new();
+    let mut missing = Vec::new();
+    let mut modified = Vec::new();
+    let mut duplicates = Vec::new();
+    let mut category_missing = Vec::new();
+    let mut known_categories = std::collections::HashSet::new();
+    let mut categories = Vec::new();
+    collect_categories(&backup.categories, &mut categories);
+    known_categories.extend(categories.iter().map(|(id, _)| id.clone()));
+    for site in &backup.sites {
+        if let Some(cat) = &site.category_id {
+            if !known_categories.contains(cat) {
+                category_missing.push(diff("category-missing", "site", site));
+            }
+        }
+        match current_by_id.get(site.id.as_str()) {
+            Some(existing) => {
+                if site_signature(existing) != site_signature(site) {
+                    modified.push(diff("modified", "site", site));
+                }
+            }
+            None => {
+                if current_urls.contains(&normalize_url(&site.url)) {
+                    duplicates.push(diff("duplicate", "site", site));
+                } else {
+                    added.push(diff("added", "site", site));
+                }
+            }
+        }
+    }
+    let backup_ids: std::collections::HashSet<&str> = backup.sites.iter().map(|s| s.id.as_str()).collect();
+    for site in &current.sites {
+        if !backup_ids.contains(site.id.as_str()) && !backup_urls.contains(&normalize_url(&site.url)) {
+            missing.push(diff("missing", "site", site));
+        }
+    }
+    RestorePreview {
+        current: counts(current),
+        backup: counts(backup),
+        added,
+        missing,
+        modified,
+        duplicates,
+        category_missing,
+    }
+}
+
+/// 仅找回缺失项：保留当前新增与已有内容，不覆盖同名/同链接/同 ID 记录。
+pub fn restore_missing_only(current: &AppData, backup: &AppData) -> AppData {
+    let mut result = current.clone();
+    let mut category_ids = std::collections::HashSet::new();
+    let mut categories = Vec::new();
+    collect_categories(&result.categories, &mut categories);
+    category_ids.extend(categories.iter().map(|(id, _)| id.clone()));
+
+    fn add_missing_categories(
+        target: &mut Vec<Category>,
+        source: &[Category],
+        known: &mut std::collections::HashSet<String>,
+    ) {
+        for c in source {
+            if !known.contains(&c.id) {
+                known.insert(c.id.clone());
+                target.push(c.clone());
+            } else if let Some(existing) = target.iter_mut().find(|e| e.id == c.id) {
+                let mut children = existing.children.clone();
+                add_missing_categories(&mut children, &c.children, known);
+                existing.children = children;
+            }
+        }
+    }
+    add_missing_categories(&mut result.categories, &backup.categories, &mut category_ids);
+
+    let existing_ids: std::collections::HashSet<String> = result.sites.iter().map(|s| s.id.clone()).collect();
+    let mut existing_urls: std::collections::HashSet<String> =
+        result.sites.iter().map(|s| normalize_url(&s.url)).collect();
+    for site in &backup.sites {
+        if existing_ids.contains(&site.id) {
+            continue;
+        }
+        let url = normalize_url(&site.url);
+        if existing_urls.contains(&url) {
+            continue;
+        }
+        let mut site = site.clone();
+        if let Some(cat) = &site.category_id {
+            if !category_ids.contains(cat) {
+                site.category_id = None;
+            }
+        }
+        existing_urls.insert(url);
+        result.sites.push(site);
+    }
+    for tag in &backup.tags {
+        if !result.tags.contains(tag) {
+            result.tags.push(tag.clone());
+        }
+    }
+    for (tag, color) in &backup.tag_colors {
+        result.tag_colors.entry(tag.clone()).or_insert_with(|| color.clone());
+    }
+    let recycle_ids: std::collections::HashSet<String> =
+        result.recycle_bin.iter().map(|t| t.site.id.clone()).collect();
+    for item in &backup.recycle_bin {
+        if !existing_ids.contains(&item.site.id) && !recycle_ids.contains(&item.site.id) {
+            result.recycle_bin.push(item.clone());
+        }
+    }
+    result
+}
+
 pub fn restore_backup_in(
     data_dir: &Path,
     app_data_dir: &Path,
@@ -1492,6 +1690,55 @@ assert_eq!(loaded.sites[0].name, "React");
         assert!(set_backup_note_in(&d, &d, &outside, "x").is_err());
         let _ = fs::remove_file(&outside);
         let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn restore_preview_and_missing_only_keep_current_additions() {
+        let current = AppData {
+            version: 1,
+            categories: vec![Category { id: "c1".into(), name: "工具".into(), children: vec![Category { id: "c2".into(), name: "子类".into(), children: vec![] }] }],
+            sites: vec![
+                Site { id: "s1".into(), name: "当前".into(), url: "https://a.dev".into(), category_id: Some("c1".into()), tags: vec![], status: "ok".into(), last_check: None, note: "当前备注".into(), favicon_path: None, consecutive_failures: 0, check_history: vec![], check_ignored: false, activity: Activity { starred: true, ..Default::default() } },
+                Site { id: "s2".into(), name: "新增".into(), url: "https://b.dev".into(), category_id: None, tags: vec![], status: "ok".into(), last_check: None, note: "".into(), favicon_path: None, consecutive_failures: 0, check_history: vec![], check_ignored: false, activity: Activity::default() },
+            ],
+            recycle_bin: vec![],
+            tags: vec!["当前标签".into()],
+            ..Default::default()
+        };
+        let backup = AppData {
+            version: 1,
+            categories: vec![Category { id: "c1".into(), name: "工具".into(), children: vec![Category { id: "c2".into(), name: "子类".into(), children: vec![] }] }],
+            sites: vec![
+                Site { id: "s1".into(), name: "当前".into(), url: "https://a.dev".into(), category_id: Some("c1".into()), tags: vec![], status: "ok".into(), last_check: None, note: "旧备注".into(), favicon_path: None, consecutive_failures: 0, check_history: vec![], check_ignored: false, activity: Activity { starred: false, ..Default::default() } },
+                Site { id: "s3".into(), name: "缺失".into(), url: "https://c.dev".into(), category_id: Some("gone".into()), tags: vec!["旧标签".into()], status: "ok".into(), last_check: None, note: "".into(), favicon_path: None, consecutive_failures: 0, check_history: vec![], check_ignored: false, activity: Activity::default() },
+                Site { id: "s4".into(), name: "同链接".into(), url: "https://b.dev".into(), category_id: None, tags: vec![], status: "ok".into(), last_check: None, note: "".into(), favicon_path: None, consecutive_failures: 0, check_history: vec![], check_ignored: false, activity: Activity::default() },
+            ],
+            recycle_bin: vec![TrashedSite { site: Site { id: "s9".into(), name: "回收".into(), url: "https://r.dev".into(), category_id: None, tags: vec![], status: "dead".into(), last_check: None, note: "".into(), favicon_path: None, consecutive_failures: 0, check_history: vec![], check_ignored: false, activity: Activity::default() }, deleted_at: "2026-01-01".into() }],
+            tags: vec!["旧标签".into()],
+            ..Default::default()
+        };
+
+        let preview = restore_preview(&current, &backup);
+        assert_eq!(preview.current.sites, 2);
+        assert_eq!(preview.backup.sites, 3);
+        assert_eq!(preview.current.starred, 1);
+        assert_eq!(preview.backup.starred, 0);
+        assert_eq!(preview.added.len(), 1, "仅 s3 是真正新增");
+        assert_eq!(preview.modified.len(), 1, "s1 备注与星标不同");
+        assert_eq!(preview.duplicates.len(), 1, "s4 与当前同链接");
+        assert_eq!(preview.category_missing.len(), 1, "s3 指向已删除分类");
+        assert_eq!(preview.missing.len(), 0, "s2 与备份中的 s4 同链接，不视为缺失");
+
+        let merged = restore_missing_only(&current, &backup);
+        assert_eq!(merged.sites.len(), 3, "只补 s3，保留 s1/s2");
+        let s1 = merged.sites.iter().find(|s| s.id == "s1").unwrap();
+        assert_eq!(s1.note, "当前备注", "已有内容不被覆盖");
+        assert!(s1.activity.starred, "已有星标不被覆盖");
+        let s3 = merged.sites.iter().find(|s| s.id == "s3").unwrap();
+        assert!(s3.category_id.is_none(), "已删除分类的站点取消分类");
+        assert!(merged.tags.contains(&"旧标签".to_string()));
+        assert_eq!(merged.recycle_bin.len(), 1, "回收站缺失项补回");
+        let _ = fs::remove_dir_all(tmp_dir("unused"));
     }
 
     #[test]

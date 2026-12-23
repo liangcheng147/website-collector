@@ -375,6 +375,51 @@ pub fn create_backup(app: tauri::AppHandle) -> Result<data::BackupInfo, String> 
     data::create_backup_in(&dir, &app_data_dir(&app))
 }
 
+/// 恢复差异预览：当前库与备份的计数和具体差异。
+#[tauri::command]
+pub fn preview_restore(app: tauri::AppHandle, path: String) -> Result<data::RestorePreview, String> {
+    let dir = active_data_dir(&app);
+    let root = data::backup_root(&dir, &app_data_dir(&app));
+    let canonical_root = std::fs::canonicalize(&root).map_err(|e| format!("备份目录不可用：{e}"))?;
+    let canonical = std::fs::canonicalize(&path).map_err(|e| format!("备份文件不存在：{e}"))?;
+    if !favicon::path_is_within(&canonical_root, &canonical) {
+        return Err("预览失败：目标不在备份目录内".to_string());
+    }
+    let backup = data::read_library(&canonical.parent().unwrap_or(std::path::Path::new(".")))
+        .ok()
+        .and_then(|_| {
+            std::fs::read_to_string(&canonical)
+                .ok()
+                .and_then(|text| serde_json::from_str::<data::AppData>(&text).ok())
+        })
+        .ok_or_else(|| "备份内容无法解析".to_string())?;
+    let current = data::read_library(&dir)?;
+    Ok(data::restore_preview(&current, &backup))
+}
+
+/// 仅找回缺失项：保留当前新增与已有内容，先快照当前库。
+#[tauri::command]
+pub fn restore_missing_from_backup(app: tauri::AppHandle, path: String) -> Result<data::AppData, String> {
+    let dir = ensure_data_ready(&app)?;
+    let root = data::backup_root(&dir, &app_data_dir(&app));
+    let canonical_root = std::fs::canonicalize(&root).map_err(|e| format!("备份目录不可用：{e}"))?;
+    let canonical = std::fs::canonicalize(&path).map_err(|e| format!("备份文件不存在：{e}"))?;
+    if !favicon::path_is_within(&canonical_root, &canonical) {
+        return Err("恢复失败：目标不在备份目录内".to_string());
+    }
+    let backup = std::fs::read_to_string(&canonical)
+        .ok()
+        .and_then(|text| serde_json::from_str::<data::AppData>(&text).ok())
+        .ok_or_else(|| "备份内容无法解析".to_string())?;
+    let current = data::read_library(&dir)?;
+    let merged = data::restore_missing_only(&current, &backup);
+    data::create_snapshot_in(&dir, &app_data_dir(&app))
+        .map_err(|e| format!("恢复前备份失败，已中止：{e}"))?;
+    data::save_data(&dir, &merged)?;
+    let _ = app.emit("data-changed", ());
+    Ok(merged)
+}
+
 /// 恢复指定备份：恢复前自动快照当前数据，返回恢复后的 AppData 供前端直接替换。
 #[tauri::command]
 pub fn restore_backup(app: tauri::AppHandle, path: String) -> Result<data::AppData, String> {

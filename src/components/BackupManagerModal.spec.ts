@@ -15,6 +15,8 @@ const mocks = vi.hoisted(() => ({
   exportBackup: vi.fn(),
   setBackupNote: vi.fn(),
   revealBackup: vi.fn(),
+  previewRestore: vi.fn(),
+  restoreMissingFromBackup: vi.fn(),
 }))
 
 vi.mock('../api', () => ({
@@ -27,6 +29,8 @@ vi.mock('../api', () => ({
   exportBackup: mocks.exportBackup,
   setBackupNote: mocks.setBackupNote,
   revealBackup: mocks.revealBackup,
+  previewRestore: mocks.previewRestore,
+  restoreMissingFromBackup: mocks.restoreMissingFromBackup,
 }))
 vi.mock('../store/app', () => ({
   useAppStore: () => ({
@@ -68,6 +72,16 @@ describe('BackupManagerModal', () => {
     mocks.exportBackup.mockResolvedValue(undefined)
     mocks.setBackupNote.mockResolvedValue(backup({ note: '保留' }))
     mocks.revealBackup.mockResolvedValue(undefined)
+    mocks.previewRestore.mockResolvedValue({
+      current: { sites: 5, categories: 1, tags: 1, starred: 2, recycle: 0 },
+      backup: { sites: 7, categories: 2, tags: 2, starred: 1, recycle: 1 },
+      added: [{ change: 'added', kind: 'site', id: 'n1', name: '新站', url: 'https://new.dev' }],
+      missing: [],
+      modified: [{ change: 'modified', kind: 'site', id: 'm1', name: '改站', url: 'https://mod.dev' }],
+      duplicates: [],
+      categoryMissing: [{ change: 'category-missing', kind: 'site', id: 'c1', name: '旧分类站', url: 'https://c.dev' }],
+    })
+    mocks.restoreMissingFromBackup.mockResolvedValue({ version: 1, categories: [], sites: [], recycleBin: [], tags: [] })
   })
 
   it('列出全部备份并显示分类、来源、站点数与总占用', async () => {
@@ -125,8 +139,27 @@ describe('BackupManagerModal', () => {
     await flushPromises()
     await wrapper.findAll('[data-testid="bm-restore"]')[0].trigger('click')
     await flushPromises()
-    expect(mocks.restoreBackup).toHaveBeenCalledWith('C:/data/backups/auto-1.json')
+    expect(mocks.previewRestore).toHaveBeenCalledWith('C:/data/backups/auto-1.json')
+    expect(wrapper.get('[data-testid="restore-preview"]').text()).toContain('当前：5 条')
+    expect(wrapper.text()).toContain('备份：7 条')
+    expect(wrapper.findAll('[data-testid="restore-added"]')).toHaveLength(1)
+    expect(wrapper.findAll('[data-testid="restore-modified"]')).toHaveLength(1)
+    expect(wrapper.findAll('[data-testid="restore-category-missing"]')).toHaveLength(1)
+    window.confirm = vi.fn(() => true)
+    await wrapper.get('[data-testid="restore-missing-only"]').trigger('click')
+    await flushPromises()
+    expect(mocks.restoreMissingFromBackup).toHaveBeenCalledWith('C:/data/backups/auto-1.json')
     expect(mocks.listBackups).toHaveBeenCalledTimes(2)
-    expect(wrapper.get('[data-testid="bm-message"]').text()).toContain('已恢复')
+    expect(wrapper.get('[data-testid="bm-message"]').text()).toContain('已找回缺失项')
+  })
+
+  it('取消恢复不写入', async () => {
+    const wrapper = mount(BackupManagerModal)
+    await flushPromises()
+    await wrapper.findAll('[data-testid="bm-restore"]')[0].trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-testid="restore-cancel"]').trigger('click')
+    expect(mocks.restoreBackup).not.toHaveBeenCalled()
+    expect(mocks.restoreMissingFromBackup).not.toHaveBeenCalled()
   })
 })

@@ -2,7 +2,7 @@
 import { computed, onMounted, ref } from 'vue'
 import * as api from '../api'
 import { useAppStore } from '../store/app'
-import type { BackupInfo } from '../types'
+import type { BackupInfo, RestorePreview } from '../types'
 
 const emit = defineEmits<{ close: [] }>()
 const store = useAppStore()
@@ -14,6 +14,8 @@ const busy = ref(false)
 const error = ref('')
 const preview = ref<{ fileName: string; siteCount: number; categoryCount: number; tagCount: number; recycleCount: number } | null>(null)
 const noteDraft = ref<Record<string, string>>({})
+const restorePreview = ref<RestorePreview | null>(null)
+const restoreTarget = ref<BackupInfo | null>(null)
 
 const filtered = computed(() => {
   const keyword = search.value.trim().toLowerCase()
@@ -87,11 +89,39 @@ async function restore(b: BackupInfo) {
   if (b.locked) { error.value = '该备份已锁定，请先解锁再恢复'; return }
   try {
     busy.value = true
-    await api.restoreBackup(b.path)
+    restorePreview.value = await api.previewRestore(b.path)
+    restoreTarget.value = b
+  } catch (e) {
+    restorePreview.value = null
+    error.value = '读取恢复预览失败：' + e
+  } finally {
+    busy.value = false
+  }
+}
+
+async function applyRestore(mode: 'full' | 'missing') {
+  const target = restoreTarget.value
+  if (!target) return
+  const preview = restorePreview.value
+  if (mode === 'full' && preview && !window.confirm(
+    `完整恢复会用备份覆盖当前 ${preview.current.sites} 条收藏（备份 ${preview.backup.sites} 条）。继续？`,
+  )) return
+  if (mode === 'missing' && preview && !window.confirm(
+    `仅补缺失会新增 ${preview.added.length} 条收藏，保留当前全部内容。继续？`,
+  )) return
+  try {
+    busy.value = true
+    if (mode === 'full') {
+      await api.restoreBackup(target.path)
+    } else {
+      await api.restoreMissingFromBackup(target.path)
+    }
+    restorePreview.value = null
+    restoreTarget.value = null
     await store.init()
     await store.refreshLocation()
     await refresh()
-    error.value = '已恢复 ' + b.fileName
+    error.value = mode === 'full' ? '已完整恢复 ' + target.fileName : '已找回缺失项'
   } catch (e) {
     error.value = '恢复失败，已保留当前数据：' + e
   } finally {
@@ -220,6 +250,26 @@ async function reveal(b: BackupInfo) {
       </table>
     </div>
 
+    <div v-if="restorePreview" class="restore-preview" data-testid="restore-preview">
+      <b>恢复预览 {{ restoreTarget?.fileName }}</b>
+      <div class="restore-counts">
+        <span>当前：{{ restorePreview.current.sites }} 条 · {{ restorePreview.current.categories }} 分类 · {{ restorePreview.current.tags }} 标签 · {{ restorePreview.current.starred }} 星标 · {{ restorePreview.current.recycle }} 回收站</span>
+        <span>备份：{{ restorePreview.backup.sites }} 条 · {{ restorePreview.backup.categories }} 分类 · {{ restorePreview.backup.tags }} 标签 · {{ restorePreview.backup.starred }} 星标 · {{ restorePreview.backup.recycle }} 回收站</span>
+      </div>
+      <ul class="restore-diff">
+        <li v-for="d in restorePreview.added" :key="'a-' + d.id" data-testid="restore-added">新增：{{ d.name }}（{{ d.url }}）</li>
+        <li v-for="d in restorePreview.missing" :key="'m-' + d.id" data-testid="restore-missing">缺失：{{ d.name }}（{{ d.url }}）</li>
+        <li v-for="d in restorePreview.modified" :key="'u-' + d.id" data-testid="restore-modified">修改：{{ d.name }}</li>
+        <li v-for="d in restorePreview.duplicates" :key="'d-' + d.id" data-testid="restore-duplicate">重复：{{ d.name }}（{{ d.url }}）</li>
+        <li v-for="d in restorePreview.categoryMissing" :key="'c-' + d.id" data-testid="restore-category-missing">分类已删除：{{ d.name }}</li>
+      </ul>
+      <div class="restore-actions">
+        <button type="button" data-testid="restore-missing-only" :disabled="busy" @click="applyRestore('missing')">仅补缺失</button>
+        <button type="button" class="danger" data-testid="restore-full" :disabled="busy" @click="applyRestore('full')">完整恢复</button>
+        <button type="button" data-testid="restore-cancel" @click="restorePreview = null">取消</button>
+      </div>
+    </div>
+
     <div v-if="preview" class="preview" data-testid="bm-preview-panel">
       <b>预览 {{ preview.fileName }}</b>
       <span>
@@ -249,4 +299,9 @@ td input { width: 140px; height: 26px; padding: 0 6px; border: 1px solid var(--b
 .row-actions { display: flex; gap: 4px; }
 .empty { text-align: center; color: var(--text-2); }
 .preview { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--radius-md); font-size: 12px; color: var(--text-2); }
+.restore-preview { display: flex; flex-direction: column; gap: 8px; padding: 10px; border: 1px solid var(--status-warning, var(--border)); border-radius: var(--radius-md); font-size: 12px; }
+.restore-counts { display: flex; flex-direction: column; gap: 2px; color: var(--text-2); }
+.restore-diff { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; max-height: 180px; overflow: auto; }
+.restore-actions { display: flex; gap: 8px; }
+button.danger { border-color: var(--status-error); color: var(--status-error); }
 </style>
