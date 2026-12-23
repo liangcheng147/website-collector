@@ -1,12 +1,11 @@
 # 下一步只执行下一张卡
 
-当前任务：[10-F](10-F.md) 待执行
+当前任务：[10-F.1](10-F.1.md) 待执行（跨语言 URL 归一化，插入在 10-G 之前）
 
-上轮已知：`codex/desktop-ui @ 7f187d3`（10-E 桌面矩阵完成，无代码改动；10-D 视觉矩阵 19 通过；10-C Rust 180 通过；10-B 全量 Playwright 101 通过）。
+上轮已知：`codex/desktop-ui @ d65926e`（10-F 功能矩阵完成；修复隐藏选择未裁剪；06-A 至 06-R、06-S.1、07-A 至 07-H 已提交，07-I、08-A 至 08-J、09-A 至 09-H、10-A 至 10-E 已记录）。
 
-验证：隔离临时 APPDATA 下开发版冷启动到可见主窗口 7.2s；单实例第二次启动退出且进程数 1；损坏库错误态窗口正常显示；截图 `output/visual/10-E/dev-startup.png`、`dev-corrupt-library.png`。
-未测：深色、慢库、原生右键、托盘、全局快捷键、快速收藏窗、安装版（需 GUI 操作或签名构建）。
-缺口：无桌面回归失败；安装版与托盘/快捷键/快速窗待人工验收。
+验证：`stage10-func` 2 通过（10,000 条滚到底部、隐藏选择裁剪）；Vitest 602 通过；`npm run build` 0。
+缺口：Unicode 主机与 punycode 未归一化，重复检测会漏判；已拆 `10-F.1`。
 阻塞：无。
-下一步：执行 10-F，先读 AGENTS.md、RULES.md、NEXT.md、10-F.md。
-结果文件：docs/ui-tasks/10-E.result.md
+下一步：执行 10-F.1，先读 AGENTS.md、RULES.md、NEXT.md、10-F.1.md。
+结果文件：docs/ui-tasks/10-F.result.md
