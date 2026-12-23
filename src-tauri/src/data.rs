@@ -515,6 +515,11 @@ fn is_locked(path: &Path) -> bool {
     lock_path(path).exists()
 }
 
+/// 备份是否已锁定（供迁移包应用时跳过锁定备份）。
+pub fn backup_is_locked(path: &Path) -> bool {
+    is_locked(path)
+}
+
 /// 解析备份文件名，返回 `(创建时间毫秒, 同毫秒序号)`。
 /// 支持 `<kind>-<ts>.json`、`<kind>-<ts>-<mmm>.json` 与可选的 `-NN` 冲突后缀。
 fn parse_backup_name(name: &str) -> Option<(i64, u32)> {

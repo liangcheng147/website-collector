@@ -339,6 +339,7 @@ pub fn export_migration_zip(
         target_dir: target.to_string_lossy().to_string(),
         mode: "export".to_string(),
         moved_items: moved,
+        skipped: Vec::new(),
         site_count: data.sites.len(),
         category_count: data.categories.len(),
         tag_count: data.tags.len(),
@@ -355,6 +356,8 @@ pub struct MigrationReport {
     pub target_dir: String,
     pub mode: String,
     pub moved_items: Vec<String>,
+    /// 未迁移/跳过的项目与原因
+    pub skipped: Vec<String>,
     pub site_count: usize,
     pub category_count: usize,
     pub tag_count: usize,
@@ -687,6 +690,7 @@ pub fn execute_migration(
         target_dir: target_dir.to_string_lossy().to_string(),
         mode: mode.to_string(),
         moved_items: vec!["library".to_string(), "settings".to_string(), "icons".to_string(), "backups".to_string()],
+        skipped: Vec::new(),
         site_count: switched.sites.len(),
         category_count: switched.categories.len(),
         tag_count: switched.tags.len(),
@@ -885,57 +889,186 @@ pub fn apply_migration_package(
     app_data_dir: &Path,
     temp_dir: &Path,
 ) -> Result<MigrationReport, String> {
+    // 1. 清单与版本先确认
+    let manifest_path = temp_dir.join("manifest.json");
+    let manifest: serde_json::Value = serde_json::from_slice(
+        &fs::read(&manifest_path).map_err(|e| format!("读取迁移包清单失败：{e}"))?,
+    )
+    .map_err(|e| format!("迁移包清单无法解析：{e}"))?;
+    if manifest.get("format").and_then(|v| v.as_str()) != Some("website-collector-migration") {
+        return Err("不支持的迁移包格式".to_string());
+    }
+    if manifest.get("dataVersion").and_then(|v| v.as_u64()) != Some(1) {
+        return Err("不支持的数据版本".to_string());
+    }
+    // 2. 源库与当前库
     let extracted = temp_dir.join("data").join("websites.json");
     let mut incoming: crate::data::AppData = serde_json::from_slice(
         &fs::read(&extracted).map_err(|e| format!("读取迁移包失败：{e}"))?,
     )
     .map_err(|e| format!("迁移包收藏库无法解析：{e}"))?;
     crate::data::repair_ids(&mut incoming);
+    let library_path = data::data_file_path(data_dir);
+    let library_backup = fs::read(&library_path).ok();
+    let settings_path = data_dir.join("settings.json");
+    let settings_backup = fs::read(&settings_path).ok();
+    let current = crate::data::read_library(data_dir)?;
     crate::data::create_snapshot_in(data_dir, app_data_dir)
         .map_err(|e| format!("应用前备份失败，已中止：{e}"))?;
-    let mut current = crate::data::read_library(data_dir)?;
-    crate::data::merge_into(&mut current, &incoming);
-    crate::data::save_data(data_dir, &current)?;
 
-    let icons = temp_dir.join("favicons");
-    if icons.exists() {
-        let target = favicon::favicon_dir(data_dir);
-        fs::create_dir_all(&target).map_err(|e| e.to_string())?;
-        if let Ok(files) = fs::read_dir(&icons) {
-            for file in files.flatten() {
-                if file.path().is_file() {
-                    let _ = fs::copy(file.path(), target.join(file.file_name()));
+    let mut merged = current.clone();
+    crate::data::merge_into(&mut merged, &incoming);
+
+    // 3. 暂存：库、图标、备份、设置全部先落到暂存并校验
+    let parent = data_dir.parent().unwrap_or_else(|| Path::new("."));
+    let stage = parent.join(format!(
+        ".pkg-stage-{}-{}-{}",
+        std::process::id(),
+        SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0),
+        STAGE_SEQ.fetch_add(1, Ordering::Relaxed)
+    ));
+    remove_dir_if_exists(&stage)?;
+    fs::create_dir_all(&stage).map_err(|e| format!("创建暂存目录失败：{e}"))?;
+    let mut skipped: Vec<String> = Vec::new();
+    let stage_result = (|| -> Result<(), String> {
+        crate::data::save_data(&stage, &merged)?;
+        let staged = crate::data::read_library(&stage)?;
+        verify_library(&staged, &incoming, &current, "merge")?;
+
+        let icons_src = temp_dir.join("favicons");
+        if icons_src.exists() {
+            copy_dir_all(&icons_src, &stage.join("favicons"))?;
+        }
+
+        let backups_src = temp_dir.join("backups");
+        if backups_src.exists() {
+            let backups_dst = stage.join(crate::data::BACKUP_DIR_NAME);
+            fs::create_dir_all(&backups_dst).map_err(|e| format!("创建暂存备份目录失败：{e}"))?;
+            for entry in fs::read_dir(&backups_src).map_err(|e| format!("读取迁移包备份失败：{e}"))?.flatten() {
+                let from = entry.path();
+                if !from.is_file() { continue; }
+                let name = entry.file_name().to_string_lossy().to_string();
+                let mut target = backups_dst.join(&name);
+                if target.exists() {
+                    if crate::data::backup_is_locked(&target) {
+                        skipped.push(format!("备份 {name} 已锁定，跳过"));
+                        continue;
+                    }
+                    let stem = target.file_stem().and_then(|s| s.to_str()).unwrap_or("backup");
+                    let ext = target.extension().and_then(|s| s.to_str()).unwrap_or("json");
+                    target = backups_dst.join(format!("{stem}-pkg-{}.{ext}", STAGE_SEQ.fetch_add(1, Ordering::Relaxed)));
+                    skipped.push(format!("备份 {name} 重名，已另存为 {}", target.file_name().unwrap_or_default().to_string_lossy()));
                 }
+                fs::copy(&from, &target).map_err(|e| format!("复制备份 {name} 失败：{e}"))?;
             }
         }
+
+        let settings_src = temp_dir.join("settings.json");
+        if settings_src.exists() {
+            let incoming_settings: crate::settings::Settings = serde_json::from_slice(
+                &fs::read(&settings_src).map_err(|e| format!("读取迁移包设置失败：{e}"))?,
+            )
+            .map_err(|e| format!("迁移包设置无法解析：{e}"))?;
+            let current_settings = crate::settings::load_settings(data_dir);
+            let sanitized = sanitize_settings(&incoming_settings, &current_settings);
+            let text = serde_json::to_vec_pretty(&sanitized).map_err(|e| e.to_string())?;
+            fs::write(stage.join("settings.json"), text).map_err(|e| format!("写入暂存设置失败：{e}"))?;
+        }
+
+        let probe = stage.join(format!(".write_probe_{}", std::process::id()));
+        fs::write(&probe, b"").map_err(|e| format!("暂存目录不可写：{e}"))?;
+        let _ = fs::remove_file(&probe);
+        Ok(())
+    })();
+    if let Err(e) = stage_result {
+        let _ = remove_dir_if_exists(&stage);
+        return Err(e);
     }
-    let backups = temp_dir.join("backups");
-    if backups.exists() {
-        let root = data::backup_root(data_dir, app_data_dir);
-        fs::create_dir_all(&root).map_err(|e| e.to_string())?;
-        if let Ok(files) = fs::read_dir(&backups) {
-            for file in files.flatten() {
-                if file.path().is_file() {
-                    let _ = fs::copy(file.path(), root.join(file.file_name()));
+
+    // 4. 落盘：库、图标、备份、设置；失败还原原库与设置
+    let restore = || {
+        if let Some(bytes) = &library_backup {
+            let _ = fs::write(&library_path, bytes);
+        }
+        if let Some(bytes) = &settings_backup {
+            let _ = fs::write(&settings_path, bytes);
+        } else {
+            let _ = fs::remove_file(&settings_path);
+        }
+    };
+    let apply_result = (|| -> Result<(), String> {
+        fs::copy(stage.join("websites.json"), &library_path)
+            .map_err(|e| format!("写入当前库失败：{e}"))?;
+        let icons_stage = stage.join("favicons");
+        if icons_stage.exists() {
+            copy_dir_all(&icons_stage, &favicon::favicon_dir(data_dir))?;
+        }
+        let backups_stage = stage.join(crate::data::BACKUP_DIR_NAME);
+        if backups_stage.exists() {
+            let root = data::backup_root(data_dir, app_data_dir);
+            fs::create_dir_all(&root).map_err(|e| format!("创建备份目录失败：{e}"))?;
+            for entry in fs::read_dir(&backups_stage).map_err(|e| format!("读取暂存备份失败：{e}"))?.flatten() {
+                let from = entry.path();
+                if !from.is_file() { continue; }
+                let target = root.join(entry.file_name());
+                if target.exists() {
+                    if crate::data::backup_is_locked(&target) {
+                        skipped.push(format!("备份 {} 已锁定，跳过", entry.file_name().to_string_lossy()));
+                        continue;
+                    }
+                    let stem = target.file_stem().and_then(|s| s.to_str()).unwrap_or("backup");
+                    let ext = target.extension().and_then(|s| s.to_str()).unwrap_or("json");
+                    let alt = root.join(format!("{stem}-pkg-{}.{ext}", STAGE_SEQ.fetch_add(1, Ordering::Relaxed)));
+                    fs::copy(&from, &alt).map_err(|e| format!("复制备份失败：{e}"))?;
+                    skipped.push(format!("备份 {} 重名，已另存为 {}", entry.file_name().to_string_lossy(), alt.file_name().unwrap_or_default().to_string_lossy()));
+                    continue;
                 }
+                fs::copy(&from, &target).map_err(|e| format!("复制备份失败：{e}"))?;
             }
         }
+        let settings_stage = stage.join("settings.json");
+        if settings_stage.exists() {
+            fs::copy(&settings_stage, &settings_path).map_err(|e| format!("写入设置失败：{e}"))?;
+        }
+        Ok(())
+    })();
+    if let Err(e) = apply_result {
+        restore();
+        let _ = remove_dir_if_exists(&stage);
+        return Err(e);
     }
-    let settings = temp_dir.join("settings.json");
-    if settings.exists() {
-        let _ = fs::copy(&settings, data_dir.join("settings.json"));
-    }
+    let _ = remove_dir_if_exists(&stage);
+
+    // 5. 重读全量核对
+    let after = crate::data::read_library(data_dir)?;
+    verify_library(&after, &incoming, &current, "merge")?;
+
     Ok(MigrationReport {
         source_dir: temp_dir.to_string_lossy().to_string(),
         target_dir: data_dir.to_string_lossy().to_string(),
         mode: "package".to_string(),
         moved_items: vec!["library".to_string(), "settings".to_string(), "icons".to_string(), "backups".to_string()],
-        site_count: current.sites.len(),
-        category_count: current.categories.len(),
-        tag_count: current.tags.len(),
+        skipped,
+        site_count: after.sites.len(),
+        category_count: after.categories.len(),
+        tag_count: after.tags.len(),
         backup_count: data::list_backups_in(data_dir, app_data_dir).len(),
         kept_source: true,
     })
+}
+
+/// 设置迁移只保留可迁移偏好；开机项、托盘、全局快捷键、上次视图等机器相关项沿用当前值。
+fn sanitize_settings(
+    incoming: &crate::settings::Settings,
+    current: &crate::settings::Settings,
+) -> crate::settings::Settings {
+    let mut s = incoming.clone();
+    s.auto_start = current.auto_start;
+    s.start_hidden = current.start_hidden;
+    s.tray_enabled = current.tray_enabled;
+    s.quick_add_shortcut = current.quick_add_shortcut.clone();
+    s.last_view = current.last_view.clone();
+    s
 }
 
 #[cfg(test)]
@@ -1089,6 +1222,130 @@ mod tests {
         let _ = fs::remove_dir_all(&source);
         let _ = fs::remove_dir_all(&app);
         let _ = fs::remove_dir_all(&target);
+    }
+
+    #[test]
+    fn apply_package_merges_and_sanitizes_settings() {
+        let data = tmp_dir("pkg_apply_data");
+        let app = tmp_dir("pkg_apply_app");
+        let pkg = tmp_dir("pkg_apply_pkg");
+        write_library_prefixed(&data, "b", 1);
+        fs::write(data.join("settings.json"), r#"{"theme":"dark","autoStart":true,"startHidden":true,"trayEnabled":true,"quickAddShortcut":"Ctrl+Alt+X"}"#).unwrap();
+        fs::create_dir_all(pkg.join("data")).unwrap();
+        fs::write(pkg.join("data/websites.json"), r#"{"version":1,"categories":[],"sites":[{"id":"a0","name":"A","url":"https://a0.dev"}],"recycleBin":[],"tags":[]}"#).unwrap();
+        fs::write(pkg.join("manifest.json"), r#"{"format":"website-collector-migration","dataVersion":1}"#).unwrap();
+        fs::write(pkg.join("settings.json"), r#"{"theme":"paper","autoStart":false,"startHidden":false,"trayEnabled":false,"quickAddShortcut":"Ctrl+Alt+Y"}"#).unwrap();
+
+        let report = apply_migration_package(&data, &app, &pkg).unwrap();
+        assert_eq!(report.site_count, 2, "A+B 合并");
+        let after = crate::data::read_library(&data).unwrap();
+        assert_eq!(after.sites.len(), 2);
+        let settings = crate::settings::load_settings(&data);
+        assert_eq!(settings.theme, "paper", "可迁移偏好应生效");
+        assert!(settings.auto_start, "开机项必须沿用当前机器");
+        assert!(settings.start_hidden, "启动隐藏必须沿用当前机器");
+        assert!(settings.tray_enabled, "托盘必须沿用当前机器");
+        assert_eq!(settings.quick_add_shortcut, "Ctrl+Alt+X", "全局快捷键必须沿用当前机器");
+        let _ = fs::remove_dir_all(&data);
+        let _ = fs::remove_dir_all(&app);
+        let _ = fs::remove_dir_all(&pkg);
+    }
+
+    #[test]
+    fn apply_package_renames_same_name_backup_and_skips_locked() {
+        let data = tmp_dir("pkg_bak_data");
+        let app = tmp_dir("pkg_bak_app");
+        let pkg = tmp_dir("pkg_bak_pkg");
+        write_library_prefixed(&data, "b", 1);
+        let root = data.join(crate::data::BACKUP_DIR_NAME);
+        fs::create_dir_all(&root).unwrap();
+        let same = root.join("backup-20260101-000000-000.json");
+        fs::write(&same, b"old").unwrap();
+        let locked = root.join("backup-20260102-000000-000.json");
+        fs::write(&locked, b"locked").unwrap();
+        fs::write(locked.with_extension("json.lock"), b"").unwrap();
+
+        fs::create_dir_all(pkg.join("data")).unwrap();
+        fs::write(pkg.join("data/websites.json"), r#"{"version":1,"categories":[],"sites":[],"recycleBin":[],"tags":[]}"#).unwrap();
+        fs::write(pkg.join("manifest.json"), r#"{"format":"website-collector-migration","dataVersion":1}"#).unwrap();
+        fs::create_dir_all(pkg.join("backups")).unwrap();
+        fs::write(pkg.join("backups/backup-20260101-000000-000.json"), b"new").unwrap();
+        fs::write(pkg.join("backups/backup-20260102-000000-000.json"), b"incoming").unwrap();
+
+        let report = apply_migration_package(&data, &app, &pkg).unwrap();
+        assert_eq!(fs::read(&same).unwrap(), b"old", "同名备份不得覆盖");
+        assert_eq!(fs::read(&locked).unwrap(), b"locked", "锁定备份不得覆盖");
+        assert!(report.skipped.iter().any(|s| s.contains("重名")), "重名应记录");
+        assert!(report.skipped.iter().any(|s| s.contains("锁定")), "锁定应记录");
+        let renamed = fs::read_dir(&root).unwrap().flatten()
+            .filter(|e| e.file_name().to_string_lossy().contains("-pkg-"))
+            .count();
+        assert_eq!(renamed, 1, "重名备份应另存一份");
+        let _ = fs::remove_dir_all(&data);
+        let _ = fs::remove_dir_all(&app);
+        let _ = fs::remove_dir_all(&pkg);
+    }
+
+    #[test]
+    fn apply_package_settings_unwritable_restores_library() {
+        let data = tmp_dir("pkg_set_data");
+        let app = tmp_dir("pkg_set_app");
+        let pkg = tmp_dir("pkg_set_pkg");
+        write_library_prefixed(&data, "b", 1);
+        let before = fs::read(data.join("websites.json")).unwrap();
+        // settings.json 是目录，写入会失败
+        fs::create_dir_all(data.join("settings.json")).unwrap();
+        fs::create_dir_all(pkg.join("data")).unwrap();
+        fs::write(pkg.join("data/websites.json"), r#"{"version":1,"categories":[],"sites":[{"id":"a0","name":"A","url":"https://a0.dev"}],"recycleBin":[],"tags":[]}"#).unwrap();
+        fs::write(pkg.join("manifest.json"), r#"{"format":"website-collector-migration","dataVersion":1}"#).unwrap();
+        fs::write(pkg.join("settings.json"), r#"{"theme":"paper"}"#).unwrap();
+
+        let err = apply_migration_package(&data, &app, &pkg).unwrap_err();
+        assert!(err.contains("设置"), "设置写入失败应报错：{err}");
+        assert_eq!(fs::read(data.join("websites.json")).unwrap(), before, "失败必须还原原库");
+        let _ = fs::remove_dir_all(&data);
+        let _ = fs::remove_dir_all(&app);
+        let _ = fs::remove_dir_all(&pkg);
+    }
+
+    #[test]
+    fn apply_package_icon_failure_restores_library() {
+        let data = tmp_dir("pkg_icon_data");
+        let app = tmp_dir("pkg_icon_app");
+        let pkg = tmp_dir("pkg_icon_pkg");
+        write_library_prefixed(&data, "b", 1);
+        let before = fs::read(data.join("websites.json")).unwrap();
+        // favicons 是文件，复制目录会失败
+        fs::write(data.join("favicons"), b"x").unwrap();
+        fs::create_dir_all(pkg.join("data")).unwrap();
+        fs::write(pkg.join("data/websites.json"), r#"{"version":1,"categories":[],"sites":[{"id":"a0","name":"A","url":"https://a0.dev"}],"recycleBin":[],"tags":[]}"#).unwrap();
+        fs::write(pkg.join("manifest.json"), r#"{"format":"website-collector-migration","dataVersion":1}"#).unwrap();
+        fs::create_dir_all(pkg.join("favicons")).unwrap();
+        fs::write(pkg.join("favicons/a.png"), b"png").unwrap();
+
+        let err = apply_migration_package(&data, &app, &pkg).unwrap_err();
+        assert!(err.contains("目录") || err.contains("失败"), "图标复制失败应报错：{err}");
+        assert_eq!(fs::read(data.join("websites.json")).unwrap(), before, "失败必须还原原库");
+        let _ = fs::remove_dir_all(&data);
+        let _ = fs::remove_dir_all(&app);
+        let _ = fs::remove_dir_all(&pkg);
+    }
+
+    #[test]
+    fn apply_package_rejects_unknown_version() {
+        let data = tmp_dir("pkg_ver_data");
+        let app = tmp_dir("pkg_ver_app");
+        let pkg = tmp_dir("pkg_ver_pkg");
+        write_library_prefixed(&data, "b", 1);
+        let before = fs::read(data.join("websites.json")).unwrap();
+        fs::create_dir_all(pkg.join("data")).unwrap();
+        fs::write(pkg.join("data/websites.json"), r#"{"version":1,"categories":[],"sites":[],"recycleBin":[],"tags":[]}"#).unwrap();
+        fs::write(pkg.join("manifest.json"), r#"{"format":"website-collector-migration","dataVersion":99}"#).unwrap();
+        assert!(apply_migration_package(&data, &app, &pkg).is_err());
+        assert_eq!(fs::read(data.join("websites.json")).unwrap(), before);
+        let _ = fs::remove_dir_all(&data);
+        let _ = fs::remove_dir_all(&app);
+        let _ = fs::remove_dir_all(&pkg);
     }
 
     #[test]

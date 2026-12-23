@@ -251,6 +251,7 @@ export interface MigrationReport {
   targetDir: string
   mode: 'merge' | 'use-target'
   movedItems: string[]
+  skipped?: string[]
   siteCount: number
   categoryCount: number
   tagCount: number
