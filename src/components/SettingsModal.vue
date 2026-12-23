@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import { ref, shallowRef, computed, onMounted, onBeforeUnmount } from 'vue'
-import type { Component, HTMLAttributes } from 'vue'
+import type { Component } from 'vue'
 import { getVersion } from '@tauri-apps/api/app'
 import {
-  NModal, NTabs, NTabPane, NSelect, NSlider, NSwitch, NProgress, NButton,
+  NModal, NSelect, NSlider, NSwitch, NProgress, NButton,
   NInput, NText, NSpace, NAlert, useDialog,
 } from 'naive-ui'
 import { CircleCheck, Monitor, Moon, Sun } from 'lucide-vue-next'
@@ -19,6 +19,37 @@ const dialog = useDialog()
 const filePath = ref('')
 const msg = ref('')
 const section = ref('theme')
+const SECTIONS = [
+  { key: 'theme', label: '外观与主题', desc: '主题、显示模式与预览' },
+  { key: 'display', label: '显示', desc: '界面缩放与站点图标' },
+  { key: 'check', label: '检查', desc: '自动检查与检测策略' },
+  { key: 'storage', label: '数据存储', desc: '数据目录、备份与访问记录' },
+  { key: 'about', label: '关于', desc: '版本、更新与诊断' },
+] as const
+type SectionKey = typeof SECTIONS[number]['key']
+type SliderKey = 'zoom' | 'checkInterval' | 'retryCount' | 'concurrency' | 'backupLimit'
+const sliderDrafts = ref<Partial<Record<SliderKey, number>>>({})
+function sliderValue(key: SliderKey, fallback: number): number {
+  const draft = sliderDrafts.value[key]
+  return draft === undefined ? fallback : draft
+}
+function previewSlider(key: SliderKey, value: number) {
+  sliderDrafts.value = { ...sliderDrafts.value, [key]: value }
+  if (key === 'zoom') store.previewZoom(value)
+}
+function clearSliderDraft(key: SliderKey) {
+  if (!(key in sliderDrafts.value)) return
+  const next = { ...sliderDrafts.value }
+  delete next[key]
+  sliderDrafts.value = next
+}
+function commitSlider(key: SliderKey) {
+  const value = sliderDrafts.value[key]
+  if (value === undefined) return
+  clearSliderDraft(key)
+  if (key === 'zoom') store.clearZoomPreview()
+  void store.updateSettings({ [key]: value })
+}
 onMounted(async () => {
   filePath.value = await api.getDataFilePath()
   appVersion.value = await getVersion()
@@ -27,6 +58,7 @@ onMounted(async () => {
 onMounted(() => { store.startSystemThemeWatch() })
 onBeforeUnmount(() => {
   store.cancelAppearancePreview()
+  store.clearZoomPreview()
   store.stopSystemThemeWatch()
 })
 const appVersion = ref('')
@@ -70,7 +102,45 @@ function previewPalette(id: string) {
   previewAppearance({ palette: id })
 }
 function resetAppearance() {
-  previewAppearance({ theme: 'system', palette: 'graphite' })
+  dialog.warning({
+    ...CANCEL_FOCUS_DIALOG,
+    title: '恢复默认外观',
+    content: '仅将本页主题与显示模式恢复为默认值（应用前仍可预览）。不会修改收藏、分类、标签、访问记录、备份或其他设置。',
+    positiveText: '恢复默认',
+    negativeText: '取消',
+    onPositiveClick: () => {
+      clearAppearanceMessage()
+      store.previewAppearance({ theme: 'system', palette: 'graphite' })
+    },
+  })
+}
+function applySectionDefaults(key: Exclude<SectionKey, 'theme'>) {
+  if (key === 'display') {
+    clearSliderDraft('zoom')
+    store.clearZoomPreview()
+    void store.updateSettings({ zoom: 100 })
+  } else if (key === 'check') {
+    for (const k of ['checkInterval', 'retryCount', 'concurrency'] as SliderKey[]) clearSliderDraft(k)
+    void store.updateSettings({ autoCheck: false, checkInterval: 0, checkScope: 'all', retryCount: 1, concurrency: 3, staleOnly: false })
+  } else if (key === 'storage') {
+    clearSliderDraft('backupLimit')
+    void store.updateSettings({ backupLimit: 10, recordVisits: true })
+  } else {
+    void store.updateSettings({ autoCheckUpdate: true })
+  }
+}
+function resetSection() {
+  if (section.value === 'theme') { resetAppearance(); return }
+  const key = section.value as Exclude<SectionKey, 'theme'>
+  const name = SECTIONS.find(s => s.key === key)?.label ?? ''
+  dialog.warning({
+    ...CANCEL_FOCUS_DIALOG,
+    title: `恢复「${name}」默认值`,
+    content: '仅恢复本页的设置项，不会删除收藏、分类、标签、访问记录或备份，也不会改动其他分区的设置。',
+    positiveText: '恢复默认',
+    negativeText: '取消',
+    onPositiveClick: () => applySectionDefaults(key),
+  })
 }
 async function applyAppearance() {
   if (applyingAppearance.value) return
@@ -90,6 +160,7 @@ async function applyAppearance() {
 }
 function closeModal() {
   store.cancelAppearancePreview()
+  store.clearZoomPreview()
   emit('close')
 }
 function cardVars(p: Palette) {
@@ -112,11 +183,6 @@ function swatchesFor(p: Palette) {
   const t = p[isDark.value ? 'dark' : 'light']
   return SWATCH_KEYS.map(key => t[key])
 }
-// 用 computed get/set 走 updateSettings，直接写 store.settings 不会持久化
-const zoom = computed({
-  get: () => store.settings.zoom,
-  set: (v: number) => { store.updateSettings({ zoom: v }) },
-})
 const autoCheckUpdate = computed({
   get: () => store.settings.autoCheckUpdate,
   set: (v: boolean) => { store.updateSettings({ autoCheckUpdate: v }) },
@@ -132,18 +198,11 @@ const autoCheck = computed({
   get: () => store.settings.autoCheck,
   set: (v: boolean) => { store.updateSettings({ autoCheck: v }) },
 })
-const checkInterval = computed({
-  get: () => store.settings.checkInterval,
-  set: (v: number) => { store.updateSettings({ checkInterval: v }) },
-})
-const retryCount = computed({
-  get: () => store.settings.retryCount,
-  set: (v: number) => { store.updateSettings({ retryCount: v }) },
-})
-const concurrency = computed({
-  get: () => store.settings.concurrency,
-  set: (v: number) => { store.updateSettings({ concurrency: v }) },
-})
+function setCheckInterval(v: number | null) {
+  if (v === null) return
+  clearSliderDraft('checkInterval')
+  void store.updateSettings({ checkInterval: v })
+}
 function setCheckScope(v: string | number | null) {
   if (v === null || v === undefined) return
   store.updateSettings({ checkScope: String(v) as CheckScope })
@@ -285,71 +344,89 @@ function askRestore(b: BackupInfo) {
     :close-on-esc="true"
     :trap-focus="true"
     :auto-focus="true"
-    :style="{ width: 'min(720px, 92%)' }"
-    content-style="padding: 0"
+    :style="{ width: 'min(860px, 92vw)', height: 'min(620px, 90vh)' }"
+    content-style="padding: 0; overflow: hidden; display: flex; flex-direction: column; min-height: 0; flex: 1"
     data-testid="modal-settings"
     @update:show="closeModal"
   >
-    <n-tabs
-      class="settings-tabs"
-      placement="left"
-      type="line"
-      v-model:value="section"
-    >
+    <div class="settings-shell">
+      <nav class="settings-nav" aria-label="设置分区">
+        <button
+          v-for="item in SECTIONS"
+          :key="item.key"
+          type="button"
+          class="settings-nav-btn"
+          :class="{ active: section === item.key }"
+          :aria-current="section === item.key ? 'page' : undefined"
+          :data-testid="'settings-tab-' + item.key"
+          @click="section = item.key"
+        >
+          <span class="settings-nav-name">{{ item.label }}</span>
+          <span class="settings-nav-desc">{{ item.desc }}</span>
+        </button>
+      </nav>
+      <div class="settings-content" data-testid="settings-content">
       <!-- 外观 -->
-      <n-tab-pane name="theme" tab="外观" :tab-props="{ 'data-testid': 'settings-tab-theme' } as HTMLAttributes">
-        <div class="appearance-pane settings-pane" data-testid="appearance-pane">
+        <div v-if="section === 'theme'" class="appearance-pane settings-pane" data-testid="appearance-pane">
           <section class="settings-group">
-            <div class="appearance-head">
-              <span class="group-title">显示模式</span>
-              <span class="group-hint">浅色、深色或跟随系统；系统切换时实时预览。</span>
-            </div>
-            <div class="mode-switch" role="radiogroup" aria-label="显示模式">
-              <button
-                v-for="m in themeModeOptions"
-                :key="m.value"
-                type="button"
-                class="mode-btn"
-                :class="{ active: appearance.theme === m.value }"
-                role="radio"
-                :aria-checked="appearance.theme === m.value"
-                :data-testid="'appearance-mode-' + m.value"
-                @click="previewThemeMode(m.value)"
-              >
-                <component :is="m.icon" :size="15" />{{ m.label }}
-              </button>
+            <div class="setting-row">
+              <div class="appearance-head setting-copy">
+                <span class="group-title">显示模式</span>
+                <span class="group-hint">浅色、深色或跟随系统；系统切换时实时预览。</span>
+              </div>
+              <div class="setting-control">
+                <div class="mode-switch" role="radiogroup" aria-label="显示模式">
+                  <button
+                    v-for="m in themeModeOptions"
+                    :key="m.value"
+                    type="button"
+                    class="mode-btn"
+                    :class="{ active: appearance.theme === m.value }"
+                    role="radio"
+                    :aria-checked="appearance.theme === m.value"
+                    :data-testid="'appearance-mode-' + m.value"
+                    @click="previewThemeMode(m.value)"
+                  >
+                    <component :is="m.icon" :size="15" />{{ m.label }}
+                  </button>
+                </div>
+              </div>
             </div>
           </section>
           <section class="settings-group">
-            <div class="appearance-head">
-              <span class="group-title">主题</span>
-              <span class="group-hint">点选卡片实时预览整窗，点击「应用外观」后保存。</span>
+            <div class="setting-row">
+              <div class="appearance-head setting-copy">
+                <span class="group-title">主题</span>
+                <span class="group-hint">点选卡片实时预览整窗，点击「应用外观」后保存。</span>
+              </div>
+              <div class="setting-control">
+                <div class="theme-grid" role="radiogroup" aria-label="主题">
+                  <button
+                    v-for="p in PALETTES"
+                    :key="p.id"
+                    type="button"
+                    class="theme-card"
+                    :class="{ active: activePalette.id === p.id }"
+                    :style="cardVars(p)"
+                    role="radio"
+                    :aria-checked="activePalette.id === p.id"
+                    :aria-label="p.name"
+                    :data-testid="'theme-card-' + p.id"
+                    @click="previewPalette(p.id)"
+                  >
+                    <span class="sketch theme-sketch" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+                    <span class="theme-card-body">
+                      <b class="theme-card-name">{{ p.name }}</b>
+                      <span class="theme-swatches" aria-hidden="true">
+                        <i v-for="(color, i) in swatchesFor(p)" :key="i" :style="{ background: color }"></i>
+                      </span>
+                    </span>
+                    <CircleCheck v-if="activePalette.id === p.id" class="theme-check" :size="15" aria-hidden="true" />
+                  </button>
+                </div>
+                <p class="group-hint theme-caption" data-testid="theme-caption">{{ activePalette.caption }}</p>
+              </div>
             </div>
-            <div class="theme-grid" role="radiogroup" aria-label="主题">
-              <button
-                v-for="p in PALETTES"
-                :key="p.id"
-                type="button"
-                class="theme-card"
-                :class="{ active: activePalette.id === p.id }"
-                :style="cardVars(p)"
-                role="radio"
-                :aria-checked="activePalette.id === p.id"
-                :aria-label="p.name"
-                :data-testid="'theme-card-' + p.id"
-                @click="previewPalette(p.id)"
-              >
-                <span class="sketch theme-sketch" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
-                <span class="theme-card-body">
-                  <b class="theme-card-name">{{ p.name }}</b>
-                  <span class="theme-swatches" aria-hidden="true">
-                    <i v-for="(color, i) in swatchesFor(p)" :key="i" :style="{ background: color }"></i>
-                  </span>
-                </span>
-                <CircleCheck v-if="activePalette.id === p.id" class="theme-check" :size="15" aria-hidden="true" />
-              </button>
-            </div>
-            <p class="group-hint theme-caption" data-testid="theme-caption">{{ activePalette.caption }}</p>
           </section>
           <div class="appearance-actions">
             <n-button size="small" quaternary data-testid="btn-reset-appearance" @click="resetAppearance">恢复默认外观</n-button>
@@ -372,85 +449,162 @@ function askRestore(b: BackupInfo) {
             >应用外观</n-button>
           </div>
         </div>
-      </n-tab-pane>
 
       <!-- 显示 -->
-      <n-tab-pane name="display" tab="显示" :tab-props="{ 'data-testid': 'settings-tab-display' } as HTMLAttributes">
-        <n-space vertical :size="16" class="settings-pane">
+      <div v-if="section === 'display'" class="settings-pane">
+        <n-space vertical :size="16">
           <div class="settings-group">
-            <n-text class="group-title" depth="1">界面缩放</n-text>
-            <div class="slider-row">
-              <n-text class="slider-bound" depth="3">80%</n-text>
-              <n-slider v-model:value="zoom" :min="80" :max="200" :step="10" />
-              <n-text class="slider-value">{{ store.settings.zoom }}%</n-text>
+            <div class="setting-row">
+              <div class="setting-copy">
+                <n-text class="group-title" depth="1">界面缩放</n-text>
+                <n-text class="group-hint" depth="3">整体放大或缩小界面文字与控件，步进 10%。</n-text>
+              </div>
+              <div class="setting-control">
+                <div class="slider-row" @keyup="commitSlider('zoom')">
+                  <n-text class="slider-bound" depth="3">80%</n-text>
+                  <n-slider
+                    :value="sliderValue('zoom', store.settings.zoom)"
+                    :min="80" :max="200" :step="10"
+                    @update:value="v => previewSlider('zoom', v)"
+                    @dragend="commitSlider('zoom')"
+                  />
+                  <n-text class="slider-value">{{ sliderValue('zoom', store.settings.zoom) }}%</n-text>
+                </div>
+              </div>
             </div>
-            <n-text class="group-hint" depth="3">整体放大或缩小界面文字与控件，步进 10%。</n-text>
           </div>
           <div class="settings-group">
-            <n-text class="group-title" depth="1">站点图标</n-text>
-            <div class="switch-row">
-              <n-switch :value="store.settings.autoFetchFavicon" aria-labelledby="auto-favicon-label" @update:value="toggleAutoFetchFavicon" />
-              <span id="auto-favicon-label" @click="toggleAutoFetchFavicon">自动抓取图标</span>
+            <div class="setting-row">
+              <div class="setting-copy">
+                <n-text class="group-title" depth="1">站点图标</n-text>
+                <n-text class="group-hint" depth="3">关闭后仍可点链接输入框旁的「获取图标」手动抓取。</n-text>
+              </div>
+              <div class="setting-control">
+                <div class="switch-row">
+                  <n-switch :value="store.settings.autoFetchFavicon" aria-labelledby="auto-favicon-label" @update:value="toggleAutoFetchFavicon" />
+                  <span id="auto-favicon-label" @click="toggleAutoFetchFavicon">自动抓取图标</span>
+                </div>
+              </div>
             </div>
-            <n-text class="group-hint" depth="3">关闭后仍可点链接输入框旁的「获取图标」手动抓取。</n-text>
+          </div>
+          <div class="section-reset-row">
+            <n-button size="small" quaternary data-testid="btn-reset-display" @click="resetSection">恢复本页默认值</n-button>
           </div>
         </n-space>
-      </n-tab-pane>
+      </div>
 
       <!-- 检查 -->
-      <n-tab-pane name="check" tab="检查" :tab-props="{ 'data-testid': 'settings-tab-check' } as HTMLAttributes">
-        <n-space vertical :size="16" class="settings-pane">
+      <div v-if="section === 'check'" class="settings-pane">
+        <n-space vertical :size="16">
           <div class="settings-group">
-            <n-text class="group-title" depth="1">自动检查</n-text>
-            <div class="switch-row">
-              <n-switch v-model:value="autoCheck" aria-labelledby="auto-check-label" />
-              <span id="auto-check-label" @click="toggleAutoCheckSites">启用自动检查</span>
-            </div>
-            <n-text class="group-hint" depth="3">应用运行时按间隔自动检测全部站点。0 分钟关闭。连续两轮无法连接才标为失效。</n-text>
-          </div>
-          <div class="settings-group">
-            <n-text class="group-title" depth="1" id="settings-interval-label">检查频率</n-text>
-            <div class="slider-row">
-              <n-text class="slider-bound" depth="3">0</n-text>
-              <n-slider :value="Math.min(120, checkInterval)" @update:value="v => checkInterval = v" :min="0" :max="120" :step="5" aria-labelledby="settings-interval-label" />
-              <n-text class="slider-value">{{ store.settings.checkInterval }} 分钟</n-text>
+            <div class="setting-row">
+              <div class="setting-copy">
+                <n-text class="group-title" depth="1">自动检查</n-text>
+                <n-text class="group-hint" depth="3">应用运行时按间隔自动检测全部站点。0 分钟关闭。连续两轮无法连接才标为失效。</n-text>
+              </div>
+              <div class="setting-control">
+                <div class="switch-row">
+                  <n-switch v-model:value="autoCheck" aria-labelledby="auto-check-label" />
+                  <span id="auto-check-label" @click="toggleAutoCheckSites">启用自动检查</span>
+                </div>
+              </div>
             </div>
           </div>
-          <n-select :value="checkInterval" :options="[0, 15, 30, 60, 1440, 10080, 43200].map((v,i) => ({ value:v,label:['关闭','每 15 分钟','每 30 分钟','每小时','每天','每周','每 30 天'][i] }))" @update:value="v => checkInterval = v" />
-          <div class="switch-row"><n-switch :value="!!store.settings.staleOnly" @update:value="v => store.updateSettings({ staleOnly:v })" />仅检测未检查或超过 30 天的站点（所选除外）</div>
           <div class="settings-group">
-            <n-text class="group-title" depth="1" id="settings-check-scope-label">默认范围</n-text>
-            <n-select
-              :value="store.settings.checkScope"
-              :options="checkScopeOptions"
-              aria-labelledby="settings-check-scope-label"
-              @update:value="setCheckScope"
-            />
+            <div class="setting-row">
+              <div class="setting-copy">
+                <n-text class="group-title" depth="1" id="settings-interval-label">检查频率</n-text>
+              </div>
+              <div class="setting-control">
+                <div class="slider-row" @keyup="commitSlider('checkInterval')">
+                  <n-text class="slider-bound" depth="3">0</n-text>
+                  <n-slider
+                    :value="Math.min(120, sliderValue('checkInterval', store.settings.checkInterval))"
+                    @update:value="v => previewSlider('checkInterval', v)"
+                    @dragend="commitSlider('checkInterval')"
+                    :min="0" :max="120" :step="5" aria-labelledby="settings-interval-label"
+                  />
+                  <n-text class="slider-value">{{ sliderValue('checkInterval', store.settings.checkInterval) }} 分钟</n-text>
+                </div>
+                <n-select :value="store.settings.checkInterval" :options="[0, 15, 30, 60, 1440, 10080, 43200].map((v,i) => ({ value:v,label:['关闭','每 15 分钟','每 30 分钟','每小时','每天','每周','每 30 天'][i] }))" @update:value="setCheckInterval" />
+              </div>
+            </div>
           </div>
           <div class="settings-group">
-            <n-text class="group-title" depth="1" id="settings-retry-label">重试次数</n-text>
-            <div class="slider-row">
-              <n-text class="slider-bound" depth="3">0</n-text>
-              <n-slider v-model:value="retryCount" :min="0" :max="5" :step="1" aria-labelledby="settings-retry-label" />
-              <n-text class="slider-value">{{ store.settings.retryCount }} 次</n-text>
+            <div class="setting-row">
+              <div class="setting-copy">
+                <n-text class="group-title" depth="1">检测范围过滤</n-text>
+                <n-text class="group-hint" depth="3">仅检测未检查或超过 30 天的站点（所选除外）</n-text>
+              </div>
+              <div class="setting-control">
+                <div class="switch-row"><n-switch :value="!!store.settings.staleOnly" @update:value="v => store.updateSettings({ staleOnly:v })" /></div>
+              </div>
             </div>
-            <n-text class="group-hint" depth="3">检测失败后的额外重试次数。</n-text>
           </div>
           <div class="settings-group">
-            <n-text class="group-title" depth="1" id="settings-concurrency-label">并发上限</n-text>
-            <div class="slider-row">
-              <n-text class="slider-bound" depth="3">1</n-text>
-              <n-slider v-model:value="concurrency" :min="1" :max="10" :step="1" aria-labelledby="settings-concurrency-label" />
-              <n-text class="slider-value">{{ store.settings.concurrency }} 路</n-text>
+            <div class="setting-row">
+              <div class="setting-copy">
+                <n-text class="group-title" depth="1" id="settings-check-scope-label">默认范围</n-text>
+              </div>
+              <div class="setting-control">
+                <n-select
+                  :value="store.settings.checkScope"
+                  :options="checkScopeOptions"
+                  aria-labelledby="settings-check-scope-label"
+                  @update:value="setCheckScope"
+                />
+              </div>
             </div>
-            <n-text class="group-hint" depth="3">同时检测的站点数，限制可减轻目标站点压力。</n-text>
+          </div>
+          <div class="settings-group">
+            <div class="setting-row">
+              <div class="setting-copy">
+                <n-text class="group-title" depth="1" id="settings-retry-label">重试次数</n-text>
+                <n-text class="group-hint" depth="3">检测失败后的额外重试次数。</n-text>
+              </div>
+              <div class="setting-control">
+                <div class="slider-row" @keyup="commitSlider('retryCount')">
+                  <n-text class="slider-bound" depth="3">0</n-text>
+                  <n-slider
+                    :value="sliderValue('retryCount', store.settings.retryCount)"
+                    @update:value="v => previewSlider('retryCount', v)"
+                    @dragend="commitSlider('retryCount')"
+                    :min="0" :max="5" :step="1" aria-labelledby="settings-retry-label"
+                  />
+                  <n-text class="slider-value">{{ sliderValue('retryCount', store.settings.retryCount) }} 次</n-text>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="settings-group">
+            <div class="setting-row">
+              <div class="setting-copy">
+                <n-text class="group-title" depth="1" id="settings-concurrency-label">并发上限</n-text>
+                <n-text class="group-hint" depth="3">同时检测的站点数，限制可减轻目标站点压力。</n-text>
+              </div>
+              <div class="setting-control">
+                <div class="slider-row" @keyup="commitSlider('concurrency')">
+                  <n-text class="slider-bound" depth="3">1</n-text>
+                  <n-slider
+                    :value="sliderValue('concurrency', store.settings.concurrency)"
+                    @update:value="v => previewSlider('concurrency', v)"
+                    @dragend="commitSlider('concurrency')"
+                    :min="1" :max="10" :step="1" aria-labelledby="settings-concurrency-label"
+                  />
+                  <n-text class="slider-value">{{ sliderValue('concurrency', store.settings.concurrency) }} 路</n-text>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="section-reset-row">
+            <n-button size="small" quaternary data-testid="btn-reset-check" @click="resetSection">恢复本页默认值</n-button>
           </div>
         </n-space>
-      </n-tab-pane>
+      </div>
 
       <!-- 数据存储 -->
-      <n-tab-pane name="storage" tab="数据存储" :tab-props="{ 'data-testid': 'settings-tab-storage' } as HTMLAttributes">
-        <n-space vertical :size="16" class="settings-pane">
+      <div v-if="section === 'storage'" class="settings-pane">
+        <n-space vertical :size="16">
           <div class="settings-group">
             <n-text class="group-title" depth="1">数据文件</n-text>
             <div class="path-row">
@@ -469,7 +623,15 @@ function askRestore(b: BackupInfo) {
               备份保存在数据目录的 <code>backups/</code>，仅保留最近 {{ MAX_LOCAL_BACKUPS }} 份，超出自动删除最旧的一份。
             </n-text>
             <n-text>每天首次修改已有收藏库前备份（UTC），保留 2 至 100 份</n-text>
-            <n-slider :value="MAX_LOCAL_BACKUPS" :min="2" :max="100" @update:value="v => store.updateSettings({ backupLimit: v })" />
+            <div class="slider-row" @keyup="commitSlider('backupLimit')">
+              <n-slider
+                :value="sliderValue('backupLimit', MAX_LOCAL_BACKUPS)"
+                :min="2" :max="100"
+                @update:value="v => previewSlider('backupLimit', v)"
+                @dragend="commitSlider('backupLimit')"
+              />
+              <n-text class="slider-value">{{ sliderValue('backupLimit', MAX_LOCAL_BACKUPS) }} 份</n-text>
+            </div>
             <div class="switch-row">
               <n-switch :value="store.settings.recordVisits !== false" @update:value="v => store.updateSettings({ recordVisits: v })" />
               记录从归集打开的网站
@@ -506,12 +668,15 @@ function askRestore(b: BackupInfo) {
             </div>
             <n-text v-else class="group-hint" depth="3">暂无备份。点击「立即备份」创建第一份；恢复前也会自动为当前数据留一份快照。</n-text>
           </div>
+          <div class="section-reset-row">
+            <n-button size="small" quaternary data-testid="btn-reset-storage" @click="resetSection">恢复本页默认值</n-button>
+          </div>
         </n-space>
-      </n-tab-pane>
+      </div>
 
       <!-- 关于 -->
-      <n-tab-pane name="about" tab="关于" :tab-props="{ 'data-testid': 'settings-tab-about' } as HTMLAttributes">
-        <n-space vertical :size="16" class="settings-pane">
+      <div v-if="section === 'about'" class="settings-pane">
+        <n-space vertical :size="16">
           <div class="settings-group">
             <n-text class="group-title" depth="1">应用信息</n-text>
             <div class="app-head">
@@ -561,9 +726,13 @@ function askRestore(b: BackupInfo) {
               <n-text v-if="copyHint" class="group-hint" depth="3">{{ copyHint }}</n-text>
             </div>
           </div>
+          <div class="section-reset-row">
+            <n-button size="small" quaternary data-testid="btn-reset-about" @click="resetSection">恢复本页默认值</n-button>
+          </div>
         </n-space>
-      </n-tab-pane>
-    </n-tabs>
+      </div>
+      </div>
+    </div>
     <template #footer>
       <div class="modal-footer"><n-button @click="closeModal">关闭</n-button></div>
     </template>
@@ -571,10 +740,75 @@ function askRestore(b: BackupInfo) {
 </template>
 
 <style scoped>
-.settings-tabs { height: 480px; }
-.settings-tabs :deep(.n-tab-pane) { padding: 18px 20px; overflow-y: auto; }
+.settings-shell {
+  display: grid;
+  grid-template-columns: 160px minmax(0, 1fr);
+  height: 100%;
+  min-height: 0;
+}
+.settings-nav {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 12px 8px;
+  border-right: 1px solid var(--border);
+  overflow-y: auto;
+  min-height: 0;
+}
+.settings-nav-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 3px;
+  width: 100%;
+  border: none;
+  background: transparent;
+  color: var(--text-2);
+  text-align: left;
+  padding: 9px 10px;
+  border-radius: var(--radius-control);
+  cursor: pointer;
+}
+.settings-nav-btn:hover { background: var(--hover); color: var(--text); }
+.settings-nav-btn.active {
+  background: var(--hover);
+  color: var(--primary);
+  box-shadow: inset 2px 0 0 var(--primary);
+}
+.settings-nav-btn:focus-visible { outline: 2px solid var(--primary); outline-offset: -2px; }
+.settings-nav-name { font-size: 13px; font-weight: 600; line-height: 1.3; }
+.settings-nav-desc { font-size: 11px; line-height: 1.35; color: var(--text-2); }
+.settings-content {
+  min-width: 0;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 18px 22px 22px;
+}
 .settings-pane { width: 100%; }
-.settings-group { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; }
+.setting-row {
+  display: grid;
+  grid-template-columns: minmax(140px, 190px) minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
+  width: 100%;
+}
+.setting-copy { display: flex; flex-direction: column; gap: 3px; min-width: 0; }
+.setting-control { display: flex; flex-direction: column; gap: 8px; min-width: 0; width: 100%; }
+.setting-control > .n-select { width: 100%; }
+.settings-group {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--border);
+}
+.settings-group:last-child { border-bottom: none; padding-bottom: 0; }
+.section-reset-row {
+  display: flex;
+  justify-content: flex-start;
+  padding-top: 2px;
+}
 .settings-group > .n-input { width: 100%; }
 .path-row { display: flex; gap: 8px; align-items: center; width: 100%; }
 .path-row .n-input { flex: 1; min-width: 0; width: auto; }
@@ -614,6 +848,7 @@ function askRestore(b: BackupInfo) {
 .appearance-pane { display: flex; flex-direction: column; gap: 14px; }
 .appearance-head { display: flex; flex-direction: column; gap: 3px; }
 .appearance-head .group-hint { font-size: 12px; }
+.settings-pane > .n-space { width: 100%; }
 .mode-switch { display: flex; gap: 6px; background: var(--side); padding: 4px; border-radius: var(--radius-control); width: 100%; }
 .mode-btn { flex: 1; height: 32px; border: none; background: transparent; color: var(--text-2); border-radius: calc(var(--radius-control) - 1px); padding: 0 8px; font-size: 13px; gap: 6px; }
 .mode-btn:hover { background: var(--hover); color: var(--text); }

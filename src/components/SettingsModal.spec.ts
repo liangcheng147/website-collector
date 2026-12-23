@@ -363,6 +363,12 @@ describe('SettingsModal', () => {
     await nextTick()
     byTestId('btn-reset-appearance').click()
     await nextTick()
+    expect(store.appearanceSettings.theme).toBe('dark')
+    const confirm = Array.from(document.body.querySelectorAll('.n-dialog button'))
+      .find(el => el.textContent?.trim() === '恢复默认') as HTMLElement
+    expect(confirm).toBeTruthy()
+    confirm.click()
+    await nextTick()
     expect(store.appearanceSettings.theme).toBe('system')
     expect(store.appearanceSettings.palette).toBe('graphite')
     expect(document.documentElement.dataset.palette).toBe('graphite')
@@ -418,12 +424,70 @@ describe('SettingsModal', () => {
     expect(zoomSlider!.props('step')).toBe(10)
     zoomSlider!.vm.$emit('update:value', 200)
     await nextTick()
+    expect(appStore.settings.zoom).toBe(100)
+    expect(setSettingsMock).not.toHaveBeenCalled()
+    expect(document.body.textContent).toContain('200%')
+    zoomSlider!.vm.$emit('dragend')
+    await nextTick()
     expect(appStore.settings.zoom).toBe(200)
     expect(setSettingsMock).toHaveBeenCalledWith(expect.objectContaining({ zoom: 200 }))
     zoomSlider!.vm.$emit('update:value', 80)
     await nextTick()
+    expect(appStore.settings.zoom).toBe(200)
+    zoomSlider!.vm.$emit('dragend')
+    await nextTick()
     expect(appStore.settings.zoom).toBe(80)
     expect(document.body.textContent).toContain('80%')
+  })
+
+  it('restores each settings section default after confirmation without deleting data', async () => {
+    const store = await mountModal()
+    store.data = seedData(['keep-a', 'keep-b'])
+    await store.updateSettings({ zoom: 160, autoCheck: true, checkInterval: 30, checkScope: 'tag', retryCount: 4, concurrency: 6, backupLimit: 30, recordVisits: false, autoCheckUpdate: false })
+
+    const confirmReset = async () => {
+      await nextTick()
+      await nextTick()
+      const buttons = Array.from(document.body.querySelectorAll('.n-dialog button'))
+        .filter(el => el.textContent?.trim() === '恢复默认')
+      ;(buttons[buttons.length - 1] as HTMLElement).click()
+      await nextTick()
+    }
+
+    await openTab('settings-tab-display')
+    byTestId('btn-reset-display').click()
+    await confirmReset()
+    expect(store.settings.zoom).toBe(100)
+    expect(store.data.sites.map(s => s.id)).toEqual(['keep-a', 'keep-b'])
+
+    await openTab('settings-tab-check')
+    byTestId('btn-reset-check').click()
+    await confirmReset()
+    expect(store.settings).toMatchObject({ autoCheck: false, checkInterval: 0, checkScope: 'all', retryCount: 1, concurrency: 3 })
+    expect(store.data.sites.map(s => s.id)).toEqual(['keep-a', 'keep-b'])
+
+    await openTab('settings-tab-storage')
+    byTestId('btn-reset-storage').click()
+    await confirmReset()
+    expect(store.settings).toMatchObject({ backupLimit: 10, recordVisits: true })
+    expect(store.data.sites.map(s => s.id)).toEqual(['keep-a', 'keep-b'])
+
+    await openTab('settings-tab-about')
+    byTestId('btn-reset-about').click()
+    await confirmReset()
+    expect(store.settings.autoCheckUpdate).toBe(true)
+    expect(store.data.sites.map(s => s.id)).toEqual(['keep-a', 'keep-b'])
+  })
+
+  it('renders the settings framework with a left nav and independent content area', async () => {
+    await mountModal()
+    expect(document.body.querySelector('.settings-shell')).not.toBeNull()
+    expect(document.body.querySelectorAll('.settings-nav .settings-nav-btn')).toHaveLength(5)
+    expect(byTestId('settings-tab-theme').textContent).toContain('外观与主题')
+    expect(byTestId('settings-tab-display').textContent).toContain('界面缩放')
+    await byTestId('settings-tab-display').click()
+    await nextTick()
+    expect(document.body.querySelector('[data-testid="settings-content"] .settings-pane')).not.toBeNull()
   })
 
   it('renders display zoom as n-slider with the current value', async () => {

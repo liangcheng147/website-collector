@@ -53,6 +53,8 @@ export const initialState = () => ({
   location: { dir: '', isFallback: false },
   /** 外观预览（主题/显示模式）：不写入设置文件，关闭或取消时清除。 */
   appearancePreview: null as null | { theme?: Settings['theme']; palette?: string },
+  /** 缩放拖动预览值：不写入设置，释放滑条后才保存。 */
+  zoomPreview: null as number | null,
   /** 最近的系统深色偏好；null 表示尚未开始监听，可按 matchMedia 即时读取。 */
   systemDark: null as boolean | null,
   /** 系统主题监听的引用计数，App 与设置弹窗共享同一监听。 */

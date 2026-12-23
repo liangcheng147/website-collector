@@ -43,7 +43,7 @@ export const settingsActions = actionsFor({
 
     const app = document.querySelector('.app') as HTMLElement | null
     if (!app) return
-    const scale = this.settings.zoom / 100
+    const scale = (this.zoomPreview ?? this.settings.zoom) / 100
     if (scale === 1) {
       app.style.transform = ''
       app.style.transformOrigin = ''
@@ -64,6 +64,16 @@ export const settingsActions = actionsFor({
     }
     if (patch.palette !== undefined) next.palette = normalizePaletteId(patch.palette)
     this.appearancePreview = next
+    this.applyAppearance()
+  },
+  /** 缩放拖动预览：只更新界面，不写入设置文件。 */
+  previewZoom(zoom: number) {
+    this.zoomPreview = Math.min(200, Math.max(80, Math.round(Number(zoom) || 100)))
+    this.applyAppearance()
+  },
+  clearZoomPreview() {
+    if (this.zoomPreview === null) return
+    this.zoomPreview = null
     this.applyAppearance()
   },
   /** 取消未应用的外观预览并恢复先前外观。 */
@@ -131,6 +141,7 @@ export const settingsActions = actionsFor({
     const normalizedPatch = patch.palette !== undefined
       ? { ...patch, palette: normalizePaletteId(patch.palette) }
       : patch
+    if (normalizedPatch.zoom !== undefined) this.zoomPreview = null
     this.settings = { ...this.settings, ...normalizedPatch }
     this.applyAppearance()
     try {

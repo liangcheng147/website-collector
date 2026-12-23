@@ -643,6 +643,7 @@ test.describe('Stage 01 themes', () => {
     await page.locator('[data-testid="settings-tab-theme"]').click()
     await page.click('[data-testid="theme-card-iris"]')
     await page.click('[data-testid="btn-reset-appearance"]')
+    await page.locator('.n-dialog button', { hasText: '恢复默认' }).click()
     await expect(page.locator('html')).toHaveAttribute('data-palette', 'graphite')
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'light')
     await page.click('[data-testid="btn-apply-appearance"]')
@@ -698,6 +699,33 @@ test.describe('Stage 01 themes', () => {
       expect(metrics.scrollWidth).toBeLessThanOrEqual(metrics.viewportWidth)
       await screenshot(page, `viewport-${width}x${height}-iris-light`)
     }
+    await page.setViewportSize({ width: 900, height: 600 })
+    await openSettings(page)
+    await page.locator('[data-testid="settings-tab-check"]').click()
+    const settingsMetrics = await page.evaluate(() => {
+      const modal = document.querySelector('[data-testid="modal-settings"]')!.getBoundingClientRect()
+      const nav = document.querySelector('.settings-nav')!.getBoundingClientRect()
+      const content = document.querySelector('[data-testid="settings-content"]') as HTMLElement
+      content.scrollTop = content.scrollHeight
+      return {
+        modalWidth: modal.width,
+        modalHeight: modal.height,
+        navWidth: nav.width,
+        viewportWidth: window.innerWidth,
+        viewportHeight: window.innerHeight,
+        scrollable: content.scrollHeight > content.clientHeight,
+        scrollTop: content.scrollTop,
+      }
+    })
+    expect(settingsMetrics.modalWidth).toBeLessThanOrEqual(settingsMetrics.viewportWidth * 0.92 + 1)
+    expect(settingsMetrics.modalHeight).toBeLessThanOrEqual(settingsMetrics.viewportHeight * 0.9 + 1)
+    expect(Math.abs(settingsMetrics.navWidth - 160)).toBeLessThanOrEqual(1)
+    expect(settingsMetrics.scrollable).toBe(true)
+    expect(settingsMetrics.scrollTop).toBeGreaterThan(0)
+    await screenshot(page, 'viewport-900x600-settings-scroll')
+    await closeSettingsWithEsc(page)
+
+    await page.setViewportSize({ width: 1200, height: 800 })
     await openSettings(page)
     await expect(page.locator('[data-testid="appearance-pane"]')).toBeVisible()
     await screenshot(page, 'viewport-1200x800-iris-light-settings')
