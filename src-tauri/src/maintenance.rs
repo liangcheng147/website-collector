@@ -98,13 +98,6 @@ pub fn inspect(data_dir: &Path, app_data_dir: &Path) -> Result<IntegrityReport, 
     let mut category_ids = std::collections::HashSet::new();
     let mut max_depth = 0usize;
     collect_categories(&data.categories, &mut category_ids, 0, &mut max_depth);
-    let category_total = category_ids.len();
-    let duplicate_categories = data
-        .categories
-        .iter()
-        .map(|_| 0)
-        .sum::<usize>();
-    let _ = duplicate_categories;
     if max_depth > 12 {
         issues.push(IntegrityIssue {
             code: "category-depth",

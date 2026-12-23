@@ -199,6 +199,7 @@ pub fn read_library(dir: &Path) -> Result<AppData, String> {
 }
 
 // Back up the previous on-disk state once per UTC day, even across restarts.
+#[allow(dead_code)] // 兼容包装：默认目录语义，测试与旧调用使用
 pub fn save_library(dir: &Path, data: &AppData, importing: bool) -> Result<(), String> {
     save_library_in(dir, dir, data, importing)
 }
@@ -556,6 +557,7 @@ fn parse_backup_name(name: &str) -> Option<(i64, u32)> {
 
 /// 在同一时间戳基础上递增序号；即使旧文件已被保留策略删除也不复用序号，
 /// 保证按 (时间, 序号) 排序始终与创建顺序一致。
+#[allow(dead_code)] // 兼容包装：默认自动备份命名
 fn unique_backup_path(dir: &Path) -> PathBuf {
     unique_backup_path_for_head(dir, &format!("{}{}", BACKUP_FILE_PREFIX, backup_stem()))
 }
@@ -647,6 +649,7 @@ fn sort_newest_first(list: &mut [BackupInfo]) {
 }
 
 /// 列出备份目录中的备份，按创建时间倒序；目录不存在返回空数组。
+#[allow(dead_code)] // 兼容包装：默认备份目录
 pub fn list_backups(app_data_dir: &Path) -> Vec<BackupInfo> {
     list_backups_in(app_data_dir, app_data_dir)
 }
@@ -674,6 +677,7 @@ fn prune_old_backups(dir: &Path, settings_dir: &Path) {
 
 /// 手动备份：把当前数据文件原子复制到生效备份目录，并应用自动轮换。
 /// 当前数据文件不存在时报错，避免生成无意义的空备份。
+#[allow(dead_code)] // 兼容包装：默认备份目录
 pub fn create_backup(app_data_dir: &Path) -> Result<BackupInfo, String> {
     create_backup_in(app_data_dir, app_data_dir)
 }
@@ -721,6 +725,7 @@ fn create_backup_with_source_in(
 }
 
 /// 操作前快照并记录来源（导入、恢复、迁移等）。
+#[allow(dead_code)] // 供后续恢复/迁移卡直接调用
 pub fn create_snapshot_with_source_in(
     data_dir: &Path,
     app_data_dir: &Path,
@@ -820,6 +825,7 @@ pub fn delete_backup_in(
 
 /// 恢复备份：先校验目标真实位于生效备份目录内（拒绝 `../` 穿越与目录外绝对路径），
 /// 再把当前数据快照进备份目录，最后用校验通过的备份内容原子覆盖当前数据文件。
+#[allow(dead_code)] // 兼容包装：默认备份目录
 pub fn restore_backup(app_data_dir: &Path, target: &Path) -> Result<AppData, String> {
     restore_backup_in(app_data_dir, app_data_dir, target)
 }
@@ -1834,7 +1840,6 @@ assert_eq!(loaded.sites[0].name, "React");
         let d = tmp_dir("bk_restore_prune");
         save_data(&d, &backup_sample("A")).unwrap();
         for _ in 0..10 { create_auto_backup_in(&d, &d).unwrap(); }
-        let oldest_before = list_backups(&d).last().unwrap().file_name.clone();
         let target = list_backups(&d).last().unwrap().path.clone();
         save_data(&d, &backup_sample("B")).unwrap();
         restore_backup(&d, Path::new(&target)).unwrap();
