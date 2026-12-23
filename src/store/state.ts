@@ -29,7 +29,9 @@ export const initialState = () => ({
   saveError: '',
   saving: false,
   revision: 0,
-  undo: null as null | { kind: 'delete'; ids: string[] } | { kind: 'move'; items: [string, string | null][] } | { kind: 'merge'; sites: Site[]; recycleBin: import('../types').TrashedSite[] },
+  undo: null as null | { kind: 'delete'; ids: string[] } | { kind: 'move'; items: [string, string | null][] } | { kind: 'merge'; sites: Site[]; recycleBin: import('../types').TrashedSite[] } | { kind: 'tag'; items: [string, string[]][] } | { kind: 'star'; items: [string, boolean][] },
+  /** 撤销栈对应的库对象；切换数据目录/恢复备份后失效，避免跨库撤销。 */
+  undoData: null as AppData | null,
   summary: '',
   checkingConnection: false,
   // 旧版单标签快捷筛选，保留用于 checkByScope 的 tag 回退与兼容；filters.tags 非空时以多选为准

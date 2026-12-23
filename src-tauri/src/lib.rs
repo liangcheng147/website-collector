@@ -3,6 +3,7 @@ mod bookmarks_html;
 mod check;
 mod commands;
 mod config;
+mod csv;
 mod data;
 mod favicon;
 mod md;
@@ -45,7 +46,11 @@ pub fn run() {
             commands::load_data,
             commands::save_data,
             commands::preview_import,
+            commands::preview_csv_import,
             commands::export_selected,
+            commands::export_csv_to_file,
+            commands::export_json_data_to_file,
+            commands::export_html_data_to_file,
             commands::get_data_file_path,
             commands::check_site_cmd,
             commands::check_site_once_cmd,

@@ -4,6 +4,7 @@ import { NButton, NCheckbox, NDropdown, NInput, NSelect, useDialog } from 'naive
 import type { DropdownOption } from 'naive-ui'
 import { useAppStore } from '../store/app'
 import { filterCategoryTree } from '../store/tree'
+import { CANCEL_FOCUS_DIALOG } from '../utils/confirm'
 import type { Category } from '../types'
 import ManageCategoryDialog from './ManageCategoryDialog.vue'
 
@@ -210,6 +211,7 @@ function cleanEmpty() {
   const ids = store.emptyCategoryIds
   if (!ids.length) return
   const d = dialog.warning({
+    ...CANCEL_FOCUS_DIALOG,
     title: '清理空分类',
     content: `将删除 ${ids.length} 个自身及所有后代都没有网站的分类。`,
     positiveText: '删除',

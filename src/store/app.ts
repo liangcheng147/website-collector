@@ -357,6 +357,7 @@ export const useAppStore = defineStore('app', {
         : []
       this.revision++
       this.undo = null
+      this.undoData = null
       this.loadError = ''
       this.dataReady = true
       this.saveError = ''

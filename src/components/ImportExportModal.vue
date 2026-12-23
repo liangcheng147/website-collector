@@ -1,13 +1,15 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue'
-import { NAlert, NButton, NCheckbox, NGrid, NGi, NInput, NModal, NRadio, NRadioGroup, NSelect, NSpace, NText } from 'naive-ui'
+import { NAlert, NButton, NCheckbox, NGrid, NGi, NInput, NModal, NRadio, NRadioGroup, NSelect, NSpace, NText, useDialog } from 'naive-ui'
 import { useAppStore } from '../store/app'
 import { collectCategoryIds } from '../store/tree'
 import { planCsvImport } from '../services/importPlan'
+import { CANCEL_FOCUS_DIALOG } from '../utils/confirm'
 import * as api from '../api'
 import type { AppData, Site } from '../types'
 
 const store = useAppStore()
+const dialog = useDialog()
 const props = defineProps<{ initialTab?: 'import' | 'export' }>()
 const emit = defineEmits(['close'])
 const tab = ref<'import' | 'export'>(props.initialTab ?? 'import')
@@ -244,6 +246,21 @@ async function applyCsvImport() {
     () => store.id_gen(),
   )
   if (!plan.added && !plan.updated && !plan.keptBoth) { msg.value = '没有可导入的站点'; return }
+  if (csvStrategy.value === 'incoming' && plan.updated > 0) {
+    dialog.warning({
+      ...CANCEL_FOCUS_DIALOG,
+      title: '确认覆盖导入',
+      content: `将用导入记录覆盖 ${plan.updated} 个已有网站的信息（当前共 ${store.data.sites.length} 条站点）。保存前会自动备份。`,
+      positiveText: '覆盖导入',
+      negativeText: '取消',
+      onPositiveClick: () => { void runCsvImport(plan) },
+    })
+    return
+  }
+  await runCsvImport(plan)
+}
+
+async function runCsvImport(plan: ReturnType<typeof planCsvImport>) {
   importStatus.value = { kind: 'busy', text: '正在备份并写入…' }
   busy.value = true
   store.saving = true
@@ -263,16 +280,9 @@ async function applyCsvImport() {
   } finally { busy.value = false; store.saving = false }
 }
 
-async function applyImport() {
+async function runImport() {
   const result = preview.value
-  if (busy.value || !result || !canUseDisk()) return
-  if (replace.value && !overwriteConfirmed.value) { msg.value = '请先确认覆盖影响'; return }
-  if (revision.value !== store.revision) { msg.value = '收藏已变化，请重新选择文件'; preview.value = null; return }
-  if (result.targetVersion != null && result.targetVersion !== store.data.version) {
-    msg.value = '收藏版本已变化，请重新选择文件'
-    preview.value = null
-    return
-  }
+  if (!result) return
   importStatus.value = { kind: 'busy', text: '正在备份并写入…' }
   busy.value = true
   store.saving = true
@@ -293,6 +303,27 @@ async function applyImport() {
     importStatus.value = { kind: 'error', text: '导入失败，原库未替换：' + e }
     msg.value = importStatus.value.text
   } finally { busy.value = false; store.saving = false }
+}
+
+async function applyImport() {
+  const result = preview.value
+  if (busy.value || !result || !canUseDisk()) return
+  if (replace.value && !overwriteConfirmed.value) { msg.value = '请先确认覆盖影响'; return }
+  if (revision.value !== store.revision) { msg.value = '收藏已变化，请重新选择文件'; preview.value = null; return }
+  if (result.targetVersion != null && result.targetVersion !== store.data.version) {
+    msg.value = '收藏版本已变化，请重新选择文件'
+    preview.value = null
+    return
+  }
+  if (!replace.value) { await runImport(); return }
+  dialog.warning({
+    ...CANCEL_FOCUS_DIALOG,
+    title: '确认覆盖导入',
+    content: `将用导入文件替换当前 ${store.data.sites.length} 条站点和回收站中的 ${store.data.recycleBin.length} 条记录。保存前会自动备份。`,
+    positiveText: '覆盖导入',
+    negativeText: '取消',
+    onPositiveClick: () => { void runImport() },
+  })
 }
 
 async function pickFullJson() {
@@ -318,9 +349,8 @@ async function pickFullJson() {
   } finally { busy.value = false }
 }
 
-async function restoreFullJson() {
+async function runRestoreFullJson() {
   if (busy.value || !jsonPath.value || !jsonPreview.value || !canUseDisk()) return
-  if (!jsonConfirmed.value) { msg.value = '请先确认整库恢复影响'; return }
   if (revision.value !== store.revision) { msg.value = '收藏已变化，请重新选择文件'; return }
   if (jsonPreview.value.targetVersion != null && jsonPreview.value.targetVersion !== store.data.version) {
     msg.value = '收藏版本已变化，请重新选择文件'
@@ -341,6 +371,19 @@ async function restoreFullJson() {
     jsonStatus.value = { kind: 'error', text: '整库恢复失败，原库未替换：' + e }
     msg.value = jsonStatus.value.text
   } finally { busy.value = false; store.saving = false }
+}
+
+function restoreFullJson() {
+  if (busy.value || !jsonPath.value || !jsonPreview.value || !canUseDisk()) return
+  if (!jsonConfirmed.value) { msg.value = '请先确认整库恢复影响'; return }
+  dialog.warning({
+    ...CANCEL_FOCUS_DIALOG,
+    title: '确认恢复整库',
+    content: `将用该 JSON 备份替换当前整库（${store.data.sites.length} 条站点、${store.data.recycleBin.length} 条回收站记录）。`,
+    positiveText: '恢复整库',
+    negativeText: '取消',
+    onPositiveClick: () => { void runRestoreFullJson() },
+  })
 }
 
 const exportSites = computed<Site[]>(() => {

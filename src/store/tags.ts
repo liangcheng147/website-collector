@@ -45,18 +45,37 @@ export const tagsActions = actionsFor({
 
   addTagsToSites(ids: string[], tags: string[]) {
     const set = new Set(ids)
+    const items: [string, string[]][] = []
     this.data.sites.forEach(s => {
-      if (set.has(s.id)) { tags.forEach(t => { if (!s.tags.includes(t)) s.tags.push(t) }) }
+      if (!set.has(s.id)) return
+      const next = [...s.tags]
+      tags.forEach(t => { if (!next.includes(t)) next.push(t) })
+      if (next.length === s.tags.length) return
+      items.push([s.id, [...s.tags]])
+      s.tags = next
     })
+    if (items.length) {
+      this.undo = { kind: 'tag', items }
+      this.undoData = this.data
+      this.flash('标签已更新，按 Ctrl+Z 撤销', 5000)
+    }
     this.refreshTags()
   },
 
   removeTagsFromSites(ids: string[], tags: string[]) {
     const set = new Set(ids)
     const remove = new Set(tags)
+    const items: [string, string[]][] = []
     this.data.sites.forEach(s => {
-      if (set.has(s.id)) s.tags = s.tags.filter(t => !remove.has(t))
+      if (!set.has(s.id) || !s.tags.some(t => remove.has(t))) return
+      items.push([s.id, [...s.tags]])
+      s.tags = s.tags.filter(t => !remove.has(t))
     })
+    if (items.length) {
+      this.undo = { kind: 'tag', items }
+      this.undoData = this.data
+      this.flash('标签已更新，按 Ctrl+Z 撤销', 5000)
+    }
     this.refreshTags()
   },
 
@@ -121,25 +140,20 @@ export const tagsActions = actionsFor({
     const ids = categoryId == null
       ? null
       : new Set(includeChildren ? collectCategoryIds(this.data.categories, categoryId) : [categoryId])
-    this.data.sites.forEach(s => {
-      if (ids == null || (s.categoryId && ids.has(s.categoryId))) {
-        tags.forEach(t => { if (!s.tags.includes(t)) s.tags.push(t) })
-      }
-    })
-    this.refreshTags()
+    const targetIds = this.data.sites
+      .filter(s => ids == null || (s.categoryId && ids.has(s.categoryId)))
+      .map(s => s.id)
+    this.addTagsToSites(targetIds, tags)
   },
 
   removeTagsByScope(categoryId: string | null, tags: string[], includeChildren = true) {
-    const set = new Set(tags)
     const ids = categoryId == null
       ? null
       : new Set(includeChildren ? collectCategoryIds(this.data.categories, categoryId) : [categoryId])
-    this.data.sites.forEach(s => {
-      if (ids == null || (s.categoryId && ids.has(s.categoryId))) {
-        s.tags = s.tags.filter(t => !set.has(t))
-      }
-    })
-    this.refreshTags()
+    const targetIds = this.data.sites
+      .filter(s => ids == null || (s.categoryId && ids.has(s.categoryId)))
+      .map(s => s.id)
+    this.removeTagsFromSites(targetIds, tags)
   },
 
   previewTagScope(categoryId: string | null, tags: string[], mode: 'add' | 'remove', includeChildren: boolean): TagScopePreview {

@@ -75,6 +75,12 @@ test('batch delete selected sites', async ({ page }) => {
 
   // Click delete
   await page.getByRole('button', { name: '删除所选', exact: true }).click()
+  const dialog = page.locator('.n-dialog')
+  await expect(dialog).toBeVisible()
+  await expect(dialog).toContainText('3 个网站')
+  await expect(dialog).toContainText('0 个已加星标')
+  await expect(dialog.getByRole('button', { name: '取消' })).toBeFocused()
+  await dialog.getByRole('button', { name: '移入回收站' }).click()
   await expect(page.getByRole('contentinfo')).toContainText('共 0 个')
 
   // Verify in recycle bin

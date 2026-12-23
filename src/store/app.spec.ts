@@ -120,6 +120,30 @@ describe('app store', () => {
     expect(s.data.sites[0].note).toBe('unique')
   })
 
+  it('undoes tag and star changes while keeping later edits', () => {
+    const s = useAppStore()
+    s.data = baseData
+    s.addTagsToSites(['a'], ['x'])
+    s.data.sites[0].note = 'later'
+    s.undoLast()
+    expect(s.data.sites[0].tags).not.toContain('x')
+    expect(s.data.sites[0].note).toBe('later')
+    s.toggleStar(s.data.sites[0])
+    expect(s.data.sites[0].starred).toBe(true)
+    s.undoLast()
+    expect(!!s.data.sites[0].starred).toBe(false)
+  })
+
+  it('rejects undo after the library was replaced', () => {
+    const s = useAppStore()
+    s.data = baseData
+    s.deleteSites(['a'])
+    s.data = makeData()
+    s.undoLast()
+    expect(s.data.sites).toHaveLength(3)
+    expect(s.flashMsg).toContain('已切换数据')
+  })
+
   it('all view returns all sites', () => {
     const s = useAppStore()
     s.data = baseData

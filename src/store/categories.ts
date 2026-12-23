@@ -310,7 +310,10 @@ export const categoriesActions = actionsFor({
       site.categoryId = categoryId
       site.updatedAt = new Date().toISOString()
     }
+    if (!items.length) return
     this.undo = { kind: 'move', items }
+    this.undoData = this.data
+    this.flash('已移动分类，按 Ctrl+Z 撤销', 5000)
     this.persist()
   },
 })

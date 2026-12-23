@@ -33,6 +33,8 @@ const ManageView = defineAsyncComponent(() => import('./components/ManageView.vu
 import CommandPalette from './components/CommandPalette.vue'
 import type { Category, Site, View } from './types'
 import { checkForUpdate } from './updater'
+import { CANCEL_FOCUS_DIALOG } from './utils/confirm'
+import { useRiskConfirm } from './composables/useRiskConfirm'
 import {
   useSidebarResize,
   SIDEBAR_MIN_WIDTH,
@@ -41,6 +43,7 @@ import {
 
 const store = useAppStore()
 const dialogProvider = ref<DialogProviderInst | null>(null)
+const { requestDelete, requestStar } = useRiskConfirm(dialog)
 useSchedule()
 // 与 store.applyAppearance 读同一个 resolveTheme 与系统偏好，保证 data-theme 与 Naive 主题一致
 const theme = computed(() => resolveTheme(store.appearanceSettings, store.systemDark))
@@ -192,20 +195,13 @@ async function exportSites(sites: Site[]) {
 function confirmOpen(sites: Site[]) {
   if (sites.length <= 1) { void store.openSites(sites); return }
   dialog()?.warning({
+    ...CANCEL_FOCUS_DIALOG,
     title: '批量打开',
     content: `即将在浏览器中打开 ${sites.length} 个网站。`,
     positiveText: '打开',
     negativeText: '取消',
     onPositiveClick: () => { void store.openSites(sites) },
   })
-}
-function toggleStar(sites: Site[]) {
-  const value = !sites.every(s => s.starred)
-  for (const site of sites) {
-    site.starred = value
-    site.updatedAt = new Date().toISOString()
-  }
-  void store.persist()
 }
 function renameCategory(cat: Category) {
   const name = ref(cat.name)
@@ -253,6 +249,7 @@ function moveCategory(cat: Category) {
 }
 function deleteCategory(cat: Category) {
   const d = dialog()?.warning({
+    ...CANCEL_FOCUS_DIALOG,
     title: '删除分类',
     style: { width: 'min(520px, 92%)' },
     content: () => h('div', { class: 'modal-content' }, [
@@ -260,9 +257,9 @@ function deleteCategory(cat: Category) {
         h('div', null, [
           h('p', { class: 'muted' }, `删除「${cat.name}」及其子分类，其中网站如何处理？`),
           h('div', { class: 'actions', style: 'justify-content:flex-start; flex-wrap:wrap' }, [
+            h(NButton, { secondary: true, onClick: () => d?.destroy() }, () => '取消'),
             h(NButton, { onClick: () => { store.deleteCategory(cat.id, 'move-to-uncategorized'); d?.destroy() } }, () => '网站移入未分类'),
             h(NButton, { type: 'error', onClick: () => { store.deleteCategory(cat.id, 'delete-sites'); d?.destroy() } }, () => '连同网站删除'),
-            h(NButton, { secondary: true, onClick: () => d?.destroy() }, () => '取消'),
           ]),
         ]),
         h('div', { class: 'help' }, [
@@ -321,6 +318,7 @@ function mergeTag(name: string) {
 }
 function deleteTag(name: string) {
   dialog()?.error({
+    ...CANCEL_FOCUS_DIALOG,
     title: '删除标签',
     content: `确定删除标签「${name}」？只会移除标签关联，不会删除网站。`,
     positiveText: '删除',
@@ -343,10 +341,11 @@ function exportCategory(cat: Category) {
   if (!ids.length) { store.flash('该分类下没有可导出的网站'); return }
   void exportSites(sitesByIds(ids))
 }
-function restoreRecycle(ids: string[]) {
+function applyRestoreRecycle(ids: string[]) {
   const conflicts = store.restoreSites(ids)
   if (!conflicts.length) return
   dialog()?.warning({
+    ...CANCEL_FOCUS_DIALOG,
     title: '恢复时发现相同网址',
     content: `已恢复 ${ids.length - conflicts.length} 条，另有 ${conflicts.length} 条重复。可合并备注和标签、保留两条，或关闭并留在回收站。`,
     positiveText: '合并备注和标签',
@@ -355,9 +354,21 @@ function restoreRecycle(ids: string[]) {
     onNegativeClick: () => { store.restoreSites(conflicts, 'keep') },
   })
 }
+function restoreRecycle(ids: string[]) {
+  if (!ids.length) return
+  dialog()?.warning({
+    ...CANCEL_FOCUS_DIALOG,
+    title: '恢复站点',
+    content: `确定恢复选中的 ${ids.length} 项？恢复后回到主页，原分类不存在时归入未分类。`,
+    positiveText: '恢复',
+    negativeText: '取消',
+    onPositiveClick: () => { applyRestoreRecycle(ids) },
+  })
+}
 function permanentDelete(ids: string[]) {
   if (!ids.length) return
   dialog()?.error({
+    ...CANCEL_FOCUS_DIALOG,
     title: '彻底删除',
     content: `确定永久删除选中的 ${ids.length} 项？此操作不可恢复。`,
     positiveText: '彻底删除',
@@ -385,7 +396,7 @@ function onContextAction(kind: string, target: MenuTarget) {
     const sites = sitesByIds(target.ids)
     if (!sites.length) return
     if (kind === 'open') confirmOpen(sites)
-    else if (kind === 'star') toggleStar(sites)
+    else if (kind === 'star') requestStar(target.ids)
     else if (kind === 'copy-url') copySites('url', sites)
     else if (kind === 'copy-name') copySites('name', sites)
     else if (kind === 'copy-md') copySites('md', sites)
@@ -395,7 +406,7 @@ function onContextAction(kind: string, target: MenuTarget) {
     else if (kind === 'check') void store.checkSelected(target.ids)
     else if (kind === 'export') void exportSites(sites)
     else if (kind === 'detail') siteDetail.value = sites[0]
-    else if (kind === 'delete') store.deleteSites(target.ids)
+    else if (kind === 'delete') requestDelete(target.ids)
     return
   }
   if (target.kind === 'category') {

@@ -1,4 +1,6 @@
 ﻿// @vitest-environment happy-dom
+import { nextTick, h } from 'vue'
+import { NDialogProvider } from 'naive-ui'
 import { mount, flushPromises } from '@vue/test-utils'
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
@@ -31,7 +33,11 @@ function actionButton(wrapper: ReturnType<typeof mount>, label: string) {
 }
 
 function mountDuplicates() {
-  return mount(ManageDuplicates, { global: { stubs: { teleport: true } } })
+  return mount({
+    setup: () => () => h(NDialogProvider, null, {
+      default: () => h('div', null, [h(ManageDuplicates)]),
+    }),
+  }, { global: { stubs: { teleport: true } } })
 }
 
 describe('ManageDuplicates', () => {
@@ -120,6 +126,11 @@ describe('ManageDuplicates', () => {
     store.data = dupData()
     const w = mountDuplicates()
     await actionButton(w, '推荐合并确定组')!.trigger('click')
+    await nextTick()
+    expect(store.data.sites.map(s => s.id)).toEqual(['1', '2', '3'])
+    const dialogPositive = Array.from((w.element as HTMLElement).querySelectorAll('.n-dialog button'))
+      .find(el => el.textContent?.trim() === '合并') as HTMLElement
+    dialogPositive.click()
     await flushPromises()
     expect(store.data.sites.map(s => s.id)).toEqual(['1', '3'])
     expect(store.trashedSites.map(t => t.site.id)).toEqual(['2'])

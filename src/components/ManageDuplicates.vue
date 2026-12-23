@@ -1,11 +1,14 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { NButton, NInput, NModal, NRadio, NRadioGroup, NSelect, NText } from 'naive-ui'
+import { NButton, NInput, NModal, NRadio, NRadioGroup, NSelect, NText, useDialog } from 'naive-ui'
 import { useAppStore, DUPLICATE_TAG } from '../store/app'
+import { CANCEL_FOCUS_DIALOG } from '../utils/confirm'
 import { formatCheckTime } from '../utils/siteFormat'
 import type { DuplicateGroup, Site, SiteStatus } from '../types'
 
 const store = useAppStore()
+let dialog: ReturnType<typeof useDialog> | null = null
+try { dialog = useDialog() } catch { dialog = null }
 const search = ref('')
 const filter = ref<'all' | 'exact' | 'suspect' | 'ignored'>('all')
 const collapsed = ref<Set<string>>(new Set())
@@ -67,7 +70,20 @@ function toggleIgnore(g: DuplicateGroup) {
   else store.ignoreDuplicateGroup(g.signature)
 }
 async function resolveGroup(g: DuplicateGroup) {
-  await store.resolveDuplicateGroupAsync(g.key, keepId(g))
+  const keepIdValue = keepId(g)
+  const rest = g.sites.filter(s => s.id !== keepIdValue)
+  if (!rest.length) return
+  const run = () => { void store.resolveDuplicateGroupAsync(g.key, keepIdValue) }
+  if (rest.length <= 1 || !dialog) { await run(); return }
+  const starred = rest.filter(s => s.starred).length
+  dialog.warning({
+    ...CANCEL_FOCUS_DIALOG,
+    title: '移入回收站',
+    content: `确定将同组中其余 ${rest.length} 个网站移入回收站？其中 ${starred} 个已加星标。可在回收站恢复，也可按 Ctrl+Z 撤销。`,
+    positiveText: '移入回收站',
+    negativeText: '取消',
+    onPositiveClick: () => { void store.resolveDuplicateGroupAsync(g.key, keepIdValue) },
+  })
 }
 function openMerge(g: DuplicateGroup) {
   const preview = store.previewDuplicateMerge(g.key, keepId(g))
@@ -87,7 +103,20 @@ async function mergeRecommended() {
   const entries = store.duplicateGroups
     .filter(g => g.class === 'exact' && !g.ignored)
     .map(g => ({ key: g.key, keepId: recommendedId(g) }))
-  await store.mergeDuplicateGroups(entries)
+  if (!entries.length) return
+  const run = () => store.mergeDuplicateGroups(entries)
+  if (!dialog) { await run(); return }
+  const affected = store.duplicateGroups
+    .filter(g => g.class === 'exact' && !g.ignored)
+    .reduce((n, g) => n + g.sites.length - 1, 0)
+  dialog.warning({
+    ...CANCEL_FOCUS_DIALOG,
+    title: '批量合并重复项',
+    content: `确定合并 ${entries.length} 个确定重复分组，将 ${affected} 条记录移入回收站？合并会保留标签并集与备注。`,
+    positiveText: '合并',
+    negativeText: '取消',
+    onPositiveClick: () => { void run() },
+  })
 }
 function markExact() {
   const ids = store.duplicateGroups

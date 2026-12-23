@@ -4,6 +4,7 @@ import { Trash2, Undo2, X } from 'lucide-vue-next'
 import { NButton, NCheckbox, useDialog } from 'naive-ui'
 import { useAppStore } from '../store/app'
 import { useSelection } from '../composables/useSelection'
+import { CANCEL_FOCUS_DIALOG } from '../utils/confirm'
 import type { TrashedSite } from '../types'
 const store = useAppStore()
 const dialog = useDialog()
@@ -12,21 +13,33 @@ const list = () => store.trashedSites.map((t: TrashedSite) => t.site.id)
 const sel = useSelection(list)
 const someSelected = computed(() => sel.selected.value.length > 0 && !sel.allSelected.value)
 function restore(ids: string[]) {
-  const conflicts = store.restoreSites(ids)
-  sel.clear()
-  if (!conflicts.length) return
+  if (!ids.length) return
   dialog.warning({
-    title: '恢复时发现相同网址',
-    content: `已恢复 ${ids.length - conflicts.length} 条，另有 ${conflicts.length} 条重复。可合并备注和标签、保留两条，或关闭并留在回收站。`,
-    positiveText: '合并备注和标签', negativeText: '保留两条',
-    onPositiveClick: () => { store.restoreSites(conflicts, 'merge') },
-    onNegativeClick: () => { store.restoreSites(conflicts, 'keep') },
+    ...CANCEL_FOCUS_DIALOG,
+    title: '恢复站点',
+    content: `确定恢复选中的 ${ids.length} 项？恢复后回到主页，原分类不存在时归入未分类。`,
+    positiveText: '恢复',
+    negativeText: '取消',
+    onPositiveClick: () => {
+      const conflicts = store.restoreSites(ids)
+      sel.clear()
+      if (!conflicts.length) return
+      dialog.warning({
+        ...CANCEL_FOCUS_DIALOG,
+        title: '恢复时发现相同网址',
+        content: `已恢复 ${ids.length - conflicts.length} 条，另有 ${conflicts.length} 条重复。可合并备注和标签、保留两条，或关闭并留在回收站。`,
+        positiveText: '合并备注和标签', negativeText: '保留两条',
+        onPositiveClick: () => { store.restoreSites(conflicts, 'merge') },
+        onNegativeClick: () => { store.restoreSites(conflicts, 'keep') },
+      })
+    },
   })
 }
 const selIds = () => [...sel.selected.value]
 function askDelete(ids: string[]) {
   if (!ids.length) return
   dialog.error({
+    ...CANCEL_FOCUS_DIALOG,
     title: '彻底删除',
     content: `确定永久删除选中的 ${ids.length} 项？此操作不可恢复。删除后将从回收站移除，无法再恢复。`,
     positiveText: '彻底删除',
@@ -37,6 +50,7 @@ function askDelete(ids: string[]) {
 function askEmpty() {
   if (!store.trashedSites.length) return
   dialog.error({
+    ...CANCEL_FOCUS_DIALOG,
     title: '清空回收站',
     content: '确定清空整个回收站？所有已删除网站将永久移除。此操作不可恢复。',
     positiveText: '清空',

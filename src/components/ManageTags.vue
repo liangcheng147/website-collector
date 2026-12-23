@@ -4,6 +4,7 @@ import { NButton, NCheckbox, NDropdown, NInput, NSelect, useDialog } from 'naive
 import type { DropdownOption } from 'naive-ui'
 import { useAppStore } from '../store/app'
 import { TAG_COLOR_IDS, TAG_COLOR_LABELS, tagColorClass } from '../utils/tagColors'
+import { CANCEL_FOCUS_DIALOG } from '../utils/confirm'
 import type { TagColorId, TagStat } from '../types'
 import ManageTagDialog from './ManageTagDialog.vue'
 
@@ -82,6 +83,7 @@ function saveEdit() {
   if (newName === oldName) return
   if (store.data.tags.includes(newName)) {
     const d = dialog.warning({
+      ...CANCEL_FOCUS_DIALOG,
       title: '标签重名',
       content: `标签「${newName}」已存在，是否合并到该标签？`,
       positiveText: '合并',
@@ -136,6 +138,7 @@ function cleanUnused() {
   const ids = store.tagStats.filter(t => !t.used).map(t => t.name)
   if (!ids.length) return
   const d = dialog.warning({
+    ...CANCEL_FOCUS_DIALOG,
     title: '清理未使用标签',
     content: `将删除 ${ids.length} 个没有关联网站的标签。`,
     positiveText: '删除',

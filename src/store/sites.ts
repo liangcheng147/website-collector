@@ -9,8 +9,30 @@ function cloneTrashed(t: TrashedSite): TrashedSite { return { site: cloneSite(t.
 
 export const sitesActions = actionsFor({
   toggleStar(site: Site) {
-    site.starred = !site.starred
+    const prev = !!site.starred
+    site.starred = !prev
     site.updatedAt = new Date().toISOString()
+    this.undo = { kind: 'star', items: [[site.id, prev]] }
+    this.undoData = this.data
+    this.flash('星标已更新，按 Ctrl+Z 撤销', 5000)
+    void this.persist()
+  },
+  setStarredSites(ids: string[], starred: boolean) {
+    const set = new Set(ids)
+    const items: [string, boolean][] = []
+    const now = new Date().toISOString()
+    for (const site of this.data.sites) {
+      if (!set.has(site.id)) continue
+      const prev = !!site.starred
+      if (prev === starred) continue
+      items.push([site.id, prev])
+      site.starred = starred
+      site.updatedAt = now
+    }
+    if (!items.length) return
+    this.undo = { kind: 'star', items }
+    this.undoData = this.data
+    this.flash('星标已更新，按 Ctrl+Z 撤销', 5000)
     void this.persist()
   },
   async openSites(sites: Site[]) {
@@ -80,17 +102,19 @@ export const sitesActions = actionsFor({
 
   deleteSites(ids: string[]) {
     const set = new Set(ids)
-    this.undo = { kind: 'delete', ids: [...ids] }
     const now = new Date().toISOString()
+    const removed: Site[] = []
     this.data.sites = this.data.sites.filter(s => {
-      if (set.has(s.id)) { this.data.recycleBin.push({ site: s, deletedAt: now }); return false }
+      if (set.has(s.id)) { removed.push(s); this.data.recycleBin.push({ site: s, deletedAt: now }); return false }
       return true
     })
+    if (!removed.length) return
+    this.undo = { kind: 'delete', ids: removed.map(s => s.id) }
+    this.undoData = this.data
+    this.flash('已移入回收站，按 Ctrl+Z 撤销', 5000)
     // 同步裁剪选择状态：否则批量栏会残留已删 id，后续移动/标签/拖拽会作用于不存在的站点。
-    if (set.size) {
-      this.selectedIds = this.selectedIds.filter(id => !set.has(id))
-      if (this.lastSelectedId && set.has(this.lastSelectedId)) this.lastSelectedId = null
-    }
+    this.selectedIds = this.selectedIds.filter(id => !set.has(id))
+    if (this.lastSelectedId && set.has(this.lastSelectedId)) this.lastSelectedId = null
     void this.refreshTags()
   },
 
@@ -115,6 +139,7 @@ export const sitesActions = actionsFor({
     const now = new Date().toISOString()
     for (const s of rest) this.data.recycleBin.push({ site: s, deletedAt: now })
     this.undo = { kind: 'merge', sites: snapshotSites, recycleBin: snapshotRecycle }
+    this.undoData = this.data
     await this.refreshTags()
   },
 
@@ -168,6 +193,7 @@ export const sitesActions = actionsFor({
     const now = new Date().toISOString()
     for (const s of rest) this.data.recycleBin.push({ site: s, deletedAt: now })
     this.undo = { kind: 'merge', sites: snapshotSites, recycleBin: snapshotRecycle }
+    this.undoData = this.data
     await this.refreshTags()
   },
 
@@ -195,6 +221,7 @@ export const sitesActions = actionsFor({
       for (const s of rest) this.data.recycleBin.push({ site: s, deletedAt: now })
     }
     this.undo = { kind: 'merge', sites: [...snapshotMap.values()], recycleBin: snapshotRecycle }
+    this.undoData = this.data
     await this.refreshTags()
   },
 

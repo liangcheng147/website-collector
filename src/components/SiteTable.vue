@@ -12,9 +12,11 @@ import { TABLE_COLUMNS } from '../composables/tableColumns'
 import { useContextMenuStore } from '../store/contextMenu'
 import { simplifyUrl, formatCheckTime, formatCheckTitle, statusReason } from '../utils/siteFormat'
 import { tagColorClass } from '../utils/tagColors'
+import { useRiskConfirm } from '../composables/useRiskConfirm'
 
 const store = useAppStore()
 const menuStore = useContextMenuStore()
+const { requestDelete, requestStar } = useRiskConfirm()
 const emit = defineEmits(['edit', 'check-site', 'move', 'tag', 'cleanup', 'import'])
 const statusLabels = { ok:'正常', error:'页面异常', restricted:'访问受限', dead:'失效', unknown:'待检测', suspect:'疑似失效' }
 const columns = TABLE_COLUMNS
@@ -37,11 +39,9 @@ const extra = [
   { label:'移除标签', key:'remove' }, { label:'切换星标', key:'star' },
 ]
 function removeTags() {
-  for (const site of selectedSites.value) {
-    site.tags = site.tags.filter(t => !removing.value.includes(t))
-    site.updatedAt = new Date().toISOString()
-  }
-  void store.refreshTags()
+  const ids = selectedSites.value.map(s => s.id)
+  if (ids.length && removing.value.length) store.removeTagsFromSites(ids, removing.value)
+  removing.value = []
   removeOpen.value = false
 }
 async function copy(kind: string) {
@@ -58,15 +58,20 @@ function open(sites: Site[]) {
   else void store.openSites(sites)
 }
 function onKey(e: KeyboardEvent) {
-  if (e.defaultPrevented || e.isComposing || document.querySelector('.n-modal,.n-dialog,.n-popover') ||
-      (e.target as HTMLElement)?.closest?.('input,textarea,select,button,[contenteditable=true]')) return
+  if (e.defaultPrevented || e.isComposing) return
+  const target = e.target as HTMLElement | null
+  const editable = !!target?.closest?.('input,textarea,select,[contenteditable=true]')
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z' && !editable) {
+    e.preventDefault(); store.undoLast(); return
+  }
+  if (document.querySelector('.n-modal,.n-dialog,.n-popover') || editable ||
+      target?.closest?.('button')) return
   if (e.ctrlKey || e.metaKey) {
     if (e.key.toLowerCase() === 'a') { e.preventDefault(); store.selectAllVisible() }
     if (e.key.toLowerCase() === 'c' && selected.value.size) { e.preventDefault(); void copy('copy') }
-    if (e.key.toLowerCase() === 'z') { e.preventDefault(); store.undoLast() }
     return
   }
-  if (e.key === 'Delete') { e.preventDefault(); store.deleteSelectedToRecycle() }
+  if (e.key === 'Delete') { e.preventDefault(); requestDelete([...store.selectedIds], () => store.clearSelection()) }
   if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
     e.preventDefault()
     store.selectRelative(e.key === 'ArrowDown' ? 'down' : 'up')
@@ -109,14 +114,11 @@ async function onAction(kind: string) {
   else if (kind === 'move') emit('move', ids)
   else if (kind === 'tag') emit('tag', ids)
   else if (kind === 'edit') emit('edit', sites[0])
-  else if (kind === 'delete') store.deleteSites(ids)
+  else if (kind === 'delete') requestDelete(ids)
   else if (kind === 'open') open(sites)
   else if (kind === 'detail') detail.value = sites[0]
-  else if (kind === 'star') {
-    const value = !sites.every(s => s.starred)
-    for (const site of sites) { site.starred = value; site.updatedAt = new Date().toISOString() }
-    void store.persist()
-  } else if (kind === 'remove') { removing.value = []; removeOpen.value = true }
+  else if (kind === 'star') requestStar(ids)
+  else if (kind === 'remove') { removing.value = []; removeOpen.value = true }
   else if (kind === 'export') {
     try {
       const { save } = await import('@tauri-apps/plugin-dialog')
@@ -201,7 +203,7 @@ function onRowDragOver(e: DragEvent) {
           <n-button size="small" @click="emit('move', [...store.selectedIds])">移动分类…</n-button>
           <n-button size="small" @click="emit('tag', [...store.selectedIds])">添加标签…</n-button>
           <n-dropdown trigger="click" :options="extra" @select="onAction"><n-button size="small">更多操作</n-button></n-dropdown>
-          <n-button size="small" type="error" @click="store.deleteSites([...store.selectedIds])">删除所选</n-button>
+          <n-button size="small" type="error" @click="requestDelete([...store.selectedIds])">删除所选</n-button>
         </template>
       </template>
       <n-button
@@ -301,12 +303,12 @@ function onRowDragOver(e: DragEvent) {
         <tr v-if="end < store.filteredSites.length" aria-hidden="true"><td class="spacer" :colspan="visible.length+2" :style="{height:(store.filteredSites.length-end)*rowHeight+'px'}" /></tr>
       </tbody>
     </table>
-    <n-modal :show="!!opening.length" preset="dialog" title="批量打开" positive-text="打开" negative-text="取消"
+    <n-modal v-model:show="removeOpen" preset="dialog" title="移除选中网站的标签" positive-text="移除" negative-text="取消" :close-focusable="false" @positive-click="removeTags">
+      <n-select v-model:value="removing" multiple :options="removableTags.map(t => ({label:t,value:t}))" />
+    </n-modal>
+    <n-modal :show="!!opening.length" preset="dialog" title="批量打开" positive-text="打开" negative-text="取消" :close-focusable="false"
       @positive-click="store.openSites(opening); opening = []" @update:show="opening = []">
       即将在浏览器中打开 {{ opening.length }} 个网站。
-    </n-modal>
-    <n-modal v-model:show="removeOpen" preset="dialog" title="移除选中网站的标签" positive-text="移除" negative-text="取消" @positive-click="removeTags">
-      <n-select v-model:value="removing" multiple :options="removableTags.map(t => ({label:t,value:t}))" />
     </n-modal>
     <n-modal :show="!!detail" preset="dialog" title="网站信息" @update:show="detail = undefined">
       <div v-if="detail" class="details">

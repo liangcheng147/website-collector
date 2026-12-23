@@ -1,7 +1,8 @@
 // @vitest-environment happy-dom
 import { describe, it, expect, beforeEach, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
-import { nextTick } from 'vue'
+import { nextTick, h } from 'vue'
+import { NDialogProvider } from 'naive-ui'
 import { mount, flushPromises } from '@vue/test-utils'
 import { useAppStore } from '../store/app'
 import ImportExportModal from './ImportExportModal.vue'
@@ -67,10 +68,10 @@ describe('ImportExportModal', () => {
     exportHtmlMock.mockReset().mockResolvedValue(undefined)
   })
 
-  async function mountModal() {
+  async function mountModal(props?: { initialTab?: 'import' | 'export' }) {
     const store = useAppStore()
     store.data = { version: 1, categories: [], sites: [], recycleBin: [], tags: [], tagColors: {}, ignoredDuplicateKeys: [] }
-    const w = mount(ImportExportModal)
+    const w = mount({ setup: () => () => h(NDialogProvider, null, { default: () => h(ImportExportModal, props) }) })
     await nextTick()
     await nextTick()
     return w
@@ -127,10 +128,7 @@ describe('ImportExportModal', () => {
   })
 
   it('opens directly on the export tab', async () => {
-    const store = useAppStore()
-    store.data = { version: 1, categories: [], sites: [], recycleBin: [], tags: [], tagColors: {}, ignoredDuplicateKeys: [] }
-    mount(ImportExportModal, { props: { initialTab: 'export' } })
-    await nextTick()
+    await mountModal({ initialTab: 'export' })
     expect(actionButton('导出 MD')).toBeDefined()
     expect(document.body.querySelector('[data-testid="import-drop-zone"]')).toBeNull()
   })
@@ -303,10 +301,58 @@ describe('ImportExportModal', () => {
     ;(document.body.querySelector('[data-testid="json-restore-confirm"]') as HTMLElement).click()
     await nextTick()
     actionButton('恢复整库')!.click()
+    await nextTick()
+    expect(importJsonMock).not.toHaveBeenCalled()
+    const dialogNegative = Array.from(document.body.querySelectorAll('.n-dialog button'))
+      .find(el => el.textContent?.trim() === '取消') as HTMLElement
+    expect(dialogNegative).toBeDefined()
+    dialogNegative.click()
+    await nextTick()
+    expect(importJsonMock).not.toHaveBeenCalled()
+    actionButton('恢复整库')!.click()
+    await nextTick()
+    const dialogPositive = Array.from(document.body.querySelectorAll('.n-dialog button'))
+      .find(el => el.textContent?.trim() === '恢复整库') as HTMLElement
+    dialogPositive.click()
     await flushPromises()
     expect(importJsonMock).toHaveBeenCalledWith('C:/backup.json')
     expect(store.data.sites).toHaveLength(1)
     expect(store.data.sites[0].name).toBe('A')
+  })
+
+  it('requires a cancel-focused confirmation before overwrite import', async () => {
+    previewImportMock.mockResolvedValue({
+      data: { version: 1, categories: [], sites: [], recycleBin: [], tags: [], tagColors: {}, ignoredDuplicateKeys: [] },
+      added: 1, conflicts: 0, duplicates: 0, invalid: 0, source: 'md', targetVersion: 1,
+      rows: [{ id: 'm1', source: 'md', sourceLine: 1, name: 'A', url: 'https://a.dev', category: '', tags: [], note: '', starred: false, valid: true, duplicate: false, conflict: false, error: null }],
+    })
+    openMock.mockResolvedValue('C:/test.md')
+    const store = useAppStore()
+    await mountModal()
+    const overwriteRadio = document.body.querySelectorAll<HTMLElement>('.n-radio')[1]
+    overwriteRadio.click()
+    await nextTick()
+    actionButton('导入 MD')!.click()
+    await flushPromises()
+    ;(document.body.querySelector('[data-testid="overwrite-confirm"]') as HTMLElement).click()
+    await nextTick()
+    actionButton('确认覆盖')!.click()
+    await nextTick()
+    expect(saveDataMock).not.toHaveBeenCalled()
+    const negative = Array.from(document.body.querySelectorAll('.n-dialog button'))
+      .find(el => el.textContent?.trim() === '取消') as HTMLElement
+    expect(negative).toBeDefined()
+    negative.click()
+    await nextTick()
+    expect(saveDataMock).not.toHaveBeenCalled()
+    actionButton('确认覆盖')!.click()
+    await nextTick()
+    const positive = Array.from(document.body.querySelectorAll('.n-dialog button'))
+      .find(el => el.textContent?.trim() === '覆盖导入') as HTMLElement
+    positive.click()
+    await flushPromises()
+    expect(saveDataMock).toHaveBeenCalledTimes(1)
+    expect(store.data).toBeDefined()
   })
 
   it('does not overwrite when JSON preview fails', async () => {

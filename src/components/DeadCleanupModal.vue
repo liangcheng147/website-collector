@@ -4,6 +4,7 @@ import { AlertTriangle, RefreshCw, Trash2 } from 'lucide-vue-next'
 import { NButton, NCheckbox, NModal, NText, useDialog } from 'naive-ui'
 import { useAppStore } from '../store/app'
 import * as api from '../api'
+import { CANCEL_FOCUS_DIALOG } from '../utils/confirm'
 import type { Site } from '../types'
 
 const store = useAppStore()
@@ -51,9 +52,11 @@ async function askTrash() {
   if (!ids.length) return
   try { await api.createBackup() }
   catch (e) { store.flash('备份失败，已取消清理：' + e); return }
+  const starred = store.data.sites.filter(s => ids.includes(s.id) && s.starred).length
   dialog.warning({
+    ...CANCEL_FOCUS_DIALOG,
     title: '移入回收站',
-    content: `确定把选中的 ${ids.length} 个失效站点移入回收站？可在回收站中恢复。`,
+    content: `确定把选中的 ${ids.length} 个失效站点移入回收站？其中 ${starred} 个已加星标。可在回收站中恢复，也可按 Ctrl+Z 撤销。`,
     positiveText: '移入回收站',
     negativeText: '取消',
     onPositiveClick: () => {

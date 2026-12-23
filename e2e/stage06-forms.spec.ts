@@ -100,6 +100,7 @@ test('恢复回收站站点需确认', async ({ page }) => {
   await page.getByRole('complementary').getByText('回收站').click()
   await page.getByRole('button', { name: '恢复', exact: true }).first().click()
   await expect(page.locator('.n-dialog')).toBeVisible()
+  await expect(page.locator('.n-dialog').getByRole('button', { name: '取消', exact: true })).toBeFocused()
   await page.locator('.n-dialog').getByRole('button', { name: '恢复', exact: true }).click()
   await expect(page.getByText('回收站为空')).toBeVisible()
 })
@@ -111,6 +112,75 @@ test('删除后可按 Ctrl+Z 撤销', async ({ page }) => {
   await expect(page.getByRole('contentinfo')).toContainText('共 2 个')
   await page.keyboard.press('Control+z')
   await expect(page.getByRole('contentinfo')).toContainText('共 3 个')
+})
+
+test('批量删除工具栏、快捷键、菜单统一确认并支持撤销', async ({ page }) => {
+  await bootStage06(page)
+  const rows = page.locator('.site-table tbody tr')
+  await rows.nth(0).locator('button[title="添加星标"]').click()
+  await expect(rows.nth(0).locator('button[title="取消星标"]')).toBeVisible()
+  await rows.nth(0).locator('.n-checkbox').click()
+  await rows.nth(1).locator('.n-checkbox').click()
+  await expect(page.getByText('已选 2 项').first()).toBeVisible()
+
+  // 工具栏入口
+  await page.getByRole('button', { name: '删除所选', exact: true }).click()
+  let dialog = page.locator('.n-dialog')
+  await expect(dialog).toContainText('2 个网站')
+  await expect(dialog).toContainText('1 个已加星标')
+  await expect(dialog.getByRole('button', { name: '取消', exact: true })).toBeFocused()
+  await dialog.getByRole('button', { name: '取消', exact: true }).click()
+  await expect(dialog).toBeHidden()
+  await page.evaluate(() => (document.activeElement as HTMLElement | null)?.blur())
+
+  // Delete 快捷键入口
+  await page.keyboard.press('Delete')
+  dialog = page.locator('.n-dialog')
+  await expect(dialog).toContainText('2 个网站')
+  await expect(dialog.getByRole('button', { name: '取消', exact: true })).toBeFocused()
+  await dialog.getByRole('button', { name: '取消', exact: true }).click()
+  await expect(dialog).toBeHidden()
+
+  // 行尾菜单入口
+  await rows.nth(0).locator('.row-more').click()
+  await page.locator('.context-menu [role="menuitem"]').filter({ hasText: '删除' }).click()
+  dialog = page.locator('.n-dialog')
+  await expect(dialog).toContainText('2 个网站')
+  await expect(dialog).toContainText('1 个已加星标')
+  await expect(dialog.getByRole('button', { name: '取消', exact: true })).toBeFocused()
+  await dialog.getByRole('button', { name: '移入回收站', exact: true }).click()
+  await expect(page.getByRole('contentinfo')).toContainText('共 1 个')
+  await expect(page.getByText(/Ctrl\+Z/).first()).toBeVisible()
+  await page.keyboard.press('Control+z')
+  await expect(page.getByRole('contentinfo')).toContainText('共 3 个')
+})
+
+test('清空回收站、彻底删除与清除访问历史默认焦点在取消', async ({ page }) => {
+  await bootStage06(page)
+  await page.locator('.site-table tbody tr').first().click({ button: 'right' })
+  await page.locator('.context-menu [role="menuitem"]').filter({ hasText: '删除' }).click()
+  await page.getByRole('complementary').getByText('回收站').click()
+
+  await page.getByRole('button', { name: '彻底删除', exact: true }).first().click()
+  let dialog = page.locator('.n-dialog')
+  await expect(dialog.getByRole('button', { name: '取消', exact: true })).toBeFocused()
+  await dialog.getByRole('button', { name: '取消', exact: true }).click()
+  await expect(dialog).toBeHidden()
+
+  await page.getByRole('button', { name: '清空回收站', exact: true }).click()
+  dialog = page.locator('.n-dialog')
+  await expect(dialog.getByRole('button', { name: '取消', exact: true })).toBeFocused()
+  await dialog.getByRole('button', { name: '取消', exact: true }).click()
+  await expect(dialog).toBeHidden()
+
+  await page.locator('[data-testid="btn-settings"]').click()
+  await expect(page.locator('[data-testid="modal-settings"]')).toBeVisible()
+  await page.locator('[data-testid="modal-settings"]').getByText('数据存储', { exact: true }).click()
+  await page.getByRole('button', { name: '清除访问记录', exact: true }).click()
+  dialog = page.locator('.n-dialog')
+  await expect(dialog.getByRole('button', { name: '取消', exact: true })).toBeFocused()
+  await dialog.getByRole('button', { name: '取消', exact: true }).click()
+  await expect(dialog).toBeHidden()
 })
 
 test('add modal fits 900x600 and 1200x800', async ({ page }) => {

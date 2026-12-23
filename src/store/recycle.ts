@@ -39,8 +39,15 @@ export const recycleActions = actionsFor({
 
   undoLast() {
     const action = this.undo
-    this.undo = null
     if (!action) return
+    if (this.undoData !== this.data) {
+      this.undo = null
+      this.undoData = null
+      this.flash('已切换数据，无法撤销')
+      return
+    }
+    this.undo = null
+    this.undoData = null
     if (action.kind === 'delete') {
       if (this.restoreSites(action.ids).length) this.flash('重复项保留在回收站')
     } else if (action.kind === 'merge') {
@@ -49,6 +56,20 @@ export const recycleActions = actionsFor({
       this.data.sites.push(...action.sites.map(cloneSite))
       this.data.recycleBin = action.recycleBin.map(cloneTrashed)
       void this.refreshTags()
+    } else if (action.kind === 'tag') {
+      const old = new Map(action.items)
+      for (const s of this.data.sites) {
+        const tags = old.get(s.id)
+        if (tags) s.tags = [...tags]
+      }
+      void this.refreshTags()
+    } else if (action.kind === 'star') {
+      const old = new Map(action.items)
+      for (const s of this.data.sites) {
+        const starred = old.get(s.id)
+        if (starred !== undefined) s.starred = starred
+      }
+      void this.persist()
     } else {
       const categories = new Set(collectAllIds(this.data.categories))
       const old = new Map(action.items)

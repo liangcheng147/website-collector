@@ -11,6 +11,7 @@ import * as api from '../api'
 import * as updater from '../updater'
 import { PALETTES, resolveTheme, type Palette } from '../theme'
 import { useAppStore } from '../store/app'
+import { CANCEL_FOCUS_DIALOG } from '../utils/confirm'
 import type { BackupInfo, CheckScope, Settings } from '../types'
 const emit = defineEmits(['close'])
 const store = useAppStore()
@@ -201,6 +202,7 @@ async function copyDiagnostics() {
 const MAX_LOCAL_BACKUPS = computed(() => store.settings.backupLimit ?? 10)
 function clearVisits() {
   dialog.warning({
+    ...CANCEL_FOCUS_DIALOG,
     title: '清除访问记录',
     content: '将清除所有站点的访问次数和最近访问时间。已有备份不受影响。',
     positiveText: '清除', negativeText: '取消', onPositiveClick: () => store.clearHistory(),
@@ -249,6 +251,7 @@ function askRestore(b: BackupInfo) {
   restoreBusy.value = true
   restoringPath.value = ''
   dialog.warning({
+    ...CANCEL_FOCUS_DIALOG,
     title: '恢复备份',
     content: `确定用 ${b.fileName}（${formatBackupTime(b.createdAt)}）覆盖当前数据？恢复前会自动为当前数据创建一份快照。`,
     positiveText: '恢复',

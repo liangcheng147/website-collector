@@ -37,6 +37,8 @@ export async function mockStage06(page: Page) {
           case 'export_csv_to_file': w.__exportCsv.push({ path: args.path, count: args.sites.length }); return undefined
           case 'get_settings': return { theme: 'system', palette: 'graphite', zoom: 100, sidebarCollapsed: [], collapsedCategories: [], autoCheckUpdate: false, autoFetchFavicon: false, autoCheck: false, checkInterval: 0, checkScope: 'all', retryCount: 0, concurrency: 1, staleOnly: false, recordVisits: true, backupLimit: 10 }
           case 'get_data_location': return { dir: 'fixture', isFallback: false }
+          case 'get_data_file_path': return 'fixture/data.json'
+          case 'list_backups': return []
           case 'is_maximized': return false
           case 'check_connectivity_cmd': return true
           case 'check_site_once_cmd': return { status: 'ok', usedUrl: args.url, responseMs: 50 }
