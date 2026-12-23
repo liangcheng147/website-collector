@@ -85,7 +85,7 @@ function created(id: string) {
           @click="choose(c.id)"
           @dblclick="choose(c.id); confirm()"
         >{{ categoryPaths.get(c.id) ?? c.name }}</button>
-        <div v-if="!filtered.length" class="muted empty">没有匹配的分类</div>
+        <div v-if="!filtered.length" class="muted empty-hint">没有匹配的分类</div>
       </div>
       <n-button size="small" data-testid="pick-category-new" @click="showAdd = true">+ 新建分类</n-button>
       <n-text depth="3">双击分类可直接确认；移动后可在主页按 Ctrl+Z 撤销。</n-text>
@@ -108,6 +108,6 @@ function created(id: string) {
 .pick-row:last-child { border-bottom: none; }
 .pick-row:hover { background: var(--hover); }
 .pick-row.active { background: var(--primary-t); color: var(--primary); font-weight: 600; }
-.empty { padding: 12px; text-align: center; }
+.empty-hint { padding: 12px; text-align: center; }
 .muted { font-size: 12px; color: var(--text-2); }
 </style>

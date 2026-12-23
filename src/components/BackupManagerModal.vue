@@ -249,7 +249,7 @@ async function reveal(b: BackupInfo) {
             </td>
           </tr>
           <tr v-if="!filtered.length">
-            <td colspan="7" class="empty" data-testid="bm-empty">暂无匹配的备份</td>
+            <td colspan="7" class="empty-cell" data-testid="bm-empty">暂无匹配的备份</td>
           </tr>
         </tbody>
       </table>
@@ -302,7 +302,7 @@ table { width: 100%; border-collapse: collapse; font-size: 12px; }
 th, td { padding: 6px 8px; border-bottom: 1px solid var(--border); text-align: left; white-space: nowrap; }
 td input { width: 140px; height: 26px; padding: 0 6px; border: 1px solid var(--border); border-radius: var(--radius-control); background: var(--card-bg); color: var(--text); font: inherit; }
 .row-actions { display: flex; gap: 4px; }
-.empty { text-align: center; color: var(--text-2); }
+.empty-cell { text-align: center; color: var(--text-2); height: auto; padding: 28px 12px; overflow: visible; white-space: normal; border-bottom: none; }
 .preview { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 8px 10px; border: 1px solid var(--border); border-radius: var(--radius-md); font-size: 12px; color: var(--text-2); }
 .restore-preview { display: flex; flex-direction: column; gap: 8px; padding: 10px; border: 1px solid var(--status-warning, var(--border)); border-radius: var(--radius-md); font-size: 12px; }
 .restore-counts { display: flex; flex-direction: column; gap: 2px; color: var(--text-2); }

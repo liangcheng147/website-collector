@@ -298,7 +298,7 @@ function cleanEmpty() {
               </n-dropdown>
             </td>
           </tr>
-          <tr v-if="!filteredRows.length"><td colspan="6" class="empty">没有匹配的分类</td></tr>
+          <tr v-if="!filteredRows.length"><td colspan="6" class="empty-cell">没有匹配的分类</td></tr>
         </tbody>
       </table>
     </div>

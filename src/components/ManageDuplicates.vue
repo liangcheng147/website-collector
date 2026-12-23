@@ -148,7 +148,7 @@ function markExact() {
       <span class="manage-summary">{{ summary }}</span>
     </div>
     <div class="manage-table-wrap">
-      <div v-if="!groups.length" class="empty">
+      <div v-if="!groups.length" class="dup-empty">
         <EmptyState :icon="CopyCheck" title="暂无重复链接" hint="系统按规范化网址与疑似规则自动分组，可重新扫描">
           <n-button size="small" data-testid="dup-rescan" @click="rescan">重新扫描</n-button>
         </EmptyState>

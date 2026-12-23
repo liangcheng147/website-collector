@@ -349,11 +349,6 @@ html.win-maximized .app { border-radius:0; }
 .batchbar { display:flex; align-items:center; gap:10px; padding:8px 12px; background:var(--panel); border-bottom:1px solid var(--border); animation:rowIn .18s var(--ease) both; }
 .batchbar b { color:var(--primary); }
 .sticky-bar { position: sticky; top: 0; left: 0; z-index: 5; background: var(--bg); }
-.empty {
-  display:flex; flex-direction:column; align-items:center; gap:6px; padding:40px 28px; color:var(--text-2);
-  border:1px dashed var(--border-2); border-radius:var(--radius-lg); margin-top:12px; background:var(--side);
-}
-.empty::before { content:""; width:38px; height:38px; border-radius:11px; background:var(--primary-t); margin-bottom:4px; box-shadow:inset 0 0 0 1px color-mix(in srgb, var(--primary) 10%, transparent); }
 .empty-state {
   display:flex; flex-direction:column; align-items:center; gap:6px; padding:40px 28px; color:var(--text-2);
   border:1px dashed var(--border-2); border-radius:var(--radius-lg); margin-top:12px; background:var(--side);
@@ -361,6 +356,13 @@ html.win-maximized .app { border-radius:0; }
 .empty-state .empty-icon { color:var(--primary); opacity:.8; margin-bottom:6px; }
 .empty-state b { color:var(--text); font-weight:600; }
 .empty-state .hint { font-size:12px; }
+/* 表格空行：只负责居中与留白，不带占位容器/虚线/固定行高 */
+.manage-table td.empty-cell {
+  height: auto; padding: 28px 12px; text-align: center; color: var(--text-2);
+  overflow: visible; white-space: normal; border-bottom: none;
+}
+/* 弹窗内简单空提示：不使用占位容器样式 */
+.empty-hint { padding: 12px; text-align: center; color: var(--text-2); }
 
 /* n-modal 默认插槽内统一包一层 .modal-content，承接旧 .modal 的内容布局规则 */
 .modal-content label { display:block; margin:14px 0 5px; font-size:12px; color:var(--text-2); font-weight:600; }
@@ -620,7 +622,6 @@ html[data-motion='light'] .site-table tr { transition:background .1s var(--ease)
 .manage-table .chev { border: none; background: transparent; color: var(--text-2); cursor: pointer; }
 .manage-table .count-link { border: none; background: transparent; color: var(--primary); cursor: pointer; font-variant-numeric: tabular-nums; }
 .manage-table .count-link:hover { text-decoration: underline; }
-.manage-table .empty { padding: 28px 12px; text-align: center; color: var(--text-2); }
 /* 健康空态：跨七列单元格，取消固定行高/裁剪/重复虚线与背景，由内部 EmptyState 统一呈现 */
 .manage-table td.health-empty-cell {
   height: auto; padding: 0; overflow: visible; white-space: normal;

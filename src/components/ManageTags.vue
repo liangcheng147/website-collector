@@ -221,7 +221,7 @@ function cleanUnused() {
               </n-dropdown>
             </td>
           </tr>
-          <tr v-if="!rows.length"><td colspan="6" class="empty">没有匹配的标签</td></tr>
+          <tr v-if="!rows.length"><td colspan="6" class="empty-cell">没有匹配的标签</td></tr>
         </tbody>
       </table>
     </div>

@@ -75,7 +75,7 @@ onBeforeUnmount(() => {
 <template>
   <div class="manage">
     <div class="manage-bar">
-      <n-button secondary size="small" @click="emit('back')"><ArrowLeft :size="14" /> 返回主页面</n-button>
+      <n-button secondary size="small" data-testid="manage-back" @click="emit('back')"><ArrowLeft :size="14" /> 返回主页面</n-button>
       <span class="manage-title">管理</span>
       <div class="manage-tabs" role="tablist" aria-label="管理分区">
         <button
