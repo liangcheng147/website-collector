@@ -2,7 +2,7 @@
 import { computed, onMounted, ref } from 'vue'
 import * as api from '../api'
 import { useAppStore } from '../store/app'
-import type { BackupInfo, RestorePreview } from '../types'
+import type { AppData, BackupInfo, RestorePreview } from '../types'
 
 const emit = defineEmits<{ close: [] }>()
 const store = useAppStore()
@@ -111,14 +111,17 @@ async function applyRestore(mode: 'full' | 'missing') {
   )) return
   try {
     busy.value = true
+    let restored: AppData
     if (mode === 'full') {
-      await api.restoreBackup(target.path)
+      restored = await api.restoreBackup(target.path)
     } else {
-      await api.restoreMissingFromBackup(target.path)
+      restored = await api.restoreMissingFromBackup(target.path)
     }
+    // 用命令返回的数据整体替换，并自增库代次/清空旧指纹
+    store.replaceDataFromBackup(restored)
     restorePreview.value = null
     restoreTarget.value = null
-    await store.init()
+    await store.refreshLocation()
     await store.refreshLocation()
     await refresh()
     error.value = mode === 'full' ? '已完整恢复 ' + target.fileName : '已找回缺失项'

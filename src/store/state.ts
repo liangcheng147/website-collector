@@ -77,6 +77,8 @@ export const initialState = () => ({
   toasts: [] as import('../types').Toast[],
   /** 数据文件指纹；写入前校验，拒绝其他窗口/切库后的过期保存。 */
   libraryStamp: null as import('../types').DataStamp | null,
+  /** 库代次：每次整体替换数据自增，用于拒绝旧库的迟到写入回执。 */
+  libraryId: 0,
   sortKey: null as 'name' | 'url' | 'status' | 'category' | 'note' | 'lastCheck' | null,
   sortDir: 'asc' as 'asc' | 'desc',
 })

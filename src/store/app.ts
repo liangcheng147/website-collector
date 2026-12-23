@@ -358,6 +358,7 @@ export const useAppStore = defineStore('app', {
       if (dataResult.status === 'fulfilled') {
         if (dataResult.value) {
           this.data = dataResult.value
+          this.libraryId++
           // 换库/重载后旧图标缓存可能指向已删除文件，丢弃并重新按需读取
           clearFaviconCache()
           this.data.ignoredDuplicateKeys = Array.isArray(this.data.ignoredDuplicateKeys)
@@ -411,11 +412,15 @@ export const useAppStore = defineStore('app', {
      * - 视图指向已删除的分类/标签时回退「全部」；
      * - 作废旧检测代次并复位检测状态，避免在途结果写回已消失的站点。
      */
-    replaceDataFromBackup(restored: AppData) {
+    replaceDataFromBackup(restored: AppData, stamp?: import('../types').DataStamp | null) {
       this.data = restored
       this.data.ignoredDuplicateKeys = Array.isArray(restored.ignoredDuplicateKeys)
         ? restored.ignoredDuplicateKeys.filter((x): x is string => typeof x === 'string')
         : []
+      // 新库代次 + 清空旧指纹：下一次保存会在写入锁内重新取当前文件指纹，
+      // 不会拿旧库的指纹去校验新库，也不会被旧库的迟到回执覆盖。
+      this.libraryId++
+      this.libraryStamp = stamp ?? null
       this.revision++
       this.undo = null
       this.undoData = null
@@ -450,9 +455,6 @@ export const useAppStore = defineStore('app', {
         this.progress = { done: 0, total: 0 }
       }
       this.cancelRequested = false
-      if ('getDataStamp' in api) {
-        void api.getDataStamp().then(stamp => { if (this.data === restored) this.libraryStamp = stamp }).catch(() => {})
-      }
     },
     flash(msg: string, ms: number = FLASH_DURATION_MS, kind: 'success' | 'warning' | 'error' | 'info' = 'success', undo?: () => void, scope?: string) {
       const existing = this.toasts.find(t => t.message === msg && t.kind === kind)

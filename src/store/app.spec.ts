@@ -490,6 +490,26 @@ describe('app store', () => {
     expect(s.data.tags).toEqual(['新标签'])
   })
 
+  it('replaceDataFromBackup clears stamp and bumps generation', () => {
+    const s = useAppStore()
+    s.data = baseData
+    s.libraryStamp = { path: 'C:/old/websites.json', mtimeMs: 1, size: 1 }
+    s.libraryId = 3
+    s.replaceDataFromBackup(makeData())
+    expect(s.libraryStamp).toBeNull()
+    expect(s.libraryId).toBe(4)
+  })
+
+  it('saves immediately after replace using a freshly fetched stamp', async () => {
+    const s = useAppStore()
+    s.data = baseData
+    s.libraryStamp = { path: 'C:/old/websites.json', mtimeMs: 1, size: 1 }
+    s.replaceDataFromBackup(makeData())
+    await s.persist()
+    expect(s.saveError).toBe('')
+    expect(s.libraryStamp).toBeNull()
+  })
+
   it('replaceDataFromBackup keeps surviving selection and valid views', () => {
     const s = useAppStore()
     s.data = baseData

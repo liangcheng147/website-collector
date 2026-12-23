@@ -37,6 +37,7 @@ vi.mock('../store/app', () => ({
     location: { dir: 'C:/data' },
     init: vi.fn(),
     refreshLocation: vi.fn(),
+    replaceDataFromBackup: vi.fn(),
   }),
 }))
 
