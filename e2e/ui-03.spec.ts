@@ -4,7 +4,7 @@
  */
 import { test, expect, type Page } from '@playwright/test'
 
-type Mode = 'partial' | 'empty' | 'clean' | 'ignored' | 'abnormal'
+type Mode = 'partial' | 'empty' | 'clean' | 'ignored' | 'abnormal' | 'retry'
 
 async function mock(page: Page, mode: Mode) {
   await page.addInitScript((kind) => {
@@ -20,7 +20,12 @@ async function mock(page: Page, mode: Mode) {
       : kind === 'clean' ? checked
         : kind === 'ignored' ? [...checked, ...unknown.map(s => ({ ...s, checkIgnored: true }))]
           : kind === 'abnormal' ? [...checked, { id: 'd1', name: '失效站', url: 'https://dead.example.org', categoryId: null, tags: [], status: 'dead', lastCheck: '2026-12-01T00:00:00.000Z', note: '' }, ...unknown]
-            : [...checked, ...unknown]
+            : kind === 'retry' ? [
+              { id: 'u1', name: '未检测 A', url: 'https://u1.example.org', categoryId: null, tags: [], status: 'unknown', lastCheck: null, note: '' },
+              { id: 'u2', name: '未检测 B', url: 'https://u2.example.org', categoryId: null, tags: [], status: 'unknown', lastCheck: null, note: '' },
+              { id: 'c1', name: '正常 C', url: 'https://c1.example.org', categoryId: null, tags: [], status: 'ok', lastCheck: '2026-12-01T00:00:00.000Z', note: '' },
+            ]
+              : [...checked, ...unknown]
     const state: { checked: string[]; batch: string[][] } = { checked: [], batch: [] }
     ;(window as unknown as { __checked: string[]; __batch: string[][] }).__checked = state.checked
     ;(window as unknown as { __checked: string[]; __batch: string[][] }).__batch = state.batch
@@ -51,6 +56,9 @@ async function mock(page: Page, mode: Mode) {
             state.checked.push(String(args.url))
             if (localStorage.getItem('mock-slow') === '1') {
               await new Promise(r => setTimeout(r, 600))
+            }
+            if (localStorage.getItem('mock-fail') === '1' && /u[12]\.example\.org/.test(String(args.url))) {
+              return { status: 'dead', usedUrl: args.url, reason: 'net::ERR_CONNECTION_REFUSED' }
             }
             return { status: 'ok', usedUrl: args.url }
           }
@@ -166,6 +174,29 @@ test('搜索无命中提示清除搜索并恢复列表', async ({ page }) => {
   await expect(page.locator('[data-site-id="d1"]')).toBeVisible()
 })
 
+test('按上次范围重试只请求仍未成功的站点，不扩大到已正常站点', async ({ page }) => {
+  await mock(page, 'retry')
+  await page.setViewportSize({ width: 1200, height: 800 })
+  await openHealth(page)
+  await page.evaluate(() => localStorage.setItem('mock-offline', '1'))
+  await page.locator('[data-testid="health-check-all"]').click()
+  const empty = page.locator('[data-testid="health-empty"]')
+  await expect(empty.locator('b')).toHaveText('无法完成链接检测')
+  await page.evaluate(() => {
+    localStorage.setItem('mock-offline', '0')
+    localStorage.setItem('mock-fail', '1')
+  })
+  await page.locator('[data-testid="health-empty-check-failed"]').click()
+  await expect.poll(() => page.evaluate(() => (window as unknown as { __checked: string[] }).__checked.length)).toBe(2)
+  const requested = await page.evaluate(() => ({
+    checked: (window as unknown as { __checked: string[] }).__checked,
+    batch: (window as unknown as { __batch: string[][] }).__batch,
+  }))
+  expect(requested.checked.sort()).toEqual(['https://u1.example.org', 'https://u2.example.org'])
+  expect(requested.checked).not.toContain('https://c1.example.org')
+  expect(requested.batch).toHaveLength(0)
+})
+
 test('检测失败提示并可按上次范围重试', async ({ page }) => {
   await mock(page, 'clean')
   await page.setViewportSize({ width: 1200, height: 800 })
@@ -178,7 +209,13 @@ test('检测失败提示并可按上次范围重试', async ({ page }) => {
 
   await page.evaluate(() => localStorage.setItem('mock-offline', '0'))
   await page.locator('[data-testid="health-empty-check-failed"]').click()
-  await expect.poll(() => page.evaluate(() => (window as unknown as { __checked: string[] }).__checked.length)).toBeGreaterThan(0)
+  await expect(page.getByTestId('toast-success')).toContainText('没有需要重试的站点')
+  const requested = await page.evaluate(() => ({
+    checked: (window as unknown as { __checked: string[] }).__checked,
+    batch: (window as unknown as { __batch: string[][] }).__batch,
+  }))
+  expect(requested.checked).toHaveLength(0)
+  expect(requested.batch).toHaveLength(0)
 })
 
 test('全部正常时提示暂未发现异常并可重新检测', async ({ page }) => {

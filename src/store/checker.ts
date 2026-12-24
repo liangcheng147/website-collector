@@ -263,6 +263,22 @@ export const checkerActions = actionsFor({
     await this.checkByScope('selected', ids)
   },
 
+  /**
+   * 按上次范围重试：只重试仍未成功的站点（删除的站点自然被过滤）。
+   * 空集合直接返回，绝不退回全部站点。
+   */
+  async retryLastScope() {
+    const ids = this.lastCheckIds.filter(id => {
+      const site = this.data.sites.find(s => s.id === id)
+      return !!site && site.status !== 'ok'
+    })
+    if (!ids.length) {
+      this.flash('没有需要重试的站点')
+      return
+    }
+    await this.recheckIds(ids)
+  },
+
   toggleCheckIgnored(id: string) {
     const s = this.data.sites.find(x => x.id === id)
     if (!s) return

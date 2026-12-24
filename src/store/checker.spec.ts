@@ -164,4 +164,58 @@ describe('阶段 05 链接健康检测', () => {
     expect(api.checkSiteOnce).not.toHaveBeenCalled()
     expect(s.connectivityError).toBe(true)
   })
+
+  it('按上次范围重试只请求未成功且仍存在的站点', async () => {
+    const s = useAppStore()
+    s.data.sites = [
+      site({ id: 'a', name: 'A', url: 'https://a.dev', status: 'suspect' }),
+      site({ id: 'b', name: 'B', url: 'https://b.dev', status: 'unknown' }),
+      site({ id: 'c', name: 'C', url: 'https://c.dev', status: 'ok', lastCheck: '2026-01-01T00:00:00.000Z' }),
+    ]
+    s.lastCheckIds = ['a', 'b', 'c']
+    vi.mocked(api.checkSiteOnce).mockImplementation(async (url: string) => ({ status: 'ok', usedUrl: url }))
+    await s.retryLastScope()
+    const urls = vi.mocked(api.checkSiteOnce).mock.calls.map(c => String(c[0])).sort()
+    expect(urls).toEqual(['https://a.dev', 'https://b.dev'])
+  })
+
+  it('上次范围中的站点已删除时只请求剩余站点', async () => {
+    const s = useAppStore()
+    s.data.sites = [
+      site({ id: 'a', name: 'A', url: 'https://a.dev', status: 'suspect' }),
+      site({ id: 'c', name: 'C', url: 'https://c.dev', status: 'ok', lastCheck: '2026-01-01T00:00:00.000Z' }),
+    ]
+    s.lastCheckIds = ['a', 'b', 'c']
+    vi.mocked(api.checkSiteOnce).mockImplementation(async (url: string) => ({ status: 'ok', usedUrl: url }))
+    await s.retryLastScope()
+    expect(vi.mocked(api.checkSiteOnce).mock.calls.map(c => String(c[0]))).toEqual(['https://a.dev'])
+  })
+
+  it('空范围或全部正常时不退回全量检测', async () => {
+    const s = useAppStore()
+    s.data.sites = [
+      site({ id: 'a', name: 'A', url: 'https://a.dev', status: 'ok', lastCheck: '2026-01-01T00:00:00.000Z' }),
+      site({ id: 'b', name: 'B', url: 'https://b.dev', status: 'ok', lastCheck: '2026-01-01T00:00:00.000Z' }),
+    ]
+    s.lastCheckIds = ['a', 'b']
+    await s.retryLastScope()
+    expect(api.checkSiteOnce).not.toHaveBeenCalled()
+    s.lastCheckIds = []
+    await s.retryLastScope()
+    expect(api.checkSiteOnce).not.toHaveBeenCalled()
+    expect(s.flashMsg).toContain('没有需要重试')
+  })
+
+  it('切库后旧范围被清空，不会复用旧 ID', async () => {
+    const s = useAppStore()
+    s.data.sites = [site({ id: 'old', name: '旧', url: 'https://old.dev', status: 'suspect' })]
+    s.lastCheckIds = ['old']
+    s.replaceDataFromBackup({
+      version: 1, categories: [],
+      sites: [site({ id: 'new', name: '新', url: 'https://new.dev', status: 'unknown' })],
+      recycleBin: [], tags: [],
+    }, { path: 'fixture/websites.json', mtimeMs: 2, size: 2 })
+    await s.retryLastScope()
+    expect(api.checkSiteOnce).not.toHaveBeenCalled()
+  })
 })
