@@ -273,7 +273,7 @@ describe('SettingsModal', () => {
     expect(document.body.querySelector('.n-progress')).not.toBeNull()
   })
 
-  it('renders theme mode and palette as themed radio cards', async () => {
+  it('renders theme mode and palette as eight themed radio cards', async () => {
     await mountModal()
     // 外观页不再使用 naive radio 或独立色点/自定义强调色
     expect(document.body.querySelector('.n-radio-group')).toBeNull()
@@ -286,8 +286,10 @@ describe('SettingsModal', () => {
     const pane = byTestId('appearance-pane')
     expect(pane.querySelector('.theme-grid')).not.toBeNull()
     const cards = Array.from(pane.querySelectorAll<HTMLElement>('.theme-card'))
-    expect(cards).toHaveLength(4)
+    expect(cards).toHaveLength(8)
     expect(cards).toHaveLength(PALETTES.length)
+    expect(cards.map(card => card.querySelector('.theme-card-name')?.textContent?.trim()))
+      .toEqual(PALETTES.map(p => p.name))
     for (const p of PALETTES) {
       expect(document.body.textContent).toContain(p.name)
       const card = byTestId('theme-card-' + p.id)
