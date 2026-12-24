@@ -129,9 +129,11 @@ function openDialog(mode: 'add' | 'batch' | 'merge' | 'delete', tags: string[] =
   dialogState.value = { mode, selectedTags: mode === 'add' || mode === 'batch' ? [] : tags }
 }
 function filterByTag(name: string) {
-  store.setView({ kind: 'tag', id: name })
-  store.filters.tags = [name]
-  store.selectedTag = name
+  // 跨页「查看」：退出旧范围，只应用该标签，不带入无关筛选
+  store.resetFilters()
+  store.search = ''
+  store.setView({ kind: 'all' })
+  store.setTagFilter([name])
   emit('back')
 }
 function cleanUnused() {

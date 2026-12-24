@@ -1114,7 +1114,8 @@ test.describe('Stage 01 themes', () => {
         expect(activeTag.background, `${tag} active tag bg`).toBe(c('railActive'))
         expect(activeTag.color, `${tag} active tag color`).toBe(c('railInk'))
         if (palette !== 'moss') expect(activeTag.borderColor, `${tag} active tag border`).toBe(c('railActive'))
-        await page.locator('.sidebar-top .side-row').first().click()
+        // 快捷标签是筛选而非视图：再点同一标签清除后回到全部网站
+        await page.locator('.sidebar .tag-chip.active').first().click()
         await expect(page.locator('.site-table tbody tr:not([aria-hidden="true"])')).toHaveCount(4)
 
         // 选中行：主题特定的站名、标签或行底色/左沿

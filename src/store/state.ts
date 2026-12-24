@@ -99,6 +99,9 @@ interface Shared {
   refreshTags(): Promise<void>
   deleteSites(ids: string[]): void
   clearSelection(): void
+  setTagFilter(tags: string[]): void
+  quickTag(tag: string): void
+  syncTagFilter(map: (tag: string) => string | null): void
   addTagsToSites(ids: string[], tags: string[]): void
   removeTagsFromSites(ids: string[], tags: string[]): void
   id_gen(): string

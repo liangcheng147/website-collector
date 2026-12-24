@@ -224,6 +224,11 @@ test('行或网址双击只打开一次，子操作不触发行打开', async ({
   await expect.poll(async () => page.evaluate(() => (window as any).__openedUrls.length)).toBe(2)
 
   await row.locator('.tag-quick').first().dblclick()
+  await expect.poll(async () => page.evaluate(() => (window as any).__openedUrls.length)).toBe(2)
+  // 双击标签会切换筛选；清除后再验证行内其他子操作
+  const activeChip = page.locator('.sidebar .tag-chip.active').first()
+  if (await activeChip.count()) await activeChip.click()
+  await expect(page.locator('[data-site-id="site-00097"]')).toBeVisible()
   await row.locator('.row-more').dblclick()
   await expect.poll(async () => page.evaluate(() => (window as any).__openedUrls.length)).toBe(2)
   await page.keyboard.press('Escape')

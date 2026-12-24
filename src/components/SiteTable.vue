@@ -201,9 +201,8 @@ function quickCategory(e: MouseEvent, site: Site) {
 function quickTag(e: MouseEvent, tag: string) {
   e.preventDefault()
   e.stopPropagation()
-  store.setView({ kind: 'all' })
-  const cur = store.filters.tags
-  store.setTagFilter(cur.includes(tag) ? cur.filter(t => t !== tag) : [...cur, tag])
+  // 单选快捷筛选：保留当前分类/搜索/状态/时间与主视图，只替换标签条件
+  store.quickTag(tag)
 }
 function onSiteDragStart(e: DragEvent, id: string) {
   if (!e.dataTransfer) return

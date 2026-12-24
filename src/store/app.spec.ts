@@ -209,11 +209,20 @@ describe('app store', () => {
     expect(s.uncategorizedCount).toBe(2)
   })
 
-  it('tag view filters by tag', () => {
+  it('快捷标签单选：点击切换，再点唯一选中项清除', () => {
     const s = useAppStore()
     s.data = baseData
-    s.view = { kind: 'tag', id: '框架' }
+    s.quickTag('框架')
+    expect(s.filters.tags).toEqual(['框架'])
+    expect(s.selectedTag).toBe('框架')
     expect(s.filteredSites.map(x => x.id)).toEqual(['a', 'b'])
+    s.quickTag('工具')
+    expect(s.filters.tags).toEqual(['工具'])
+    expect(s.filteredSites.map(x => x.id)).toEqual(['c'])
+    s.quickTag('工具')
+    expect(s.filters.tags).toEqual([])
+    expect(s.selectedTag).toBeNull()
+    expect(s.filteredSites).toHaveLength(3)
   })
 
   it('search filters by name/url/tag', () => {
@@ -321,6 +330,19 @@ describe('app store', () => {
     const next = useAppStore()
     await next.init()
     expect(next.view).toEqual({ kind: 'all' })
+
+    // 有效的旧 tag 视图迁移为等价标签筛选，主视图回到全部网站
+    vi.clearAllMocks()
+    vi.mocked(api.loadData).mockResolvedValue(baseData)
+    vi.mocked(api.getSettings).mockResolvedValue({
+      theme: 'system', zoom: 100, sidebarCollapsed: [], collapsedCategories: [],
+      restoreLastView: true, lastView: { kind: 'tag', id: '框架' },
+    } as unknown as Settings)
+    const tagged = useAppStore()
+    await tagged.init()
+    expect(tagged.view).toEqual({ kind: 'all' })
+    expect(tagged.filters.tags).toEqual(['框架'])
+    expect(tagged.filteredSites.map(x => x.id)).toEqual(['a', 'b'])
   })
 
   it('init does not restore last view when the preference is off', async () => {
@@ -887,30 +909,40 @@ describe('app store', () => {
   it('renameTag renames across sites', () => {
     const s = useAppStore()
     s.data = baseData
+    s.quickTag('框架')
     s.renameTag('框架', '前端框架')
     expect(s.data.sites[0].tags).toContain('前端框架')
     expect(s.data.sites[0].tags).not.toContain('框架')
     expect(s.data.tags).toContain('前端框架')
     expect(s.data.tags).not.toContain('框架')
+    // 当前标签筛选跟随改名，列表不空
+    expect(s.filters.tags).toEqual(['前端框架'])
+    expect(s.filteredSites.map(x => x.id)).toEqual(['a', 'b'])
   })
 
-  it('deleteTags removes from all sites', () => {
+  it('deleteTags removes from all sites and drops the active tag filter', () => {
     const s = useAppStore()
     s.data = baseData
+    s.quickTag('框架')
     s.deleteTags(['框架'])
     expect(s.data.sites.every(x => !x.tags.includes('框架'))).toBe(true)
     expect(s.data.tags).toEqual(['工具'])
+    expect(s.filters.tags).toEqual([])
+    expect(s.filteredSites).toHaveLength(3)
   })
 
-  it('mergeTags merges into target and dedups', () => {
+  it('mergeTags merges into target and keeps the active tag filter valid', () => {
     const s = useAppStore()
     s.data = baseData
     s.data.sites[0].tags = ['框架', '工具']
+    s.quickTag('框架')
     s.mergeTags(['框架', '工具'], '全栈')
     expect(s.data.sites[0].tags).toEqual(['全栈'])
     expect(s.data.sites[2].tags).toEqual(['全栈'])
     expect(s.data.tags).toContain('全栈')
     expect(s.data.tags).not.toContain('框架')
+    expect(s.filters.tags).toEqual(['全栈'])
+    expect(s.filteredSites.map(x => x.id).sort()).toEqual(['a', 'b', 'c'])
   })
 
   it('addTagsByScope adds to category descendants only', () => {
@@ -1045,10 +1077,10 @@ describe('app store', () => {
     expect(
       resolveScopeIds(data.sites, data.categories, { kind: 'all' }, [], 'tag', ['框架']),
     ).toEqual(['a', 'b'])
-    // 当前 tag 视图优先于 fallback 多选
+    // 已有明确多选时以多选为准，不再叠加旧 tag 视图（避免隐藏交集）
     expect(
       resolveScopeIds(data.sites, data.categories, { kind: 'tag', id: '工具' }, [], 'tag', ['框架']),
-    ).toEqual(['c'])
+    ).toEqual(['a', 'b'])
   })
 
   it('resolveScopeIds selected scope keeps chosen ids in data order', () => {
@@ -1082,6 +1114,23 @@ describe('app store', () => {
     const urls = vi.mocked(api.checkSiteOnce).mock.calls.map(c => c[0]).sort()
     expect(urls).toEqual(['https://a.dev', 'https://b.dev', 'https://c.dev'])
     expect(s.progress.total).toBe(3)
+  })
+
+  it('checkByScope tag scope follows quickTag single-select and never checks all when empty', async () => {
+    const s = useAppStore()
+    s.data = baseData
+    s.quickTag('框架')
+    vi.mocked(api.checkConnectivity).mockResolvedValue(true)
+    vi.mocked(api.checkSiteOnce).mockResolvedValue({ status: 'ok', usedUrl: 'x' })
+    await s.checkByScope('tag')
+    expect(vi.mocked(api.checkSiteOnce).mock.calls.map(c => c[0]).sort()).toEqual(['https://a.dev', 'https://b.dev'])
+
+    vi.mocked(api.checkSiteOnce).mockClear()
+    s.quickTag('框架') // 再点唯一选中项 → 清除标签
+    expect(s.filters.tags).toEqual([])
+    await s.checkByScope('tag')
+    expect(api.checkSiteOnce).not.toHaveBeenCalled()
+    expect(s.flashMsg).toContain('当前范围没有可检测的站点')
   })
 
   it('checkByScope defaults to settings.checkScope', async () => {
@@ -1516,7 +1565,8 @@ describe('组合筛选', () => {
     s.filters.tags = ['框架']
     expect(s.filteredSites.map(x => x.id).sort()).toEqual(['a', 'b'])
 
-    s.view = { kind: 'tag', id: '工具' }
+    s.view = { kind: 'all' }
+    s.filters.tags = ['工具']
     s.filters.status = 'ok'
     expect(s.filteredSites.map(x => x.id)).toEqual(['d'])
 
@@ -1533,6 +1583,40 @@ describe('组合筛选', () => {
     // 多选标签优先于旧的 selectedTag
     s.filters.tags = ['工具']
     expect(s.filteredSites.map(x => x.id).sort()).toEqual(['c', 'd'])
+  })
+
+  it('快捷标签保留分类、关键词、状态、时间与排序，只替换标签条件', () => {
+    const s = useAppStore()
+    s.data = filterData()
+    s.view = { kind: 'category', id: 'c1' }
+    s.search = 'Beta'
+    s.filters.status = 'dead'
+    s.filters.timeRange = '30d'
+    s.sortKey = 'name'
+    s.sortDir = 'desc'
+    s.quickTag('框架')
+    expect(s.view).toEqual({ kind: 'category', id: 'c1' })
+    expect(s.search).toBe('Beta')
+    expect(s.filters.categoryId).toBeNull()
+    expect(s.filters.status).toBe('dead')
+    expect(s.filters.timeRange).toBe('30d')
+    expect(s.sortKey).toBe('name')
+    expect(s.sortDir).toBe('desc')
+    expect(s.filters.tags).toEqual(['框架'])
+  })
+
+  it('标签筛选隐藏后的站点不再留在批量选择里', () => {
+    const s = useAppStore()
+    s.data = filterData()
+    s.view = { kind: 'all' }
+    s.selectedIds = ['a', 'b', 'c']
+    s.activeId = 'b'
+    s.lastSelectedId = 'b'
+    s.quickTag('工具')
+    expect(s.filteredSites.map(x => x.id).sort()).toEqual(['c', 'd'])
+    expect(s.selectedIds).toEqual(['c'])
+    expect(s.activeId).toBeNull()
+    expect(s.lastSelectedId).toBeNull()
   })
 
   it('保存筛选写入 localStorage，可恢复并重新应用', () => {

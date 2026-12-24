@@ -88,6 +88,8 @@ test('侧栏折叠 48px 图标栏、分类/标签浮层、Ctrl+B 与恢复先前
   await expect(page.locator('[data-site-id="site-00001"]')).toBeVisible()
   await expect(page.locator('[data-site-id="site-00000"]')).toHaveCount(0)
 
+  // 快捷标签不重置主视图：先回全部网站，再从折叠标签浮层筛选
+  await page.locator('[data-testid="side-rail-all"]').click()
   await page.locator('[data-testid="side-rail-tags"]').click()
   await expect(flyout).toContainText('测试')
   await screenshotStage03(page, 'workspace-folded-tag-flyout')

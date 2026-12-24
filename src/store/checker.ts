@@ -51,8 +51,11 @@ export function resolveScopeIds(
     const ids = new Set(collectCategoryIds(categories, view.id))
     return sites.filter(s => s.categoryId && ids.has(s.categoryId)).map(s => s.id)
   }
-  // tag：当前 tag 视图优先；否则用多选筛选标签（OR 并集），兼容旧的单标签 fallback
-  const tagIds = view.kind === 'tag' && view.id ? [view.id] : [...fallbackTags]
+  // tag：优先用多选筛选标签（OR 并集），无多选时回退旧的单标签视图/selectedTag；
+  // 两者皆无时返回空列表，避免误检全部。
+  const tagIds = fallbackTags.length
+    ? [...fallbackTags]
+    : (view.kind === 'tag' && view.id ? [view.id] : [])
   if (!tagIds.length) return []
   const tagSet = new Set(tagIds)
   return sites.filter(s => s.tags.some(t => tagSet.has(t))).map(s => s.id)

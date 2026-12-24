@@ -142,12 +142,7 @@ const rankedTags = computed(() => {
     for (const tag of site.tags) counts.set(tag, (counts.get(tag) ?? 0) + 1)
   return [...store.data.tags].sort((a, b) => (counts.get(b) ?? 0) - (counts.get(a) ?? 0))
 })
-const requiredTags = computed(() => {
-  const set = new Set<string>()
-  if (store.view.kind === 'tag' && store.view.id) set.add(store.view.id)
-  for (const t of store.filters.tags) set.add(t)
-  return set
-})
+const requiredTags = computed(() => new Set(store.filters.tags))
 /** 收起时实际显示：前 6 个，被选中但靠后的标签替换末尾未选项，不重复、不改库内顺序。 */
 const collapsedTags = computed(() => {
   const tags = rankedTags.value
@@ -175,10 +170,11 @@ const displayTags = computed(() => {
   return [...base, ...rankedTags.value.filter(t => !base.includes(t))]
 })
 function isTagActive(t: string) {
-  return (store.view.kind === 'tag' && store.view.id === t) || store.filters.tags.includes(t)
+  return store.filters.tags.includes(t)
 }
 function pickTag(t: string) {
-  setView('tag', t)
+  store.quickTag(t)
+  flyout.value = null
 }
 /** 收起后若焦点落在已删除的标签上，移回仍可聚焦的展开按钮。 */
 function restoreTagFocus() {
@@ -242,7 +238,7 @@ watch(canExpand, (v) => { if (!v) tagExpanded.value = false })
           <CategoryNode v-for="c in store.data.categories" :key="c.id" :cat="c" :depth="0" :force-expanded="true" />
         </div>
         <div v-else class="flyout-body flyout-tags">
-          <button v-for="t in rankedTags" :key="t" class="flyout-tag" :class="[tagColorClass(store.tagColors[t]), { active: store.view.kind === 'tag' && store.view.id === t }]"
+          <button v-for="t in rankedTags" :key="t" class="flyout-tag" :class="[tagColorClass(store.tagColors[t]), { active: store.filters.tags.includes(t) }]"
             :title="t" :data-tag="t" @click="pickTag(t)">{{ t }}</button>
         </div>
       </div>
@@ -298,7 +294,7 @@ watch(canExpand, (v) => { if (!v) tagExpanded.value = false })
             <button v-for="t in displayTags" :key="t" :title="t" class="tag-chip"
               data-ctx="tag" :data-tag="t"
               :class="[tagColorClass(store.tagColors[t]), { active: isTagActive(t), 'drop-over': tagDrop === t }]"
-              draggable="true" @click="setView('tag', t)" @dragstart="onTagDragStart($event, t)"
+              draggable="true" @click="store.quickTag(t)" @dragstart="onTagDragStart($event, t)"
               @dragover="onTagDragOver($event, t)" @dragleave="tagDrop = null" @drop="onTagDrop($event, t)">
               {{ t }}
             </button>

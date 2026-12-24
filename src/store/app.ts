@@ -103,6 +103,7 @@ export const useAppStore = defineStore('app', {
      * 组合筛选优先级（全部 AND）：
      * view 决定基础集合 → search 关键词 → selectedTag（仅在 filters.tags 为空时生效）→
      * filters（分类子树 / 标签 OR / 状态 / 时间）→ sort（主排序 + 名称/ID 稳定兜底）。
+     * 标签只由 filters.tags 过滤一次：旧 tag 视图在恢复时已迁移为等价筛选，避免隐藏交集。
      */
     filteredSites(state): Site[] {
       let list = activityView(state.data.sites, state.view.kind)
@@ -113,15 +114,13 @@ export const useAppStore = defineStore('app', {
           const ids = new Set(collectCategoryIds(state.data.categories, state.view.id))
           list = list.filter(s => s.categoryId && ids.has(s.categoryId))
         }
-      } else if (state.view.kind === 'tag' && state.view.id) {
-        list = list.filter(s => s.tags.includes(state.view.id!))
       }
       const keywords = state.search.toLowerCase().trim().split(/\s+/).filter(Boolean)
       if (keywords.length) {
         const names = new Map(this.flatCategories.map(c => [c.id, c.name]))
         list = list.filter(s => matchesSearch(s, names.get(s.categoryId ?? '') ?? '未分类', keywords))
       }
-      // 旧快捷标签：filters.tags 非空时以多选为准，避免先窄化导致 OR 失效
+      // 标签唯一真源：filters.tags 非空时以多选为准；旧 selectedTag 仅在空时兜底
       const tagSet = state.filters.tags.length
         ? state.filters.tags
         : (state.selectedTag ? [state.selectedTag] : [])
@@ -403,7 +402,14 @@ export const useAppStore = defineStore('app', {
         this.syncAppearanceCache()
         this.applyAppearance()
         if (this.dataReady && this.settings.restoreLastView !== false) {
-          this.view = sanitizeLastView(loaded?.lastView, this.data)
+          const restored = sanitizeLastView(loaded?.lastView, this.data)
+          if (restored.kind === 'tag' && restored.id) {
+            // 旧 tag 视图迁移为等价标签筛选；已有明确多选时以多选为准
+            this.view = { kind: 'all' }
+            if (!this.filters.tags.length) this.setTagFilter([restored.id])
+          } else {
+            this.view = restored
+          }
         }
       } else {
         this.settingsReady = false
@@ -481,7 +487,10 @@ export const useAppStore = defineStore('app', {
         const knownCategories = new Set([UNCATEGORIZED_ID, ...collectAllIds(this.data.categories)])
         if (!this.view.id || !knownCategories.has(this.view.id)) this.view = { kind: 'all' }
       } else if (this.view.kind === 'tag') {
-        if (!this.view.id || !this.data.tags.includes(this.view.id)) this.view = { kind: 'all' }
+        // 旧 tag 视图迁移为等价标签筛选；已有明确多选时以多选为准
+        const tag = this.view.id
+        this.view = { kind: 'all' }
+        if (tag && this.data.tags.includes(tag) && !this.filters.tags.length) this.setTagFilter([tag])
       }
 
       // 数据快照整体换掉后，在检结果无处落地：自增代次让在途 worker 停止，
@@ -574,6 +583,25 @@ export const useAppStore = defineStore('app', {
       const clean = [...new Set(tags)]
       this.filters.tags = clean
       this.selectedTag = clean[0] ?? null
+      this.pruneSelectionToVisible()
+    },
+    /** 侧栏与站点行标签：单选快捷筛选，不改分类、关键词、状态、时间、排序与主视图。 */
+    quickTag(tag: string) {
+      const cur = this.filters.tags
+      this.setTagFilter(cur.length === 1 && cur[0] === tag ? [] : [tag])
+    },
+    /** 标签改名/删除/合并后同步当前标签筛选，避免残留失效引用。 */
+    syncTagFilter(map: (tag: string) => string | null) {
+      const next = [...new Set(this.filters.tags.map(map).filter((t): t is string => !!t))]
+      const same = next.length === this.filters.tags.length && next.every((t, i) => t === this.filters.tags[i])
+      if (!same) this.setTagFilter(next)
+    },
+    /** 过滤后已隐藏的站点不能留在批量删除/检测选择里。 */
+    pruneSelectionToVisible() {
+      const visible = new Set(this.filteredSites.map(s => s.id))
+      this.selectedIds = this.selectedIds.filter(id => visible.has(id))
+      if (this.activeId && !visible.has(this.activeId)) this.activeId = null
+      if (this.lastSelectedId && !visible.has(this.lastSelectedId)) this.lastSelectedId = null
     },
     resetFilters() {
       this.filters = cloneFilters(DEFAULT_FILTERS)
@@ -582,11 +610,7 @@ export const useAppStore = defineStore('app', {
     /** 切换主视图（命令面板用）：只改 view，不动关键词/筛选/排序。 */
     setView(view: View) {
       this.view = view
-      // 切换视图后，隐藏项不应继续留在批量选择里
-      const visible = new Set(this.filteredSites.map(s => s.id))
-      this.selectedIds = this.selectedIds.filter(id => visible.has(id))
-      if (this.activeId && !visible.has(this.activeId)) this.activeId = null
-      if (this.lastSelectedId && !visible.has(this.lastSelectedId)) this.lastSelectedId = null
+      this.pruneSelectionToVisible()
     },
     /** 侧栏折叠/展开；折叠不改动宽度偏好，展开后恢复先前宽度。 */
     toggleSidebarFold(force?: boolean) {
@@ -640,6 +664,7 @@ export const useAppStore = defineStore('app', {
       this.search = found.search ?? ''
       this.filters = filters
       this.selectedTag = filters.tags[0] ?? null
+      this.pruneSelectionToVisible()
     },
     deleteSavedFilter(id: string) {
       this.savedFilters = this.savedFilters.filter(f => f.id !== id)

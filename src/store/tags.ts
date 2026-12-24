@@ -100,6 +100,7 @@ export const tagsActions = actionsFor({
       this.data.tagColors[newTag] = this.data.tagColors[oldTag]
     }
     delete this.data.tagColors[oldTag]
+    this.syncTagFilter(t => t === oldTag ? newTag : t)
     this.persist()
     return { ok: true, merged: false }
   },
@@ -110,6 +111,7 @@ export const tagsActions = actionsFor({
     this.data.tags = this.data.tags.filter(t => !set.has(t))
     this.data.tagColors = { ...(this.data.tagColors ?? {}) }
     for (const tag of tags) delete this.data.tagColors[tag]
+    this.syncTagFilter(t => set.has(t) ? null : t)
     this.persist()
   },
 
@@ -132,6 +134,7 @@ export const tagsActions = actionsFor({
       if (inherited) this.data.tagColors[targetTag] = this.data.tagColors[inherited]
     }
     for (const tag of sourceTags) delete this.data.tagColors[tag]
+    this.syncTagFilter(t => sourceSet.has(t) ? targetTag : t)
     this.persist()
     return { ok: true }
   },

@@ -111,7 +111,7 @@ describe('ManageTags', () => {
     store.data = seed()
     const w = mountPage()
     await w.get('[data-tag-name="a"] .count-link').trigger('click')
-    expect(store.view).toEqual({ kind: 'tag', id: 'a' })
+    expect(store.view).toEqual({ kind: 'all' })
     expect(store.filters.tags).toEqual(['a'])
     expect(w.findComponent(ManageTags).emitted('back')).toBeTruthy()
   })
