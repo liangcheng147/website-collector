@@ -502,6 +502,10 @@ fn restore_preference(
         None => crate::config::clear_data_override(app_data_dir),
     };
     if let Err(e) = result {
+        // 没有原偏好可恢复时（原本就是默认位置）不留下无意义的副本。
+        if previous.is_none() {
+            return Err(e);
+        }
         let recovery = recovery_path(&crate::config::preference_file_path(app_data_dir));
         let text = serde_json::to_string(&serde_json::json!({
             "mode": previous.as_ref().map(|(mode, _)| *mode),
