@@ -1098,8 +1098,11 @@ pub fn apply_migration_package(
     let settings_path = data_dir.join("settings.json");
     let settings_backup = original_bytes(&settings_path).map_err(|e| format!("当前设置读取失败：{e}"))?;
     let current = crate::data::read_library(data_dir)?;
-    crate::data::create_snapshot_in(data_dir, app_data_dir)
-        .map_err(|e| format!("应用前备份失败，已中止：{e}"))?;
+    // 原本没有库时无需快照；有库时先留一份操作前快照
+    if library_path.exists() {
+        crate::data::create_snapshot_in(data_dir, app_data_dir)
+            .map_err(|e| format!("应用前备份失败，已中止：{e}"))?;
+    }
 
     let mut merged = current.clone();
     crate::data::merge_into(&mut merged, &incoming);
@@ -1193,6 +1196,11 @@ pub fn apply_migration_package(
                 let entry = entry.map_err(|e| e.to_string())?;
                 let from = entry.path();
                 if !from.is_file() { continue; }
+                let name = entry.file_name().to_string_lossy().to_string();
+                #[cfg(test)]
+                if tests::pkg_hooks::should_fail(&root, &name) {
+                    return Err(format!("模拟备份 {name} 写入失败"));
+                }
                 let target = root.join(entry.file_name());
                 if !copy_new(&from, &target)? {
                     if crate::data::backup_is_locked(&target) {
@@ -1271,24 +1279,25 @@ mod tests {
 
     /// 仅测试用的注入点：目标预检之后、正式写入之前执行，用于模拟并发窗口。
     pub(crate) mod test_hooks {
-        use crate::migrate::normalize_path;
-        use std::path::{Path, PathBuf};
+        use crate::migrate::comparable;
+        use std::path::Path;
         use std::sync::Mutex;
 
-        static HOOKS: Mutex<Vec<(PathBuf, Box<dyn FnOnce() + Send>)>> = Mutex::new(Vec::new());
+        static HOOKS: Mutex<Vec<(String, Box<dyn FnOnce() + Send>)>> = Mutex::new(Vec::new());
 
         pub fn push(target: &Path, hook: impl FnOnce() + Send + 'static) {
             if let Ok(mut hooks) = HOOKS.lock() {
                 // 与 execute_migration 内部一致：用规范化路径匹配，避免 `\\?\` 前缀差异。
-                hooks.push((normalize_path(target), Box::new(hook)));
+                hooks.push((comparable(target), Box::new(hook)));
             }
         }
 
         pub(crate) fn run(target: &Path) {
             let mut matched = match HOOKS.lock() {
                 Ok(mut hooks) => {
+                    let key = comparable(target);
                     let (matched, rest): (Vec<_>, Vec<_>) =
-                        hooks.drain(..).partition(|(path, _)| path == target);
+                        hooks.drain(..).partition(|(path, _)| path == &key);
                     *hooks = rest;
                     matched
                 }
@@ -1297,6 +1306,34 @@ mod tests {
             for (_, hook) in matched.drain(..) {
                 hook();
             }
+        }
+    }
+
+    /// 仅测试用的注入点：让指定备份文件在写入迁移目标时失败，模拟写入中途故障。
+    pub(crate) mod pkg_hooks {
+        use crate::migrate::comparable;
+        use std::path::Path;
+        use std::sync::Mutex;
+
+        static FAIL_BACKUP: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
+
+        pub fn fail_backup(root: &Path, name: &str) {
+            if let Ok(mut slots) = FAIL_BACKUP.lock() {
+                slots.push((comparable(root), name.to_string()));
+            }
+        }
+
+        pub(crate) fn should_fail(root: &Path, name: &str) -> bool {
+            let mut slots = match FAIL_BACKUP.lock() {
+                Ok(slots) => slots,
+                Err(_) => return false,
+            };
+            let key = comparable(root);
+            let Some(pos) = slots.iter().position(|(r, n)| *r == key && n == name) else {
+                return false;
+            };
+            slots.remove(pos);
+            true
         }
     }
 
@@ -1716,6 +1753,85 @@ mod tests {
         let err = apply_migration_package(&data, &app, &pkg).unwrap_err();
         assert!(err.contains("目录") || err.contains("失败"), "图标复制失败应报错：{err}");
         assert_eq!(fs::read(data.join("websites.json")).unwrap(), before, "失败必须还原原库");
+        let _ = fs::remove_dir_all(&data);
+        let _ = fs::remove_dir_all(&app);
+        let _ = fs::remove_dir_all(&pkg);
+    }
+
+    #[test]
+    fn apply_package_midwrite_failure_removes_created_assets() {
+        let data = tmp_dir("pkg_mid_empty_data");
+        let app = tmp_dir("pkg_mid_empty_app");
+        let pkg = tmp_dir("pkg_mid_empty_pkg");
+        fs::create_dir_all(&data).unwrap();
+        fs::create_dir_all(pkg.join("data")).unwrap();
+        fs::write(pkg.join("data/websites.json"), r#"{"version":1,"categories":[],"sites":[{"id":"a0","name":"A","url":"https://a0.dev"}],"recycleBin":[],"tags":[]}"#).unwrap();
+        fs::write(pkg.join("manifest.json"), r#"{"format":"website-collector-migration","dataVersion":1}"#).unwrap();
+        fs::create_dir_all(pkg.join("favicons")).unwrap();
+        fs::write(pkg.join("favicons/a.png"), b"png").unwrap();
+        fs::create_dir_all(pkg.join("backups")).unwrap();
+        fs::write(pkg.join("backups/backup-20260101-000000-001.json"), b"one").unwrap();
+        fs::write(pkg.join("backups/backup-20260101-000000-002.json"), b"two").unwrap();
+        // 注入：第一份备份已写入后，第二份写入失败
+        pkg_hooks::fail_backup(&data.join(crate::data::BACKUP_DIR_NAME), "backup-20260101-000000-002.json");
+
+        let err = apply_migration_package(&data, &app, &pkg).unwrap_err();
+        assert!(err.contains("模拟"), "应报告注入的写入失败：{err}");
+        assert!(!data.join("websites.json").exists(), "原本无库时必须撤回本次创建的库");
+        assert!(!data.join("favicons/a.png").exists(), "本次新增图标必须撤回");
+        assert!(
+            !data.join(crate::data::BACKUP_DIR_NAME).join("backup-20260101-000000-001.json").exists(),
+            "已写入的第一份备份必须撤回"
+        );
+        assert!(crate::data::read_library(&data).unwrap().sites.is_empty(), "回退后不应有残留站点");
+        let _ = fs::remove_dir_all(&data);
+        let _ = fs::remove_dir_all(&app);
+        let _ = fs::remove_dir_all(&pkg);
+    }
+
+    #[test]
+    fn apply_package_midwrite_failure_rolls_back_renamed_backup_and_keeps_locked() {
+        let data = tmp_dir("pkg_mid_data");
+        let app = tmp_dir("pkg_mid_app");
+        let pkg = tmp_dir("pkg_mid_pkg");
+        write_library_prefixed(&data, "b", 1);
+        fs::write(data.join("settings.json"), b"{\"zoom\":125}").unwrap();
+        let library_before = fs::read(data.join("websites.json")).unwrap();
+        let root = data.join(crate::data::BACKUP_DIR_NAME);
+        fs::create_dir_all(&root).unwrap();
+        let same_name = root.join("backup-20260202-000000-101.json");
+        fs::write(&same_name, b"existing").unwrap();
+        let locked = root.join("backup-20260303-000000-303.json");
+        fs::write(&locked, b"locked").unwrap();
+        fs::write(locked.with_extension("json.lock"), b"").unwrap();
+
+        fs::create_dir_all(pkg.join("data")).unwrap();
+        fs::write(pkg.join("data/websites.json"), r#"{"version":1,"categories":[],"sites":[{"id":"a0","name":"A","url":"https://a0.dev"}],"recycleBin":[],"tags":[]}"#).unwrap();
+        fs::write(pkg.join("manifest.json"), r#"{"format":"website-collector-migration","dataVersion":1}"#).unwrap();
+        fs::create_dir_all(pkg.join("favicons")).unwrap();
+        fs::write(pkg.join("favicons/a.png"), b"png").unwrap();
+        fs::create_dir_all(pkg.join("backups")).unwrap();
+        fs::write(pkg.join("backups/backup-20260202-000000-101.json"), b"incoming-same").unwrap();
+        fs::write(pkg.join("backups/backup-20260303-000000-303.json"), b"incoming-locked").unwrap();
+        fs::write(pkg.join("backups/backup-20260404-000000-404.json"), b"incoming-new").unwrap();
+        // 注入：第三份（全新）备份写入失败
+        pkg_hooks::fail_backup(&root, "backup-20260404-000000-404.json");
+
+        let err = apply_migration_package(&data, &app, &pkg).unwrap_err();
+        assert!(err.contains("模拟"), "应报告注入的写入失败：{err}");
+        assert_eq!(fs::read(data.join("websites.json")).unwrap(), library_before, "旧库必须恢复原字节");
+        assert_eq!(fs::read(data.join("settings.json")).unwrap(), b"{\"zoom\":125}", "设置不得被改动");
+        assert_eq!(fs::read(&same_name).unwrap(), b"existing", "同名备份原文件不得被覆盖");
+        assert_eq!(fs::read(&locked).unwrap(), b"locked", "锁定备份不得被改动");
+        assert!(!root.join("backup-20260404-000000-404.json").exists(), "失败备份不得留下");
+        let renamed: Vec<_> = fs::read_dir(&root)
+            .unwrap()
+            .flatten()
+            .filter(|e| e.file_name().to_string_lossy().contains("-pkg-"))
+            .collect();
+        assert!(renamed.is_empty(), "重名另存的备份必须撤回");
+        assert!(!data.join("favicons/a.png").exists(), "本次新增图标必须撤回");
+        assert_eq!(crate::data::read_library(&data).unwrap().sites.len(), 1, "旧库仍可读");
         let _ = fs::remove_dir_all(&data);
         let _ = fs::remove_dir_all(&app);
         let _ = fs::remove_dir_all(&pkg);
