@@ -9,7 +9,6 @@ import {
 } from 'naive-ui'
 import { CircleCheck, Monitor, Moon, Sun, Settings2, Palette as PaletteIcon, Eye, List, Star, RefreshCw, Database, Wrench, Keyboard, Info } from 'lucide-vue-next'
 import * as api from '../api'
-import { sameLibraryStamp } from '../services/persistence'
 import * as updater from '../updater'
 import { PALETTES, resolveTheme, type Palette } from '../theme'
 import { useAppStore } from '../store/app'
@@ -686,64 +685,16 @@ function clearVisits() {
 const backups = ref<BackupInfo[]>([])
 const backupBusy = ref(false)
 const backupMsg = ref('')
-const BACKUP_KIND_LABEL: Record<string, string> = {
-  auto: '自动',
-  manual: '手动',
-  snapshot: '操作前',
-  unknown: '未知',
-}
-function backupKindLabel(kind: string): string {
-  return BACKUP_KIND_LABEL[kind] ?? kind
-}
-async function toggleBackupLock(b: BackupInfo) {
-  try {
-    backupBusy.value = true
-    await api.setBackupLock(b.path, !b.locked)
-    await refreshBackups()
-    backupMsg.value = b.locked ? '已解锁备份' : '已锁定备份，自动清理不会删除'
-  } catch (e) {
-    backupMsg.value = '操作失败：' + e
-  } finally {
-    backupBusy.value = false
-  }
-}
-function removeBackup(b: BackupInfo) {
-  if (b.locked) {
-    backupMsg.value = '该备份已锁定，请先解锁再删除'
-    return
-  }
-  warn({
-    title: '删除备份',
-    content: `删除 ${b.fileName}？删除后无法恢复。`,
-    positiveText: '删除',
-    negativeText: '取消',
-    onPositiveClick: async () => {
-      try {
-        backupBusy.value = true
-        await api.deleteBackup(b.path)
-        await refreshBackups()
-        backupMsg.value = '已删除备份'
-      } catch (e) {
-        backupMsg.value = '删除失败：' + e
-      } finally {
-        backupBusy.value = false
-      }
-    },
-  })
-}
-/** 恢复确认/执行保护：防止重复点击弹多个确认框或并发恢复。 */
-const restoreBusy = ref(false)
-const restoringPath = ref('')
-
-function resetRestoreGuard() {
-  // 恢复仍在执行时（restoringPath 已置位）不解除保护，由 finally 统一复位。
-  if (restoringPath.value) return
-  restoreBusy.value = false
-}
-
+const backupLoadError = ref('')
+/** 摘要只取真实元数据：列表按时间倒序，第一份即上次备份。 */
+const lastBackup = computed(() => backups.value[0] ?? null)
 async function refreshBackups() {
+  backupLoadError.value = ''
   try { backups.value = await api.listBackups() }
-  catch (e) { backupMsg.value = '读取备份失败：' + e }
+  catch (e) {
+    backups.value = []
+    backupLoadError.value = '读取备份失败：' + e
+  }
 }
 function formatSize(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`
@@ -763,43 +714,6 @@ async function makeBackup() {
     await refreshBackups()
   } catch (e) { backupMsg.value = '备份失败：' + e }
   finally { backupBusy.value = false }
-}
-function askRestore(b: BackupInfo) {
-  // 确认框打开期间也占用保护位，重复点击不会叠加多个对话框。
-  if (store.saving || store.saveError || store.checking || store.checkingConnection) { backupMsg.value = '请先完成检测和保存'; return }
-  if (restoreBusy.value) return
-  restoreBusy.value = true
-  restoringPath.value = ''
-  const previewStamp = api.getDataStamp(b.path).catch(() => null)
-  warn({
-    ...CANCEL_FOCUS_DIALOG,
-    title: '恢复备份',
-    content: `确定用 ${b.fileName}（${formatBackupTime(b.createdAt)}）覆盖当前数据？恢复前会自动为当前数据创建一份快照。`,
-    positiveText: '恢复',
-    negativeText: '取消',
-    onPositiveClick: async () => {
-      if (restoringPath.value) return false // 已有恢复在途，忽略重复确认
-      restoringPath.value = b.path
-      try {
-        const expected = await previewStamp
-        if (!expected) { backupMsg.value = '无法获取可靠指纹，已停止恢复'; return false }
-        if (store.saving || store.checking || store.saveError ||
-            (store.libraryStamp && !sameLibraryStamp(store.libraryStamp, expected))) {
-          backupMsg.value = '收藏已变化或正在保存，请重新加载后再恢复'
-          return false
-        }
-        const restored = await api.restoreBackup(b.path, expected)
-        store.replaceDataFromBackup(restored.data, restored.stamp)
-        backupMsg.value = `已恢复备份：${b.fileName}`
-        await refreshBackups()
-      } catch (e) { backupMsg.value = '恢复失败：' + e }
-      finally { restoreBusy.value = false; restoringPath.value = '' }
-    },
-    onNegativeClick: resetRestoreGuard,
-    onMaskClick: resetRestoreGuard,
-    onEsc: resetRestoreGuard,
-    onClose: resetRestoreGuard,
-  })
 }
 </script>
 
@@ -1517,32 +1431,25 @@ function askRestore(b: BackupInfo) {
           </n-alert>
           <n-text v-if="msg" class="group-hint" depth="3">{{ msg }}</n-text>
           <div class="settings-group">
-            <n-text class="group-title" depth="1">本地备份</n-text>
-            <n-text class="group-hint" depth="3" data-testid="backup-dir-line">
-              备份目录：<code>{{ usage?.backupDir || filePath }}</code>
-              <template v-if="usage?.backupIsCustom">（自定义，独立于活动数据目录）</template>
-            </n-text>
-            <div class="backup-dir-actions">
-              <n-button size="small" data-testid="backup-dir-pick" :disabled="backupDirBusy" @click="chooseBackupDir">更改备份目录</n-button>
-              <n-button size="small" quaternary data-testid="backup-dir-open" @click="openBackupDir">打开备份目录</n-button>
-              <n-button size="small" quaternary data-testid="backup-dir-default" :disabled="backupDirBusy" @click="resetBackupDir">恢复默认</n-button>
+            <n-text class="group-title" depth="1">备份与恢复</n-text>
+            <div class="setting-row">
+              <div class="setting-copy">
+                <n-text class="group-title" depth="1">自动备份</n-text>
+                <n-text class="group-hint" depth="3">每天/每周/每月首次有效修改已有收藏库前备份；内容无变化不重复创建。</n-text>
+              </div>
+              <div class="setting-control">
+                <n-select
+                  size="small"
+                  style="width:150px"
+                  :value="store.settings.backupFrequency ?? 'daily'"
+                  :options="BACKUP_FREQUENCY_OPTIONS"
+                  data-testid="backup-frequency"
+                  @update:value="v => store.updateSettings({ backupFrequency: v as 'daily' | 'weekly' | 'monthly' })"
+                />
+              </div>
             </div>
-            <n-text class="group-hint" depth="3">
-              备份保存在生效备份目录，仅保留最近 {{ MAX_LOCAL_BACKUPS }} 份，超出自动删除最旧的一份。
-              可把备份目录设到网盘或移动盘；活动收藏库本身不建议直接放在同步目录，避免与云同步冲突。
-            </n-text>
-            <n-text>每天/每周/每月首次有效修改已有收藏库前备份（本地自然周期），内容无变化不重复创建。</n-text>
-            <div class="frequency-row">
-              <n-text depth="3">备份频率</n-text>
-              <n-select
-                :value="store.settings.backupFrequency ?? 'daily'"
-                :options="BACKUP_FREQUENCY_OPTIONS"
-                data-testid="backup-frequency"
-                @update:value="v => store.updateSettings({ backupFrequency: v as 'daily' | 'weekly' | 'monthly' })"
-              />
-            </div>
-            <n-text depth="3">保留 2 至 100 份自动备份，手动、操作前与锁定备份不计入。</n-text>
             <div class="slider-row" @keyup="commitSlider('backupLimit')">
+              <n-text depth="3">保留数量</n-text>
               <n-slider
                 :value="sliderValue('backupLimit', MAX_LOCAL_BACKUPS)"
                 :min="2" :max="100"
@@ -1551,59 +1458,35 @@ function askRestore(b: BackupInfo) {
               />
               <n-text class="slider-value">{{ sliderValue('backupLimit', MAX_LOCAL_BACKUPS) }} 份</n-text>
             </div>
-            <div class="switch-row">
-              <n-button size="small" @click="clearVisits">清除访问记录</n-button>
+            <n-text depth="3">保留 2 至 100 份自动备份，手动、操作前与锁定备份不计入。</n-text>
+            <n-text class="group-hint" depth="3" data-testid="backup-dir-line">
+              备份目录：<code>{{ usage?.backupDir || filePath }}</code>
+              <template v-if="usage?.backupIsCustom">（自定义，独立于活动数据目录）</template>
+            </n-text>
+            <div class="backup-dir-actions">
+              <n-button size="small" data-testid="backup-dir-pick" :disabled="backupDirBusy" @click="chooseBackupDir">更改</n-button>
+              <n-button size="small" quaternary data-testid="backup-dir-default" :disabled="backupDirBusy" @click="resetBackupDir">恢复默认</n-button>
             </div>
+            <div class="backup-summary">
+              <span>上次备份</span>
+              <b data-testid="backup-last">{{ lastBackup ? formatBackupTime(lastBackup.createdAt) : '暂无备份' }}</b>
+            </div>
+            <p v-if="backupLoadError" class="group-hint backup-error" data-testid="backup-load-error">{{ backupLoadError }}</p>
             <div class="backup-actions">
               <n-button size="small" type="primary" :loading="backupBusy" data-testid="btn-create-backup" @click="makeBackup">立即备份</n-button>
               <n-button size="small" data-testid="btn-backup-manager" @click="backupManagerOpen = true">管理备份…</n-button>
-              <n-button
-                size="small"
-                type="primary"
-                :disabled="!backups.length || restoreBusy"
-                :loading="!!backups.length && restoringPath === backups[0].path"
-                data-testid="btn-restore-latest-backup"
-                @click="askRestore(backups[0])"
-              >恢复最近备份</n-button>
-              <n-text v-if="backupMsg" class="group-hint" depth="3">{{ backupMsg }}</n-text>
+              <n-button size="small" quaternary data-testid="backup-dir-open" @click="openBackupDir">打开备份目录</n-button>
+              <n-button v-if="backupLoadError" size="small" quaternary data-testid="btn-backup-retry" @click="refreshBackups">重试</n-button>
             </div>
-            <div v-if="backups.length" class="backup-list" data-testid="backup-list">
-              <div v-for="b in backups" :key="b.path" class="backup-row" data-testid="backup-row">
-                <div class="backup-meta">
-                  <span class="backup-name" :title="b.fileName">{{ b.fileName }}</span>
-                  <span class="backup-sub">
-                    {{ backupKindLabel(b.kind) }} · {{ formatBackupTime(b.createdAt) }} · {{ formatSize(b.size) }}
-                    <template v-if="b.locked"> · 已锁定</template>
-                  </span>
-                </div>
-                <n-button
-                  size="tiny"
-                  quaternary
-                  data-testid="backup-lock"
-                  :disabled="restoreBusy"
-                  @click="toggleBackupLock(b)"
-                >{{ b.locked ? '解锁' : '锁定' }}</n-button>
-                <n-button
-                  size="tiny"
-                  quaternary
-                  type="error"
-                  data-testid="backup-delete"
-                  :disabled="restoreBusy || backupBusy"
-                  @click="removeBackup(b)"
-                >删除</n-button>
-                <n-button
-                  size="tiny"
-                  quaternary
-                  class="backup-restore"
-                  :aria-label="`恢复备份 ${b.fileName}`"
-                  :disabled="restoreBusy"
-                  :loading="restoringPath === b.path"
-                  @click="askRestore(b)"
-                >恢复</n-button>
-              </div>
+            <n-text v-if="backupMsg" class="group-hint" depth="3">{{ backupMsg }}</n-text>
+            <n-text class="group-hint" depth="3">
+              备份保存在生效备份目录，仅保留最近 {{ MAX_LOCAL_BACKUPS }} 份，超出自动删除最旧的一份。
+              可把备份目录设到网盘或移动盘；活动收藏库本身不建议直接放在同步目录，避免与云同步冲突。
+            </n-text>
+            <div class="switch-row">
+              <n-button size="small" @click="clearVisits">清除访问记录</n-button>
             </div>
-            <n-text v-else class="group-hint" depth="3">暂无备份。点击「立即备份」创建第一份；恢复前也会自动为当前数据留一份快照。</n-text>
-            <BackupManagerModal v-if="backupManagerOpen" @close="backupManagerOpen = false" />
+            <BackupManagerModal v-if="backupManagerOpen" @close="backupManagerOpen = false" @changed="refreshBackups" />
           </div>
           <div class="section-reset-row">
             <n-button size="small" quaternary data-testid="btn-reset-storage" @click="resetSection">恢复本页默认值</n-button>
@@ -1921,28 +1804,9 @@ function askRestore(b: BackupInfo) {
 .candidate-row code { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .candidate-meta { color: var(--text-2); white-space: nowrap; }
 .backup-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.backup-list {
-  display: flex;
-  flex-direction: column;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  overflow: hidden;
-  max-height: 220px;
-  overflow-y: auto;
-}
-.backup-row { display: flex; align-items: center; gap: 10px; padding: 7px 10px; border-bottom: 1px solid var(--border); }
-.backup-row:last-child { border-bottom: none; }
-.backup-meta { display: flex; flex-direction: column; min-width: 0; flex: 1; gap: 2px; }
-.backup-name {
-  font-family: var(--mono);
-  font-size: 12px;
-  font-weight: 600;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.backup-sub { font-size: 12px; color: var(--text-2); font-variant-numeric: tabular-nums; }
-.backup-restore { flex: none; }
+.backup-summary { display: flex; align-items: center; gap: 10px; font-size: 12px; color: var(--text-2); }
+.backup-summary b { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
+.backup-error { color: var(--status-error); }
 .group-title { font-size: 12px; font-weight: 600; }
 .group-hint { display: block; }
 .group-hint code {

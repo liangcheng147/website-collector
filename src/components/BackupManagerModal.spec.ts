@@ -234,6 +234,52 @@ describe('BackupManagerModal', () => {
     expect(mocks.store.replaceDataFromBackup).toHaveBeenCalledTimes(1)
   })
 
+  it('读取失败显示错误与重试，不伪装成空列表', async () => {
+    mocks.listBackups.mockRejectedValueOnce(new Error('boom'))
+    const wrapper = mount(BackupManagerModal)
+    await flushPromises()
+    expect(wrapper.get('[data-testid="bm-load-error"]').text()).toContain('读取备份失败')
+    expect(wrapper.find('[data-testid="bm-empty"]').exists()).toBe(false)
+    mocks.listBackups.mockResolvedValue([backup()])
+    await wrapper.get('[data-testid="bm-retry"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="bm-load-error"]').exists()).toBe(false)
+    expect(wrapper.findAll('[data-testid="bm-row"]')).toHaveLength(1)
+  })
+
+  it('没有备份时显示暂无备份', async () => {
+    mocks.listBackups.mockResolvedValue([])
+    const wrapper = mount(BackupManagerModal)
+    await flushPromises()
+    expect(wrapper.get('[data-testid="bm-empty"]').text()).toBe('暂无备份')
+  })
+
+  it('保存或检测进行中拒绝恢复', async () => {
+    mocks.store.saving = true
+    const wrapper = mount(BackupManagerModal)
+    await flushPromises()
+    await wrapper.findAll('[data-testid="bm-restore"]')[0].trigger('click')
+    await flushPromises()
+    expect(mocks.previewRestore).not.toHaveBeenCalled()
+    expect(wrapper.get('[data-testid="bm-message"]').text()).toContain('请等待检测结束并确认收藏已保存')
+  })
+
+  it('取消恢复后可再次发起恢复', async () => {
+    const wrapper = mount(BackupManagerModal)
+    await flushPromises()
+    const restoreBtn = wrapper.findAll('[data-testid="bm-restore"]')[0]
+    await restoreBtn.trigger('click')
+    await flushPromises()
+    await wrapper.get('[data-testid="restore-cancel"]').trigger('click')
+    expect(mocks.restoreBackup).not.toHaveBeenCalled()
+    await restoreBtn.trigger('click')
+    await flushPromises()
+    window.confirm = vi.fn(() => true)
+    await wrapper.get('[data-testid="restore-full"]').trigger('click')
+    await flushPromises()
+    expect(mocks.restoreBackup).toHaveBeenCalledTimes(1)
+  })
+
   it('预览后收藏被其他窗口修改时拒绝恢复', async () => {
     mocks.store.libraryStamp = { path: 'fixture/websites.json', mtimeMs: 1, size: 1 }
     const wrapper = mount(BackupManagerModal)

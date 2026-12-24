@@ -260,7 +260,7 @@ git status --short
 |02|访问记录分组、窄栏与滚动|已完成|Sidebar 26 项、全量 670 项单测通过；e2e stage03-workspace 11 项、sidebar-resize 2 项通过（900×600 与 1200×800）。下一步 03A|
 |03A|管理页直达设置|已完成|ManageView 9 项、SettingsModal/App 73 项单测通过；e2e stage04-manage 11 项通过（含标签/重复链接/链接健康页 Esc 返回）。下一步 03B|
 |03B|统一列表设置|已完成|SettingsModal/SiteTable/App 单测 675 项通过；e2e stage02-context-menu 11 项、stage03-workspace 19 项、list-settings 2 项通过。下一步 04A|
-|04A|备份管理入口|待执行|保留预览与恢复能力|
+|04A|备份管理入口|已完成|SettingsModal 45 项、BackupManagerModal 14 项单测通过；e2e backup-settings 4 项、ui-05/ui-06 15 项通过。下一步 04B|
 |04B|锁定与恢复保护|待执行|临时目录测试|
 |05|筛选方案按需展开|待执行|回测 01B|
 |06A|视觉、键盘与缩放矩阵|待执行|模拟数据|

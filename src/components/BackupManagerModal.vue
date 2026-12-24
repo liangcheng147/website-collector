@@ -5,7 +5,7 @@ import { sameLibraryStamp } from '../services/persistence'
 import { useAppStore } from '../store/app'
 import type { BackupInfo, RestorePreview } from '../types'
 
-const emit = defineEmits<{ close: [] }>()
+const emit = defineEmits<{ close: []; changed: [] }>()
 const store = useAppStore()
 
 const backups = ref<BackupInfo[]>([])
@@ -13,6 +13,8 @@ const search = ref('')
 const filter = ref<'all' | 'auto' | 'manual' | 'snapshot'>('all')
 const busy = ref(false)
 const error = ref('')
+/** 读取失败与「确实没有备份」分开：失败显示错误和重试，不能伪装成空列表。 */
+const loadError = ref('')
 const preview = ref<{ fileName: string; siteCount: number; categoryCount: number; tagCount: number; recycleCount: number } | null>(null)
 const noteDraft = ref<Record<string, string>>({})
 const restorePreview = ref<RestorePreview | null>(null)
@@ -27,6 +29,7 @@ const filtered = computed(() => {
   })
 })
 const totalBytes = computed(() => backups.value.reduce((sum, b) => sum + b.size, 0))
+const emptyText = computed(() => backups.value.length ? '暂无匹配的备份' : '暂无备份')
 const autoCount = computed(() => backups.value.filter((b) => b.kind === 'auto').length)
 const manualCount = computed(() => backups.value.filter((b) => b.kind === 'manual').length)
 const snapshotCount = computed(() => backups.value.filter((b) => b.kind === 'snapshot').length)
@@ -54,10 +57,12 @@ function formatTime(ms: number): string {
 
 async function refresh() {
   busy.value = true
+  loadError.value = ''
   try {
     backups.value = await api.listBackups()
   } catch (e) {
-    error.value = '读取备份失败：' + e
+    backups.value = []
+    loadError.value = '读取备份失败：' + e
   } finally {
     busy.value = false
   }
@@ -70,6 +75,7 @@ async function makeBackup() {
     await api.createBackup()
     await refresh()
     error.value = ''
+    emit('changed')
   } catch (e) {
     error.value = '创建备份失败：' + e
   } finally {
@@ -141,6 +147,7 @@ async function applyRestore(mode: 'full' | 'missing') {
     await store.refreshLocation()
     await refresh()
     error.value = mode === 'full' ? '已完整恢复 ' + target.fileName : '已找回缺失项'
+    emit('changed')
   } catch (e) {
     error.value = '恢复失败，已保留当前数据：' + e
   } finally {
@@ -187,6 +194,7 @@ async function remove(b: BackupInfo) {
     await api.deleteBackup(b.path)
     await refresh()
     error.value = '已删除备份'
+    emit('changed')
   } catch (e) {
     error.value = '删除失败：' + e
   }
@@ -229,8 +237,12 @@ async function reveal(b: BackupInfo) {
     </div>
 
     <p v-if="error" class="message" data-testid="bm-message">{{ error }}</p>
+    <p v-if="loadError" class="message" data-testid="bm-load-error">{{ loadError }}</p>
 
-    <div class="table-wrap">
+    <div v-if="loadError" class="load-failed">
+      <button type="button" data-testid="bm-retry" :disabled="busy" @click="refresh">重试</button>
+    </div>
+    <div v-else class="table-wrap">
       <table>
         <thead>
           <tr>
@@ -263,7 +275,7 @@ async function reveal(b: BackupInfo) {
             </td>
           </tr>
           <tr v-if="!filtered.length">
-            <td colspan="7" class="empty-cell" data-testid="bm-empty">暂无匹配的备份</td>
+            <td colspan="7" class="empty-cell" data-testid="bm-empty">{{ emptyText }}</td>
           </tr>
         </tbody>
       </table>
@@ -311,6 +323,7 @@ async function reveal(b: BackupInfo) {
 button { height: 30px; padding: 0 10px; border: 1px solid var(--border); border-radius: var(--radius-control); background: var(--bg); color: var(--text); cursor: pointer; font: inherit; font-size: 12px; }
 button:disabled { opacity: 0.55; cursor: default; }
 .message { margin: 0; font-size: 12px; color: var(--status-error); }
+.load-failed { padding: 12px; border: 1px solid var(--status-error); border-radius: var(--radius-md); }
 .table-wrap { overflow: auto; border: 1px solid var(--border); border-radius: var(--radius-md); }
 table { width: 100%; border-collapse: collapse; font-size: 12px; }
 th, td { padding: 6px 8px; border-bottom: 1px solid var(--border); text-align: left; white-space: nowrap; }

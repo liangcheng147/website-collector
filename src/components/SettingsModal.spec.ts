@@ -10,6 +10,7 @@ import { THEME_CACHE_KEY, PALETTE_CACHE_KEY } from '../store/settings'
 import { resetTableLayout, tableLayout } from '../composables/useTableLayout'
 import { SIDEBAR_WIDTH_STORAGE_KEY } from '../composables/useSidebarResize'
 import SettingsModal from './SettingsModal.vue'
+import BackupManagerModal from './BackupManagerModal.vue'
 import type { AppData, BackupInfo, Site } from '../types'
 
 const getDataFilePathMock = vi.fn()
@@ -993,9 +994,9 @@ describe('SettingsModal', () => {
     await mountModal()
     await openTab('settings-tab-storage')
     const text = document.body.textContent || ''
-    expect(text).toContain('本地备份')
+    expect(text).toContain('备份与恢复')
     expect(text).toContain('最近 30 份')
-    expect(text).toContain('备份频率')
+    expect(text).toContain('自动备份')
     expect(document.body.querySelector('[data-testid="backup-frequency"]')).not.toBeNull()
     expect(text).toContain('暂无备份')
     expect(listBackupsMock).toHaveBeenCalled()
@@ -1023,79 +1024,35 @@ describe('SettingsModal', () => {
     expect(getDataUsageMock).toHaveBeenCalled()
   })
 
-  it('lists backups with file name and size', async () => {
+  it('shows the last backup from real metadata and the empty state', async () => {
+    const created = new Date(2026, 11, 23, 10, 32).getTime()
     listBackupsMock.mockResolvedValue([
-      backupInfo('backup-20260102-030405.json', 2048),
-      backupInfo('backup-20260101-000000.json', 512),
+      backupInfo('backup-20261223-103200.json', 2048, created),
+      backupInfo('backup-20260101-000000.json', 512, 0),
     ])
     await mountModal()
     await openTab('settings-tab-storage')
-    const text = document.body.textContent || ''
-    expect(text).toContain('backup-20260102-030405.json')
-    expect(text).toContain('backup-20260101-000000.json')
-    expect(text).toContain('2 KB')
-    expect(text).toContain('512 B')
-    expect(text).toContain('自动')
-    expect(document.body.querySelectorAll('[data-testid="backup-lock"]')).toHaveLength(2)
-    expect(document.body.querySelectorAll('[data-testid="backup-delete"]')).toHaveLength(2)
-    expect(document.body.querySelectorAll('[data-testid="backup-row"]')).toHaveLength(2)
-  })
+    expect(document.body.querySelector('[data-testid="backup-last"]')?.textContent).toBe(new Date(created).toLocaleString())
+    expect(document.body.textContent).not.toContain('暂无备份')
 
-  it('does not restore until the warning dialog is confirmed', async () => {
-    const target = backupInfo('backup-20260101-000000.json')
-    listBackupsMock.mockResolvedValue([target])
-    const store = useAppStore()
-    store.data = seedData(['a'])
-    await mountModal()
-    await openTab('settings-tab-storage')
-    const restoreBtn = document.body.querySelector('[aria-label="恢复备份 backup-20260101-000000.json"]') as HTMLElement
-    restoreBtn.click()
-    await nextTick()
-    expect(restoreBackupMock).not.toHaveBeenCalled()
-    const negative = Array.from(document.body.querySelectorAll('.n-dialog button'))
-      .find(el => el.textContent?.includes('取消')) as HTMLElement
-    negative.click()
-    await nextTick()
-    expect(restoreBackupMock).not.toHaveBeenCalled()
-    expect(store.data.sites.map(s => s.id)).toEqual(['a'])
-  })
-
-  it('replaces store data and refreshes the list after a successful restore', async () => {
-    const target = backupInfo('backup-20260101-000000.json')
-    listBackupsMock.mockResolvedValue([target])
-    restoreBackupMock.mockResolvedValue({data: seedData(['restored']), stamp: { path: 'fixture/websites.json', mtimeMs: 2, size: 12 }})
-    const store = useAppStore()
-    store.data = seedData(['a'])
-    await mountModal()
-    await openTab('settings-tab-storage')
-    ;(document.body.querySelector('[aria-label="恢复备份 backup-20260101-000000.json"]') as HTMLElement).click()
-    await nextTick()
-    const positive = Array.from(document.body.querySelectorAll('.n-dialog button'))
-      .find(el => el.textContent?.trim() === '恢复') as HTMLElement
-    positive.click()
+    listBackupsMock.mockResolvedValue([])
+    ;(document.body.querySelector('[data-testid="btn-create-backup"]') as HTMLElement).click()
     await flushPromises()
-    expect(restoreBackupMock).toHaveBeenCalledWith(target.path, expect.anything())
-    expect(store.data.sites.map(s => s.id)).toEqual(['restored'])
-    expect(document.body.textContent).toContain('已恢复备份：backup-20260101-000000.json')
-    expect(listBackupsMock.mock.calls.length).toBeGreaterThanOrEqual(2)
+    expect(document.body.querySelector('[data-testid="backup-last"]')?.textContent).toBe('暂无备份')
   })
 
-  it('keeps current data and shows an error when restore fails', async () => {
-    const target = backupInfo('backup-20260101-000000.json')
-    listBackupsMock.mockResolvedValue([target])
-    restoreBackupMock.mockRejectedValue(new Error('boom'))
-    const store = useAppStore()
-    store.data = seedData(['a'])
+  it('shows a load error with retry instead of faking an empty list', async () => {
+    listBackupsMock.mockRejectedValueOnce(new Error('boom'))
     await mountModal()
     await openTab('settings-tab-storage')
-    ;(document.body.querySelector('[aria-label="恢复备份 backup-20260101-000000.json"]') as HTMLElement).click()
-    await nextTick()
-    const positive = Array.from(document.body.querySelectorAll('.n-dialog button'))
-      .find(el => el.textContent?.trim() === '恢复') as HTMLElement
-    positive.click()
+    expect(document.body.querySelector('[data-testid="backup-load-error"]')?.textContent).toContain('读取备份失败')
+    expect(document.body.querySelector('[data-testid="btn-backup-retry"]')).not.toBeNull()
+
+    listBackupsMock.mockResolvedValue([backupInfo('backup-20260102-030405.json', 2048, 1_700_000_000_000)])
+    ;(document.body.querySelector('[data-testid="btn-backup-retry"]') as HTMLElement).click()
     await flushPromises()
-    expect(store.data.sites.map(s => s.id)).toEqual(['a'])
-    expect(document.body.textContent).toContain('恢复失败')
+    expect(document.body.querySelector('[data-testid="backup-load-error"]')).toBeNull()
+    expect(document.body.textContent).toContain(new Date(1_700_000_000_000).toLocaleString())
   })
 
   it('creates a manual backup and reloads the list', async () => {
@@ -1109,82 +1066,22 @@ describe('SettingsModal', () => {
     expect(listBackupsMock.mock.calls.length).toBeGreaterThanOrEqual(2)
   })
 
-  it('restores the newest backup from the dedicated latest entry after confirmation', async () => {
-    const newest = backupInfo('backup-20260102-030405.json', 2048)
-    const older = backupInfo('backup-20260101-000000.json', 512)
-    listBackupsMock.mockResolvedValue([newest, older])
-    restoreBackupMock.mockResolvedValue({data: seedData(['restored']), stamp: { path: 'fixture/websites.json', mtimeMs: 2, size: 12 }})
-    const store = useAppStore()
-    store.data = seedData(['a'])
+  it('opens the backup manager, refreshes the summary on change and returns to storage', async () => {
+    const callsBefore = listBackupsMock.mock.calls.length
     await mountModal()
+    const wrapper = mounted[mounted.length - 1]
     await openTab('settings-tab-storage')
-    ;(document.body.querySelector('[data-testid="btn-restore-latest-backup"]') as HTMLElement).click()
+    expect(wrapper.findComponent(BackupManagerModal).exists()).toBe(false)
+    ;(document.body.querySelector('[data-testid="btn-backup-manager"]') as HTMLElement).click()
     await nextTick()
-    const positive = Array.from(document.body.querySelectorAll('.n-dialog button'))
-      .find(el => el.textContent?.trim() === '恢复') as HTMLElement
-    positive.click()
+    const manager = wrapper.findComponent(BackupManagerModal)
+    expect(manager.exists()).toBe(true)
+    manager.vm.$emit('changed')
     await flushPromises()
-    expect(restoreBackupMock).toHaveBeenCalledWith(newest.path, expect.anything())
-    expect(store.data.sites.map(s => s.id)).toEqual(['restored'])
-  })
-
-  it('ignores repeated restore clicks while a confirm dialog is open', async () => {
-    const target = backupInfo('backup-20260101-000000.json')
-    listBackupsMock.mockResolvedValue([target])
-    restoreBackupMock.mockResolvedValue({data: seedData(['restored']), stamp: { path: 'fixture/websites.json', mtimeMs: 2, size: 12 }})
-    const store = useAppStore()
-    store.data = seedData(['a'])
-    await mountModal()
-    await openTab('settings-tab-storage')
-    const restoreBtn = document.body.querySelector('[aria-label="恢复备份 backup-20260101-000000.json"]') as HTMLElement
-    restoreBtn.click()
-    restoreBtn.click()
+    expect(listBackupsMock.mock.calls.length).toBeGreaterThan(callsBefore)
+    ;(document.body.querySelector('[data-testid="bm-close"]') as HTMLElement).click()
     await nextTick()
-    const positives = Array.from(document.body.querySelectorAll('.n-dialog button'))
-      .filter(el => el.textContent?.trim() === '恢复')
-    expect(positives).toHaveLength(1)
-    ;(positives[0] as HTMLElement).click()
-    await nextTick()
-    await nextTick()
-    expect(restoreBackupMock).toHaveBeenCalledTimes(1)
-  })
-
-  it('re-arms the restore entry after cancelling the confirmation', async () => {
-    const target = backupInfo('backup-20260101-000000.json')
-    listBackupsMock.mockResolvedValue([target])
-    const store = useAppStore()
-    store.data = seedData(['a'])
-    await mountModal()
-    await openTab('settings-tab-storage')
-    const restoreBtn = document.body.querySelector('[aria-label="恢复备份 backup-20260101-000000.json"]') as HTMLElement
-    restoreBtn.click()
-    await nextTick()
-    expect(restoreBtn.className).toContain('n-button--disabled')
-    const negative = Array.from(document.body.querySelectorAll('.n-dialog button'))
-      .find(el => el.textContent?.includes('取消')) as HTMLElement
-    negative.click()
-    await nextTick()
-    expect(restoreBtn.className).not.toContain('n-button--disabled')
-    expect(restoreBackupMock).not.toHaveBeenCalled()
-  })
-
-  it('预览后收藏被其他窗口修改时拒绝恢复', async () => {
-    const target = backupInfo('backup-20260101-000000.json')
-    listBackupsMock.mockResolvedValue([target])
-    const store = useAppStore()
-    store.data = seedData(['a'])
-    store.libraryStamp = { path: 'fixture/websites.json', mtimeMs: 1, size: 1 }
-    await mountModal()
-    await openTab('settings-tab-storage')
-    ;(document.body.querySelector('[aria-label="恢复备份 backup-20260101-000000.json"]') as HTMLElement).click()
-    await nextTick()
-    store.libraryStamp = { path: 'other/websites.json', mtimeMs: 5, size: 5 }
-    const positive = Array.from(document.body.querySelectorAll('.n-dialog button'))
-      .find(el => el.textContent?.trim() === '恢复') as HTMLElement
-    positive.click()
-    await flushPromises()
-    expect(restoreBackupMock).not.toHaveBeenCalled()
-    expect(store.data.sites.map(s => s.id)).toEqual(['a'])
-    expect(document.body.textContent).toContain('收藏已变化')
+    expect(wrapper.findComponent(BackupManagerModal).exists()).toBe(false)
+    expect(document.body.querySelector('[data-testid="storage-pane"]')).not.toBeNull()
   })
 })
