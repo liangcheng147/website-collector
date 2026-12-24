@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch, nextTick } from 'vue'
+import { computed, ref, watch, nextTick, onMounted, onBeforeUnmount } from 'vue'
 import { NDropdown } from 'naive-ui'
 import {
   AlertTriangle, Trash2, Layers, Inbox, Star, History, Plus, Ellipsis, ChevronRight, ChevronDown,
@@ -17,14 +17,77 @@ const emit = defineEmits(['manage'])
 const showAdd = ref(false)
 const folded = computed(() => store.sidebarFolded)
 const flyout = ref<'categories' | 'tags' | null>(null)
+/** 折叠窄栏的访问菜单：与分类/标签浮层互斥，同一时间只开一个。 */
+const historyOpen = ref(false)
+const historyBtnEl = ref<HTMLElement>()
+const categoriesBtnEl = ref<HTMLElement>()
+const tagsBtnEl = ref<HTMLElement>()
+const flyoutEl = ref<HTMLElement>()
 
 function setView(kind: View['kind'], id?: string) {
   store.setView({ kind, id })
 }
-function toggleFold() { store.toggleSidebarFold() }
+function closeOverlays() {
+  flyout.value = null
+  historyOpen.value = false
+}
+function toggleFold() {
+  closeOverlays()
+  store.toggleSidebarFold()
+}
+function openManage() {
+  closeOverlays()
+  emit('manage')
+}
 function toggleFlyout(kind: 'categories' | 'tags') {
+  historyOpen.value = false
   flyout.value = flyout.value === kind ? null : kind
 }
+function onHistoryShow(show: boolean) {
+  historyOpen.value = show
+  if (show) flyout.value = null
+}
+function flyoutTrigger() {
+  return flyout.value === 'categories' ? categoriesBtnEl.value : tagsBtnEl.value
+}
+function closeFlyout() {
+  const trigger = flyoutTrigger()
+  flyout.value = null
+  trigger?.focus()
+}
+/** Esc 只关最上层，并把焦点还给触发器；窗口空间变化时关闭浮层，避免悬空。 */
+function onKeydown(e: KeyboardEvent) {
+  if (e.key !== 'Escape') return
+  if (flyout.value) {
+    e.stopPropagation()
+    closeFlyout()
+  } else if (historyOpen.value) {
+    historyOpen.value = false
+    historyBtnEl.value?.focus()
+  }
+}
+/** 点击浮层外部（触发器除外）关闭；点击当前分类行也关闭，避免浮层悬空。 */
+function onDocPointerDown(e: PointerEvent) {
+  if (!flyout.value) return
+  const target = e.target as Node | null
+  if (!target) return
+  if (flyoutEl.value?.contains(target) || flyoutTrigger()?.contains(target)) return
+  closeFlyout()
+}
+function onFlyoutBodyClick(e: MouseEvent) {
+  const target = e.target as HTMLElement | null
+  if (target?.closest('.tree-row')) closeFlyout()
+}
+onMounted(() => {
+  window.addEventListener('keydown', onKeydown)
+  window.addEventListener('resize', closeOverlays)
+  document.addEventListener('pointerdown', onDocPointerDown)
+})
+onBeforeUnmount(() => {
+  window.removeEventListener('keydown', onKeydown)
+  window.removeEventListener('resize', closeOverlays)
+  document.removeEventListener('pointerdown', onDocPointerDown)
+})
 function onAllMenu(e: MouseEvent) { e.preventDefault(); showAdd.value = true }
 function isCollapsed(g: string) { return store.settings.sidebarCollapsed.includes(g) }
 function toggleGroup(g: string) {
@@ -101,7 +164,7 @@ const actions = [
   { label: '分类管理', key: 'manage' },
 ]
 function categoryAction(key: string) {
-  if (key === 'manage') { emit('manage'); return }
+  if (key === 'manage') { openManage(); return }
   if (isCollapsed('分类')) toggleGroup('分类')
   if (key === 'expand') store.expandAllCategories()
   else store.collapseAllCategories()
@@ -207,15 +270,15 @@ watch(canExpand, (v) => { if (!v) tagExpanded.value = false })
         <button class="rail-btn" :class="{ active: store.view.kind === 'stars' }" data-testid="side-rail-stars" title="星标收藏" aria-label="星标收藏" @click="setView('stars')">
           <Star :size="17" />
         </button>
-        <n-dropdown trigger="click" :options="[...views]" @select="key => setView(key)">
-          <button class="rail-btn" :class="{ active: !!activity }" data-testid="side-rail-history" :title="activity?.label ?? '访问与添加'" :aria-label="activity?.label ?? '访问与添加'">
+        <n-dropdown trigger="click" v-model:show="historyOpen" :options="[...views]" @select="key => setView(key)" @update:show="onHistoryShow">
+          <button ref="historyBtnEl" class="rail-btn" :class="{ active: !!activity }" data-testid="side-rail-history" :title="activity?.label ?? '访问与添加'" :aria-label="activity?.label ?? '访问与添加'" :aria-expanded="historyOpen">
             <History :size="17" />
           </button>
         </n-dropdown>
-        <button class="rail-btn" :class="{ active: flyout === 'categories' }" data-testid="side-rail-categories" title="分类" aria-label="分类" :aria-expanded="flyout === 'categories'" @click="toggleFlyout('categories')">
+        <button ref="categoriesBtnEl" class="rail-btn" :class="{ active: flyout === 'categories' }" data-testid="side-rail-categories" title="分类" aria-label="分类" :aria-expanded="flyout === 'categories'" @click="toggleFlyout('categories')">
           <FolderTree :size="17" />
         </button>
-        <button class="rail-btn" :class="{ active: flyout === 'tags' }" data-testid="side-rail-tags" title="标签" aria-label="标签" :aria-expanded="flyout === 'tags'" @click="toggleFlyout('tags')">
+        <button ref="tagsBtnEl" class="rail-btn" :class="{ active: flyout === 'tags' }" data-testid="side-rail-tags" title="标签" aria-label="标签" :aria-expanded="flyout === 'tags'" @click="toggleFlyout('tags')">
           <Tags :size="17" />
         </button>
         <div class="rail-spacer" />
@@ -225,16 +288,16 @@ watch(canExpand, (v) => { if (!v) tagExpanded.value = false })
         <button class="rail-btn" :class="{ active: store.view.kind === 'recycle' }" data-testid="side-rail-recycle" title="回收站" aria-label="回收站" @click="setView('recycle')">
           <Trash2 :size="17" /><span v-if="store.trashedSites.length" class="rail-badge">{{ store.trashedSites.length }}</span>
         </button>
-        <button class="rail-btn" data-testid="side-rail-manage" title="管理" aria-label="管理" @click="emit('manage')">
+        <button class="rail-btn" data-testid="side-rail-manage" title="管理" aria-label="管理" @click="openManage">
           <Settings2 :size="17" />
         </button>
       </nav>
-      <div v-if="flyout" class="side-flyout" data-testid="side-flyout" role="dialog" :aria-label="flyout === 'categories' ? '分类' : '标签'">
+      <div v-if="flyout" ref="flyoutEl" class="side-flyout" data-testid="side-flyout" role="dialog" :aria-label="flyout === 'categories' ? '分类' : '标签'">
         <div class="flyout-head">
           <b>{{ flyout === 'categories' ? '分类' : '标签' }}</b>
-          <button class="flyout-close" aria-label="关闭浮层" @click="flyout = null"><ChevronRight :size="14" /></button>
+          <button class="flyout-close" aria-label="关闭浮层" @click="closeFlyout"><ChevronRight :size="14" /></button>
         </div>
-        <div v-if="flyout === 'categories'" class="flyout-body">
+        <div v-if="flyout === 'categories'" class="flyout-body" @click="onFlyoutBodyClick">
           <CategoryNode v-for="c in store.data.categories" :key="c.id" :cat="c" :depth="0" :force-expanded="true" />
         </div>
         <div v-else class="flyout-body flyout-tags">
@@ -265,9 +328,18 @@ watch(canExpand, (v) => { if (!v) tagExpanded.value = false })
         <button class="side-row" :class="{ active: store.view.kind === 'stars' }" @click="setView('stars')">
           <Star :size="16" />星标收藏<span class="cnt">{{ store.data.sites.filter(s => s.starred).length }}</span>
         </button>
-        <n-dropdown trigger="click" :options="[...views]" @select="key => setView(key)">
-          <button class="side-row" :class="{ active: !!activity }" data-testid="side-history"><History :size="16" />{{ activity?.label ?? '访问与添加' }}<ChevronDown class="cnt" :size="13" /></button>
-        </n-dropdown>
+        <div class="sidebar-history" data-testid="sidebar-history-group">
+          <button class="group-label" :aria-expanded="!isCollapsed('访问与添加')" data-testid="side-history-toggle" @click="toggleGroup('访问与添加')">
+            <ChevronRight v-if="isCollapsed('访问与添加')" :size="13" /><ChevronDown v-else :size="13" />访问与添加
+            <span v-if="isCollapsed('访问与添加') && activity" class="group-active-hint">{{ activity.label }}</span>
+          </button>
+          <template v-if="!isCollapsed('访问与添加')">
+            <button v-for="v in views" :key="v.key" class="side-row history-sub" :class="{ active: store.view.kind === v.key }"
+              :data-testid="'side-history-' + v.key" @click="setView(v.key)">
+              {{ v.label }}
+            </button>
+          </template>
+        </div>
         <div class="group-head">
           <button class="group-label" :aria-expanded="!isCollapsed('分类')" @click="toggleGroup('分类')">
             <ChevronRight v-if="isCollapsed('分类')" :size="13" /><ChevronDown v-else :size="13" />我的分类
@@ -312,7 +384,7 @@ watch(canExpand, (v) => { if (!v) tagExpanded.value = false })
           <Trash2 :size="16" />回收站<span class="cnt">{{ store.trashedSites.length }}</span>
         </button>
         <div class="side-foot-actions">
-          <button class="side-action" data-testid="side-manage" title="管理分类、标签、重复链接和链接健康" @click="emit('manage')"><Settings2 :size="14" />管理中心</button>
+          <button class="side-action" data-testid="side-manage" title="管理分类、标签、重复链接和链接健康" @click="openManage"><Settings2 :size="14" />管理中心</button>
         </div>
       </div>
     </template>

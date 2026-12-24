@@ -317,5 +317,61 @@ describe('Sidebar', () => {
       expect(w.findComponent(Sidebar).emitted('manage')).toBeTruthy()
       expect(w.find('[data-testid="side-cleanup"]').exists()).toBe(false)
     })
+
+    it('访问与添加默认展开，四个子项按原顺序切换视图且不自动收起', async () => {
+      const store = useAppStore()
+      const w = mountWithDialog(Sidebar)
+      const toggle = w.get('[data-testid="side-history-toggle"]')
+      expect(toggle.attributes('aria-expanded')).toBe('true')
+      expect(w.findAll('.history-sub').map(i => i.text())).toEqual(['最近访问', '经常访问', '最近添加', '90 天未访问'])
+      await w.get('[data-testid="side-history-recent"]').trigger('click')
+      expect(store.view).toEqual({ kind: 'recent' })
+      expect(w.findAll('.history-sub')).toHaveLength(4)
+      expect(w.get('[data-testid="side-history-recent"]').classes()).toContain('active')
+    })
+
+    it('收起访问与添加后提示活动项，只改写该分组记忆', async () => {
+      const store = useAppStore()
+      store.view = { kind: 'idle' }
+      const w = mountWithDialog(Sidebar)
+      await w.get('[data-testid="side-history-toggle"]').trigger('click')
+      expect(store.settings.sidebarCollapsed).toEqual(['访问与添加'])
+      expect(w.findAll('.history-sub')).toHaveLength(0)
+      expect(w.get('.group-active-hint').text()).toBe('90 天未访问')
+    })
+
+    it('折叠窄栏浮层 Esc 关闭并把焦点还给触发器，切换浮层互斥', async () => {
+      const store = useAppStore()
+      store.toggleSidebarFold(true)
+      const w = mountWithDialog(Sidebar, { attachTo: document.body })
+      await w.get('[data-testid="side-rail-categories"]').trigger('click')
+      expect(w.get('[data-testid="side-flyout"]').attributes('aria-label')).toBe('分类')
+      await w.get('[data-testid="side-rail-tags"]').trigger('click')
+      expect(w.get('[data-testid="side-flyout"]').attributes('aria-label')).toBe('标签')
+      ;(w.get('[data-testid="side-rail-tags"]').element as HTMLElement).focus()
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }))
+      await nextTick()
+      expect(w.find('[data-testid="side-flyout"]').exists()).toBe(false)
+      expect(document.activeElement).toBe(w.get('[data-testid="side-rail-tags"]').element)
+      w.unmount()
+    })
+
+    it('折叠窄栏浮层点击外部或选中当前项后关闭', async () => {
+      const store = useAppStore()
+      store.toggleSidebarFold(true)
+      store.data.categories = [{ id: 'c1', name: '开发', children: [] }]
+      store.view = { kind: 'category', id: 'c1' }
+      const w = mountWithDialog(Sidebar, { attachTo: document.body })
+      await w.get('[data-testid="side-rail-categories"]').trigger('click')
+      // 视图未变时点击当前分类行也应关闭
+      await w.get('.side-flyout .tree-row').trigger('click')
+      expect(w.find('[data-testid="side-flyout"]').exists()).toBe(false)
+
+      await w.get('[data-testid="side-rail-categories"]').trigger('click')
+      document.body.dispatchEvent(new Event('pointerdown', { bubbles: true }))
+      await nextTick()
+      expect(w.find('[data-testid="side-flyout"]').exists()).toBe(false)
+      w.unmount()
+    })
   })
 })

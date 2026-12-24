@@ -22,11 +22,13 @@ export interface Stage03MockOptions {
   tagCount?: number
   /** 一级分类数量，默认 16（>15 才显示分类搜索）。 */
   categoryCount?: number
+  /** 把 set_settings 写回 localStorage，用于验证重启后的设置记忆。 */
+  persistSettings?: boolean
 }
 
 export async function mockStage03(page: Page, opts: Stage03MockOptions = {}) {
-  const { siteCount = 10000, zoom = 100, tagCount = 9, categoryCount = 16 } = opts
-  await page.addInitScript(({ siteCount, zoom, tagCount, categoryCount }) => {
+  const { siteCount = 10000, zoom = 100, tagCount = 9, categoryCount = 16, persistSettings = false } = opts
+  await page.addInitScript(({ siteCount, zoom, tagCount, categoryCount, persistSettings }) => {
     const tagNames = ['前端', '后端', '工具', '文档', '设计', '框架', '数据库', '运维', '测试']
     const tags = Array.from({ length: tagCount }, (_, i) => i < tagNames.length ? tagNames[i] : `标签${i}`)
     const categories = Array.from({ length: categoryCount }, (_, i) => ({
@@ -85,6 +87,8 @@ export async function mockStage03(page: Page, opts: Stage03MockOptions = {}) {
           case 'save_data_checked': return { ok: true, stamp: { path: 'fixture/websites.json', mtimeMs: 2, size: 2 } }
           case 'save_data':
           case 'set_settings':
+            if (persistSettings && args?.settings) localStorage.settings = JSON.stringify(args.settings)
+            return undefined
           case 'mark_boot_started':
           case 'show_main_window':
           case 'set_data_dir':
@@ -95,14 +99,17 @@ export async function mockStage03(page: Page, opts: Stage03MockOptions = {}) {
           case 'export_json_to_file':
           case 'export_bookmarks_html_to_file':
             return undefined
-          case 'get_settings':
+          case 'get_settings': {
+            const saved = persistSettings ? JSON.parse(localStorage.settings ?? '{}') : {}
             return {
               theme: 'system', palette: 'graphite', zoom,
               sidebarCollapsed: [], collapsedCategories: [],
               autoCheckUpdate: false, autoFetchFavicon: false,
               autoCheck: false, checkInterval: 0, checkScope: 'all',
               retryCount: 0, concurrency: 1, staleOnly: false, recordVisits: true, backupLimit: 10,
+              ...saved,
             }
+          }
           case 'get_data_location':
             return { dir: 'fixture', isFallback: false }
           case 'is_maximized':
@@ -130,7 +137,7 @@ export async function mockStage03(page: Page, opts: Stage03MockOptions = {}) {
         }
       },
     }
-  }, { siteCount, zoom, tagCount, categoryCount })
+  }, { siteCount, zoom, tagCount, categoryCount, persistSettings })
 }
 
 export async function bootStage03(page: Page, opts: Stage03MockOptions = {}) {

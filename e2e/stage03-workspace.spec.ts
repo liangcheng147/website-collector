@@ -115,6 +115,53 @@ test('侧栏折叠 48px 图标栏、分类/标签浮层、Ctrl+B 与恢复先前
   expect(Math.abs(await asideWidth(page) - 190)).toBeLessThanOrEqual(1)
 })
 
+for (const vp of [{ width: 1200, height: 800 }, { width: 900, height: 600 }]) {
+test(`访问与添加分组展开、记忆与窄栏浮层互斥关闭 ${vp.width}x${vp.height}`, async ({ page }) => {
+  await page.setViewportSize(vp)
+  await bootStage03(page, { siteCount: 120, persistSettings: true })
+  const group = page.locator('[data-testid="sidebar-history-group"]')
+  await expect(group.locator('.history-sub')).toHaveCount(4)
+  await expect(group.locator('.history-sub').nth(0)).toHaveText('最近访问')
+  await expect(group.locator('.history-sub').nth(3)).toHaveText('90 天未访问')
+
+  // 选中子项后保持分组展开，并切换结果集
+  await page.locator('[data-testid="side-history-frequent"]').click()
+  await expect(page.locator('[data-testid="side-history-frequent"]')).toHaveClass(/active/)
+  await expect(group.locator('.history-sub')).toHaveCount(4)
+
+  // 收起后标题提示活动项，其他分组不被改写，刷新后保持
+  await page.locator('[data-testid="side-history-toggle"]').click()
+  await expect(group.locator('.history-sub')).toHaveCount(0)
+  await expect(group.locator('.group-active-hint')).toHaveText('经常访问')
+  await expect(page.locator('.sidebar .group-label').filter({ hasText: '我的分类' })).toHaveAttribute('aria-expanded', 'true')
+  await page.reload()
+  await page.waitForLoadState('networkidle')
+  // 分组折叠记忆跨重启保留（活动项提示取决于当前视图，重启后回到全部网站）
+  await expect(page.locator('[data-testid="sidebar-history-group"] .history-sub')).toHaveCount(0)
+  await expect(page.locator('[data-testid="side-history-toggle"]')).toHaveAttribute('aria-expanded', 'false')
+
+  // 窄栏：访问菜单与分类/标签浮层互斥，Esc 关闭并回到触发器
+  await page.keyboard.press('Control+b')
+  await expect(page.locator('aside.sidebar')).toHaveClass(/folded/)
+  await page.locator('[data-testid="side-rail-history"]').click()
+  await expect(page.locator('.n-dropdown-menu')).toBeVisible()
+  await page.locator('.n-dropdown-option').getByText('经常访问').click()
+  await expect(page.locator('.n-dropdown-menu')).toHaveCount(0)
+
+  await page.locator('[data-testid="side-rail-tags"]').click()
+  await expect(page.locator('[data-testid="side-flyout"]')).toHaveAttribute('aria-label', '标签')
+  await page.keyboard.press('Escape')
+  await expect(page.locator('[data-testid="side-flyout"]')).toHaveCount(0)
+  await expect(page.locator('[data-testid="side-rail-tags"]')).toBeFocused()
+
+  // 点击浮层外部关闭
+  await page.locator('[data-testid="side-rail-tags"]').click()
+  await expect(page.locator('[data-testid="side-flyout"]')).toBeVisible()
+  await page.locator('[data-testid="search-input"]').click()
+  await expect(page.locator('[data-testid="side-flyout"]')).toHaveCount(0)
+})
+}
+
 test('分类搜索过滤并保留祖先路径，标签面板搜索多选、清空与管理', async ({ page }) => {
   await page.setViewportSize({ width: 1200, height: 800 })
   await bootStage03(page, { siteCount: 120 })
