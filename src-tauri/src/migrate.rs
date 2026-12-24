@@ -1205,7 +1205,7 @@ pub fn apply_migration_package(
                 if tests::pkg_hooks::should_fail(&root, &name) {
                     return Err(format!("模拟备份 {name} 写入失败"));
                 }
-                let target = root.join(entry.file_name());
+                let target = root.join(&name);
                 if !copy_new(&from, &target)? {
                     if crate::data::backup_is_locked(&target) {
                         skipped.push(format!("备份 {} 已锁定，跳过", entry.file_name().to_string_lossy()));
