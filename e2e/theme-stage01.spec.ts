@@ -1,5 +1,5 @@
 /**
- * Stage 01 acceptance: four themes × light/dark across main page, context menu,
+ * Stage 01 acceptance: eight themes × light/dark across main page, context menu,
  * settings/add modals and manage page, plus legacy palette mapping, system
  * theme switching, preview cancel, save failure/retry, restart and zoom.
  *
@@ -14,7 +14,7 @@ import path from 'node:path'
 const SHOTS = process.env.STAGE01_SCREENSHOTS === '1'
 const SHOT_DIR = path.resolve('output/playwright/stage01')
 
-type ThemeId = 'graphite' | 'harbor' | 'paper' | 'iris'
+type ThemeId = 'graphite' | 'harbor' | 'paper' | 'iris' | 'ink' | 'steel' | 'moss' | 'blueprint'
 type Mode = 'light' | 'dark'
 type TokenMap = Record<Mode, Record<string, string>>
 
@@ -47,6 +47,74 @@ const THEMES: Record<ThemeId, { radius: number; chip: number; tokens: TokenMap }
       dark: { bg: '#201e2b', side: '#272433', fg: '#f0ebfa', mut: '#b7adc9', p: '#c3aaff', soft: '#453663', rail: '#191625', tag: '#382e50', tagInk: '#d8c5ff' },
     },
   },
+  ink: {
+    radius: 2, chip: 2,
+    tokens: {
+      light: {
+        bg: '#ffffff', side: '#f4f4f1', fg: '#141413', mut: '#5b5b57', line: '#d8d8d2',
+        hover: '#efefea', p: '#141413', on: '#ffffff', soft: '#e7e7e1', rail: '#eeeee9',
+        railText: '#1b1b19', railMuted: '#686862', railHover: '#e2e2dc', railActive: '#141413',
+        railInk: '#ffffff', tag: '#eeeee8', tagInk: '#3b3b37', desk: '#dcdcd5',
+      },
+      dark: {
+        bg: '#121211', side: '#191918', fg: '#f0f0e9', mut: '#a1a19a', line: '#33332f',
+        hover: '#201f1d', p: '#f0f0e9', on: '#121211', soft: '#2c2c27', rail: '#0c0c0b',
+        railText: '#e8e8e1', railMuted: '#989890', railHover: '#1c1b19', railActive: '#f0f0e9',
+        railInk: '#121211', tag: '#24231f', tagInk: '#cfcfc5', desk: '#070706',
+      },
+    },
+  },
+  steel: {
+    radius: 0, chip: 0,
+    tokens: {
+      light: {
+        bg: '#f5f6f5', side: '#ebeceb', fg: '#182026', mut: '#56616a', line: '#c9ced1',
+        hover: '#e8ebec', p: '#27363f', on: '#ffffff', soft: '#dde4e8', rail: '#e3e6e7',
+        railText: '#1d272e', railMuted: '#59656d', railHover: '#d6dadd', railActive: '#27363f',
+        railInk: '#ffffff', tag: '#e4e8ea', tagInk: '#3a4852', desk: '#d4d8da',
+      },
+      dark: {
+        bg: '#14191c', side: '#1a2125', fg: '#e6ecef', mut: '#9fabb2', line: '#354148',
+        hover: '#222b30', p: '#c2d3dc', on: '#10171b', soft: '#2b3a43', rail: '#0f1417',
+        railText: '#dde5e9', railMuted: '#94a1a9', railHover: '#1d262b', railActive: '#c2d3dc',
+        railInk: '#10171b', tag: '#243037', tagInk: '#bccbd4', desk: '#080c0e',
+      },
+    },
+  },
+  moss: {
+    radius: 4, chip: 3,
+    tokens: {
+      light: {
+        bg: '#fbfcf8', side: '#f1f4ec', fg: '#1e2a20', mut: '#5c6b5d', line: '#dde4d8',
+        hover: '#eef3e8', p: '#4c6328', on: '#ffffff', soft: '#dde9c8', rail: '#eef2e6',
+        railText: '#243322', railMuted: '#61705d', railHover: '#e3ead9', railActive: '#4c6328',
+        railInk: '#ffffff', tag: '#e9efdd', tagInk: '#4f6027', desk: '#dfe4d7',
+      },
+      dark: {
+        bg: '#181d16', side: '#1e241b', fg: '#eaf0e2', mut: '#a8b3a0', line: '#313a2d',
+        hover: '#252d22', p: '#b9cf82', on: '#1c260c', soft: '#33421f', rail: '#121610',
+        railText: '#e2ead8', railMuted: '#9aa792', railHover: '#20271c', railActive: '#4c6328',
+        railInk: '#f3f9e8', tag: '#293124', tagInk: '#c4d49a', desk: '#0b0f09',
+      },
+    },
+  },
+  blueprint: {
+    radius: 3, chip: 2,
+    tokens: {
+      light: {
+        bg: '#fbfdff', side: '#eff5fa', fg: '#172736', mut: '#556b7e', line: '#d8e4ee',
+        hover: '#e8f2f9', p: '#1b4f7a', on: '#ffffff', soft: '#d5e8f4', rail: '#edf4fa',
+        railText: '#18344a', railMuted: '#546b7f', railHover: '#e0ecf5', railActive: '#1b4f7a',
+        railInk: '#ffffff', tag: '#e2eef6', tagInk: '#235a7f', desk: '#dae4ec',
+      },
+      dark: {
+        bg: '#0d151d', side: '#121d28', fg: '#e6eff6', mut: '#9db0c1', line: '#283948',
+        hover: '#182733', p: '#8fd3f4', on: '#08212e', soft: '#1f3d50', rail: '#08111a',
+        railText: '#dfeaf3', railMuted: '#8da2b5', railHover: '#152431', railActive: '#8fd3f4',
+        railInk: '#08212e', tag: '#1b2f3d', tagInk: '#a8d8ef', desk: '#060b10',
+      },
+    },
+  },
 }
 
 const STATUS = {
@@ -72,6 +140,22 @@ const BASE_SETTINGS = {
 function hexToRgb(hex: string): string {
   const value = parseInt(hex.slice(1), 16)
   return `rgb(${(value >> 16) & 255}, ${(value >> 8) & 255}, ${value & 255})`
+}
+
+function insetCount(shadow: string): number {
+  return (shadow.match(/\binset\b/g) ?? []).length
+}
+
+function expectTranslucentShadow(shadow: string, px?: string) {
+  expect(shadow).not.toBe('none')
+  if (px) expect(shadow).toContain(px)
+  expect(shadow).toMatch(/(?:,|\/)\s*0?\.\d+\)/)
+}
+
+function expectVisibleBackground(value: string) {
+  expect(value).not.toBe('transparent')
+  expect(value).not.toBe('rgba(0, 0, 0, 0)')
+  expect(value).not.toMatch(/(?:,|\/)\s*0(?:\.0+)?\)$/)
 }
 
 interface Seed {
@@ -679,6 +763,370 @@ test.describe('Stage 01 themes', () => {
     await expect(page.locator('.site-table tbody tr:not([aria-hidden="true"])')).toHaveCount(4)
     await screenshot(page, 'restart-paper-dark')
   })
+
+  for (const [palette, label] of [
+    ['ink', '铅印'],
+    ['steel', '钢构'],
+    ['moss', '苔墨'],
+    ['blueprint', '蓝晒'],
+  ] as const) {
+    test(`新主题视觉：${label}`, async ({ page }) => {
+      test.setTimeout(60_000)
+      // 关闭过渡动画，避免读取到搜索框/按钮背景色的过渡中间值
+      await page.emulateMedia({ reducedMotion: 'reduce' })
+      await boot(page)
+      for (const mode of ['light', 'dark'] as Mode[]) {
+        await applyAppearance(page, palette, mode)
+        const t = THEMES[palette].tokens[mode]
+        const c = (key: string) => hexToRgb(t[key])
+        const tag = `${palette}-${mode}`
+        const mono = (font: string) => expect(font, `${tag} mono font`).toContain('Geist Variable Mono')
+        const notMono = (font: string) => expect(font, `${tag} UI font`).not.toContain('Geist Variable Mono')
+
+        const base = await page.evaluate(() => {
+          const read = (selector: string, props: string[], pseudo?: string) => {
+            const el = document.querySelector(selector)
+            if (!el) throw new Error(`missing selector: ${selector}`)
+            const cs = getComputedStyle(el, pseudo ?? null)
+            return Object.fromEntries(props.map(prop => [prop, cs.getPropertyValue(prop)]))
+          }
+          const spacer = document.querySelector('.site-table tbody td.spacer')
+          return {
+            titlebar: read('.titlebar', ['background-color', 'border-bottom-width', 'border-bottom-style', 'border-bottom-color']),
+            mark: read('.titlebar .mark', ['border-radius']),
+            brand: read('.titlebar .brand', ['letter-spacing', 'font-weight']),
+            btns: read('.titlebar .btns span', ['border-left-width', 'border-left-style', 'border-left-color', 'color']),
+            topbar: read('.topbar', ['background-color', 'border-bottom-width', 'border-bottom-style', 'border-bottom-color']),
+            sidebar: read('.sidebar', ['background-color', 'background-image', 'background-size']),
+            sideRow: read('.sidebar .side-row', ['border-radius']),
+            cnt: read('.sidebar .cnt', ['font-family']),
+            groupLabel: read('.sidebar .group-label', ['color', 'font-family', 'font-weight', 'letter-spacing']),
+            groupBefore: read('.sidebar .group-label', ['content'], '::before'),
+            tagChip: read('.sidebar .tag-chip', [
+              'background-color', 'color', 'border-top-width', 'border-top-style', 'border-top-color',
+              'border-radius', 'box-shadow', 'font-family',
+            ]),
+            search: read('.topbar .topbar-search', ['background-color', 'font-family', 'border-radius']),
+            searchWrapper: read('.topbar .topbar-search .n-input-wrapper', ['border-radius']),
+            searchBorder: read('.topbar .topbar-search .n-input__border', [
+              'border-top-width', 'border-top-style', 'border-top-color', 'border-radius',
+            ]),
+            topbarBtn: read('.topbar .n-button.topbar-btn', [
+              'border-top-width', 'border-top-style', 'border-top-color', 'border-radius', 'background-color',
+            ]),
+            addBtn: read('.add-segmented .n-button', [
+              'border-top-width', 'border-top-style', 'border-top-color', 'border-radius',
+              'box-shadow', 'font-family', 'font-weight',
+            ]),
+            addMain: read('.add-segmented [data-testid="btn-add"]', ['font-weight']),
+            th: read('.site-table thead th', [
+              'background-color', 'color', 'border-bottom-width', 'border-bottom-style', 'border-bottom-color',
+              'box-shadow', 'font-family', 'font-weight', 'letter-spacing',
+            ]),
+            thLast: read('.site-table thead th:last-child', ['box-shadow']),
+            td: read('.site-table tbody tr:not([aria-hidden="true"]) td.site-name', [
+              'border-bottom-width', 'border-bottom-style', 'border-bottom-color', 'box-shadow',
+            ]),
+            tdLast: read('.site-table tbody tr:not([aria-hidden="true"]) td:last-child', ['box-shadow']),
+            spacerShadow: spacer ? getComputedStyle(spacer).boxShadow : null,
+            nameText: read('.site-table tbody tr:not([aria-hidden="true"]) .name-text', ['font-weight']),
+            linkText: read('.site-table tbody tr:not([aria-hidden="true"]) .link-text', ['font-family']),
+            checkTime: read('.site-table tbody tr:not([aria-hidden="true"]) .check-time', ['font-family']),
+            chip: read('.site-table tbody tr:not([aria-hidden="true"]) .tags-cell .chip', [
+              'background-color', 'color', 'border-top-width', 'border-top-style', 'border-top-color',
+              'border-radius', 'padding-left', 'padding-right', 'box-shadow', 'font-family',
+            ]),
+            statusbar: read('.statusbar', [
+              'background-color', 'border-top-width', 'border-top-style', 'border-top-color', 'font-family',
+            ]),
+          }
+        })
+
+        if (palette === 'ink') {
+          expect(base.titlebar['background-color'], tag).toBe(c('bg'))
+          expect(base.titlebar['border-bottom-width'], tag).toBe('2px')
+          expect(base.titlebar['border-bottom-style'], tag).toBe('solid')
+          expect(base.titlebar['border-bottom-color'], tag).toBe(c('fg'))
+          expect(base.mark['border-radius'], tag).toBe('0px')
+          expect(base.brand['letter-spacing'], tag).not.toBe('normal')
+          expect(parseFloat(base.brand['letter-spacing']), tag).toBeGreaterThanOrEqual(1.5)
+          expect(base.btns['border-left-width'], tag).toBe('1px')
+          expect(base.btns['border-left-style'], tag).toBe('solid')
+          expect(base.btns['color'], tag).toBe(c('fg'))
+          expect(base.topbar['border-bottom-width'], tag).toBe('1px')
+          expect(base.topbar['border-bottom-style'], tag).toBe('solid')
+          expect(base.topbar['border-bottom-color'], tag).toBe(c('fg'))
+          expect(base.search['background-color'], tag).toBe('rgba(0, 0, 0, 0)')
+          mono(base.search['font-family'])
+          expect(base.searchBorder['border-top-width'], tag).toBe('1px')
+          expect(base.searchBorder['border-top-style'], tag).toBe('solid')
+          expect(base.searchBorder['border-top-color'], tag).toBe(c('fg'))
+          expect(base.searchBorder['border-radius'], tag).toBe('0px')
+          expect(base.topbarBtn['border-radius'], tag).toBe('0px')
+          expect(base.topbarBtn['border-top-width'], tag).toBe('1px')
+          expect(base.topbarBtn['border-top-style'], tag).toBe('solid')
+          expect(base.topbarBtn['border-top-color'], tag).toBe(c('fg'))
+          expect(base.topbarBtn['background-color'], tag).toBe('rgba(0, 0, 0, 0)')
+          expect(base.addBtn['border-radius'], tag).toBe('0px')
+          expect(base.addBtn['border-top-width'], tag).toBe('1px')
+          expect(base.addBtn['border-top-style'], tag).toBe('solid')
+          expect(base.addBtn['border-top-color'], tag).toBe(c('fg'))
+          expect(base.addMain['font-weight'], tag).toBe('700')
+          expect(base.sideRow['border-radius'], tag).toBe('0px')
+          expect(base.groupLabel['color'], tag).toBe(c('railText'))
+          expect(base.groupLabel['font-weight'], tag).toBe('700')
+          expect(base.groupLabel['letter-spacing'], tag).not.toBe('normal')
+          expect(base.tagChip['background-color'], tag).toBe('rgba(0, 0, 0, 0)')
+          expect(base.tagChip['border-radius'], tag).toBe('0px')
+          expect(base.tagChip['border-top-width'], tag).toBe('1px')
+          expect(base.tagChip['box-shadow'], tag).toBe('none')
+          expect(base.tagChip['color'], tag).toBe(c('railText'))
+          expect(base.th['background-color'], tag).toBe(c('bg'))
+          expect(base.th['color'], tag).toBe(c('fg'))
+          // 1.5px 在 DPR=1 下会被 Chromium 取整为 1px
+          expect(['1px', '1.5px'], tag).toContain(base.th['border-bottom-width'])
+          expect(base.th['border-bottom-style'], tag).toBe('solid')
+          expect(base.th['border-bottom-color'], tag).toBe(c('fg'))
+          expect(base.th['font-weight'], tag).toBe('700')
+          expect(base.th['letter-spacing'], tag).not.toBe('normal')
+          expect(base.td['border-bottom-width'], tag).toBe('1px')
+          expect(base.td['border-bottom-style'], tag).toBe('solid')
+          expect(base.td['border-bottom-color'], tag).toBe(c('line'))
+          expect(base.nameText['font-weight'], tag).toBe('700')
+          mono(base.linkText['font-family'])
+          mono(base.checkTime['font-family'])
+          mono(base.statusbar['font-family'])
+          expect(base.chip['background-color'], tag).toBe('rgba(0, 0, 0, 0)')
+          expect(base.chip['color'], tag).toBe(c('tagInk'))
+          expect(base.chip['border-radius'], tag).toBe('0px')
+          expect(base.chip['border-top-width'], tag).toBe('1px')
+          expect(base.chip['padding-left'], tag).toBe('5px')
+          expect(base.chip['padding-right'], tag).toBe('5px')
+          expect(base.chip['box-shadow'], tag).toBe('none')
+          expect(base.statusbar['background-color'], tag).toBe(c('bg'))
+          expect(base.statusbar['border-top-width'], tag).toBe('1px')
+          expect(base.statusbar['border-top-style'], tag).toBe('solid')
+          expect(base.statusbar['border-top-color'], tag).toBe(c('fg'))
+        } else if (palette === 'steel') {
+          expect(base.titlebar['background-color'], tag).toBe(c('rail'))
+          expect(base.titlebar['border-bottom-width'], tag).toBe('2px')
+          expect(base.titlebar['border-bottom-style'], tag).toBe('solid')
+          expect(base.titlebar['border-bottom-color'], tag).toBe(c('line'))
+          expect(base.mark['border-radius'], tag).toBe('0px')
+          expect(base.brand['font-weight'], tag).toBe('800')
+          expect(base.brand['letter-spacing'], tag).not.toBe('normal')
+          expect(parseFloat(base.brand['letter-spacing']), tag).toBeGreaterThanOrEqual(2)
+          expect(base.btns['border-left-width'], tag).toBe('1px')
+          expect(base.btns['border-left-style'], tag).toBe('solid')
+          expect(base.btns['color'], tag).toBe(c('railText'))
+          expect(base.topbar['border-bottom-width'], tag).toBe('2px')
+          expect(base.topbar['border-bottom-style'], tag).toBe('solid')
+          expect(base.topbar['border-bottom-color'], tag).toBe(c('line'))
+          expect(base.search['background-color'], tag).toBe(c('side'))
+          mono(base.search['font-family'])
+          expect(base.searchBorder['border-top-width'], tag).toBe('1px')
+          expect(base.searchBorder['border-top-style'], tag).toBe('solid')
+          expect(base.searchBorder['border-top-color'], tag).toBe(c('line'))
+          expect(base.searchBorder['border-radius'], tag).toBe('0px')
+          expect(base.topbarBtn['border-radius'], tag).toBe('0px')
+          expect(base.topbarBtn['border-top-width'], tag).toBe('1px')
+          expect(base.topbarBtn['border-top-style'], tag).toBe('solid')
+          expect(base.topbarBtn['border-top-color'], tag).toBe(c('line'))
+          expect(base.topbarBtn['background-color'], tag).toBe(c('side'))
+          expect(base.addBtn['border-radius'], tag).toBe('0px')
+          expect(base.addBtn['border-top-width'], tag).toBe('1px')
+          expect(base.addBtn['border-top-style'], tag).toBe('solid')
+          expect(base.addBtn['border-top-color'], tag).toBe(c('fg'))
+          expectTranslucentShadow(base.addBtn['box-shadow'], '2px')
+          mono(base.addBtn['font-family'])
+          expect(base.addBtn['font-weight'], tag).toBe('700')
+          expect(base.sideRow['border-radius'], tag).toBe('0px')
+          mono(base.groupLabel['font-family'])
+          expect(base.groupLabel['color'], tag).toBe(c('railMuted'))
+          expect(base.groupBefore['content'], tag).toContain('//')
+          expect(base.tagChip['background-color'], tag).toBe('rgba(0, 0, 0, 0)')
+          expect(base.tagChip['border-radius'], tag).toBe('0px')
+          expect(base.tagChip['border-top-width'], tag).toBe('1px')
+          expect(base.tagChip['box-shadow'], tag).toBe('none')
+          mono(base.tagChip['font-family'])
+          expect(base.th['background-color'], tag).toBe(c('side'))
+          expect(base.th['border-bottom-width'], tag).toBe('2px')
+          expect(base.th['border-bottom-style'], tag).toBe('solid')
+          expect(base.th['border-bottom-color'], tag).toBe(c('line'))
+          mono(base.th['font-family'])
+          expect(base.th['letter-spacing'], tag).not.toBe('normal')
+          expect(insetCount(base.th['box-shadow']), tag).toBe(2)
+          expect(insetCount(base.thLast['box-shadow']), tag).toBe(1)
+          expect(insetCount(base.td['box-shadow']), tag).toBe(2)
+          expect(insetCount(base.tdLast['box-shadow']), tag).toBe(1)
+          if (base.spacerShadow !== null) expect(base.spacerShadow, tag).toBe('none')
+          mono(base.linkText['font-family'])
+          mono(base.checkTime['font-family'])
+          mono(base.statusbar['font-family'])
+          expect(base.chip['background-color'], tag).toBe(c('tag'))
+          expect(base.chip['color'], tag).toBe(c('tagInk'))
+          expect(base.chip['border-radius'], tag).toBe('0px')
+          expect(base.chip['border-top-width'], tag).toBe('1px')
+          mono(base.chip['font-family'])
+          expect(base.chip['padding-left'], tag).toBe('5px')
+          expect(base.chip['padding-right'], tag).toBe('5px')
+          expect(base.chip['box-shadow'], tag).toBe('none')
+          expect(base.statusbar['background-color'], tag).toBe(c('side'))
+          expect(base.statusbar['border-top-width'], tag).toBe('2px')
+          expect(base.statusbar['border-top-style'], tag).toBe('solid')
+          expect(base.statusbar['border-top-color'], tag).toBe(c('line'))
+        } else if (palette === 'moss') {
+          expect(base.titlebar['background-color'], tag).toBe(c('bg'))
+          expect(base.titlebar['border-bottom-width'], tag).toBe('1px')
+          expect(base.titlebar['border-bottom-style'], tag).toBe('solid')
+          expect(base.titlebar['border-bottom-color'], tag).toBe(c('line'))
+          expect(base.mark['border-radius'], tag).toBe('4px')
+          expect(base.topbar['border-bottom-width'], tag).toBe('1px')
+          expect(base.topbar['border-bottom-style'], tag).toBe('solid')
+          expect(base.topbar['border-bottom-color'], tag).toBe(c('line'))
+          expect(base.search['background-color'], tag).toBe(c('side'))
+          expect(base.searchBorder['border-top-width'], tag).toBe('1px')
+          expect(base.searchBorder['border-top-style'], tag).toBe('solid')
+          expect(base.searchBorder['border-top-color'], tag).toBe(c('line'))
+          expect(base.topbarBtn['background-color'], tag).toBe(c('bg'))
+          expect(base.topbarBtn['border-top-width'], tag).toBe('1px')
+          expect(base.topbarBtn['border-top-style'], tag).toBe('solid')
+          expect(base.topbarBtn['border-top-color'], tag).toBe(c('line'))
+          // 分段按钮内侧圆角保持 0，主按钮左上/左下外圆角为 4px
+          expect(base.addBtn['border-radius'].split(' ')[0], tag).toBe('4px')
+          expectTranslucentShadow(base.addBtn['box-shadow'], '2px')
+          expect(base.sideRow['border-radius'], tag).toBe('4px')
+          expectVisibleBackground(base.tagChip['background-color'])
+          expect(base.tagChip['background-color'], tag).not.toBe(c('rail'))
+          expect(base.tagChip['color'], tag).toBe(c('tagInk'))
+          expect(base.tagChip['border-radius'], tag).toBe('3px')
+          expect(base.tagChip['box-shadow'], tag).toBe('none')
+          expect(base.th['background-color'], tag).toBe('rgba(0, 0, 0, 0)')
+          expect(base.th['border-bottom-width'], tag).toBe('1px')
+          expect(base.th['border-bottom-style'], tag).toBe('solid')
+          expect(base.th['border-bottom-color'], tag).toBe(c('line'))
+          expect(base.th['box-shadow'], tag).toContain('inset')
+          expectTranslucentShadow(base.th['box-shadow'], '2px')
+          expect(base.th['letter-spacing'], tag).not.toBe('normal')
+          expect(base.td['border-bottom-width'], tag).toBe('1px')
+          expect(base.td['border-bottom-style'], tag).toBe('solid')
+          expect(base.td['border-bottom-color'], tag).toBe(c('line'))
+          notMono(base.linkText['font-family'])
+          expect(base.linkText['font-family'], tag).toContain('Segoe UI')
+          expect(base.chip['background-color'], tag).toBe(c('tag'))
+          expect(base.chip['color'], tag).toBe(c('tagInk'))
+          expect(base.chip['border-radius'], tag).toBe('3px')
+          expect(base.chip['border-top-width'], tag).toBe('0px')
+          expect(base.chip['padding-left'], tag).toBe('7px')
+          expect(base.chip['padding-right'], tag).toBe('7px')
+          expect(base.chip['box-shadow'], tag).toBe('none')
+          expect(base.statusbar['background-color'], tag).toBe(c('side'))
+          notMono(base.statusbar['font-family'])
+        } else {
+          expect(base.sidebar['background-image'], tag).toContain('linear-gradient')
+          expect((base.sidebar['background-image'].match(/linear-gradient/g) ?? []).length, tag).toBeGreaterThanOrEqual(2)
+          expect(base.sidebar['background-size'].split(',').map(v => v.trim()), tag).toEqual(['14px 14px', '14px 14px'])
+          expect(base.titlebar['background-color'], tag).toBe(c('side'))
+          expect(base.titlebar['border-bottom-width'], tag).toBe('1px')
+          expect(base.titlebar['border-bottom-style'], tag).toBe('solid')
+          expect(base.titlebar['border-bottom-color'], tag).toBe(c('line'))
+          expect(base.mark['border-radius'], tag).toBe('2px')
+          expect(base.topbar['background-color'], tag).toBe(c('bg'))
+          expect(base.topbar['border-bottom-width'], tag).toBe('1px')
+          expect(base.topbar['border-bottom-style'], tag).toBe('solid')
+          expect(base.topbar['border-bottom-color'], tag).toBe(c('line'))
+          expect(base.search['background-color'], tag).toBe(c('side'))
+          expect(base.search['border-radius'], tag).toBe('3px')
+          mono(base.search['font-family'])
+          expect(base.searchBorder['border-top-width'], tag).toBe('1px')
+          expect(base.searchBorder['border-top-style'], tag).toBe('solid')
+          expect(base.searchBorder['border-radius'], tag).toBe('3px')
+          expect(base.topbarBtn['border-radius'], tag).toBe('3px')
+          expect(base.topbarBtn['border-top-width'], tag).toBe('1px')
+          expect(base.topbarBtn['border-top-style'], tag).toBe('solid')
+          expect(base.topbarBtn['background-color'], tag).toBe(c('side'))
+          expect(base.addBtn['border-radius'], tag).toBe('3px')
+          expectTranslucentShadow(base.addBtn['box-shadow'], '2px')
+          expect(base.sideRow['border-radius'], tag).toBe('3px')
+          mono(base.cnt['font-family'])
+          mono(base.groupLabel['font-family'])
+          expect(base.groupLabel['letter-spacing'], tag).not.toBe('normal')
+          expect(base.groupLabel['color'], tag).toBe(c('railMuted'))
+          expectVisibleBackground(base.tagChip['background-color'])
+          expect(base.tagChip['color'], tag).toBe(c('railText'))
+          expect(base.tagChip['border-radius'], tag).toBe('2px')
+          expect(base.tagChip['border-top-width'], tag).toBe('1px')
+          expect(base.tagChip['box-shadow'], tag).toBe('none')
+          expect(base.th['background-color'], tag).toBe('rgba(0, 0, 0, 0)')
+          expect(base.th['border-bottom-style'], tag).toBe('double')
+          expect(base.th['border-bottom-width'], tag).toBe('3px')
+          mono(base.th['font-family'])
+          expect(base.th['letter-spacing'], tag).not.toBe('normal')
+          expect(base.td['border-bottom-width'], tag).toBe('1px')
+          expect(base.td['border-bottom-style'], tag).toBe('dotted')
+          mono(base.linkText['font-family'])
+          mono(base.checkTime['font-family'])
+          mono(base.statusbar['font-family'])
+          expect(base.chip['background-color'], tag).toBe(c('tag'))
+          expect(base.chip['color'], tag).toBe(c('tagInk'))
+          expect(base.chip['border-radius'], tag).toBe('2px')
+          expect(base.chip['border-top-width'], tag).toBe('1px')
+          expect(base.chip['padding-left'], tag).toBe('6px')
+          expect(base.chip['padding-right'], tag).toBe('6px')
+          expect(base.chip['box-shadow'], tag).toBe('none')
+          expect(base.statusbar['background-color'], tag).toBe(c('side'))
+        }
+
+        // 侧栏标签激活态（反白）
+        await page.locator('.sidebar .tag-chip').first().click()
+        await expect(page.locator('.sidebar .tag-chip.active').first()).toBeVisible()
+        const activeTag = await page.locator('.sidebar .tag-chip.active').first().evaluate(el => {
+          const cs = getComputedStyle(el)
+          return { background: cs.backgroundColor, color: cs.color, borderColor: cs.borderTopColor }
+        })
+        expect(activeTag.background, `${tag} active tag bg`).toBe(c('railActive'))
+        expect(activeTag.color, `${tag} active tag color`).toBe(c('railInk'))
+        if (palette !== 'moss') expect(activeTag.borderColor, `${tag} active tag border`).toBe(c('railActive'))
+        await page.locator('.sidebar-top .side-row').first().click()
+        await expect(page.locator('.site-table tbody tr:not([aria-hidden="true"])')).toHaveCount(4)
+
+        // 选中行：主题特定的站名、标签或行底色/左沿
+        const row = page.locator('.site-table tbody tr:not([aria-hidden="true"])').first()
+        await row.click()
+        await expect(row).toHaveClass(/row-selected/)
+        const selected = await row.evaluate(el => {
+          const tr = el as HTMLElement
+          const cs = getComputedStyle(tr)
+          const name = tr.querySelector('.name-text') as HTMLElement
+          const chip = tr.querySelector('.tags-cell .chip') as HTMLElement
+          const nameCs = getComputedStyle(name)
+          const chipCs = getComputedStyle(chip)
+          return {
+            background: cs.backgroundColor,
+            boxShadow: cs.boxShadow,
+            nameColor: nameCs.color,
+            nameWeight: nameCs.fontWeight,
+            nameDecoration: nameCs.textDecorationLine,
+            chipColor: chipCs.color,
+          }
+        })
+        if (palette === 'ink') {
+          expect(selected.nameDecoration, tag).toContain('underline')
+          expect(selected.chipColor, tag).toBe(c('fg'))
+        } else if (palette === 'steel') {
+          expect(selected.background, tag).toBe(c('soft'))
+          expect(selected.boxShadow, tag).toContain('4px')
+          expect(selected.boxShadow, tag).toContain('inset')
+          expect(selected.boxShadow, tag).toContain(c('p'))
+        } else {
+          expect(selected.nameColor, tag).toBe(c('p'))
+          expect(selected.nameWeight, tag).toBe('700')
+        }
+        await page.locator('.batch-cancel').click()
+        await expect(page.locator('.site-table tbody tr.row-selected')).toHaveCount(0)
+      }
+    })
+  }
 
   test('900×600 and 1200×800 keep themed table, sidebar and settings usable', async ({ page }) => {
     await boot(page)
