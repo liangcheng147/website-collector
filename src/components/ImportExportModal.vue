@@ -376,7 +376,8 @@ async function runCsvImport(plan: ReturnType<typeof planCsvImport>) {
   busy.value = true
   store.saving = true
   try {
-    await api.createBackup()
+    // 导入备份由后端 save_library_in(importing=true) 在同一写入锁内、写入前完成；
+    // 这里不再额外建一份手动备份，避免同一写操作产生两份相同快照。
     await savePlan(plan.data, stamp)
     store.clearSelection()
     store.setView({ kind: 'all' })
@@ -406,7 +407,6 @@ async function runImport(planOverride?: ImportPlan) {
   busy.value = true
   store.saving = true
   try {
-    await api.createBackup()
     const previous = new Set(store.data.sites.map(s => s.id))
     const now = new Date().toISOString()
     for (const site of payload.sites) if (!previous.has(site.id)) site.createdAt ??= now
@@ -657,7 +657,7 @@ function revealExportFolder() { if (lastExportPath.value) void api.revealPath(la
           <p class="muted" data-testid="csv-counts">导入前 {{ store.data.sites.length }} 条 · 预计导入后 {{ csvAfterCount }} 条</p>
           <n-space>
             <n-button @click="resetCsv">返回</n-button>
-            <n-button type="primary" :loading="busy" data-testid="csv-import-confirm" @click="applyCsvImport">确认导入</n-button>
+            <n-button type="primary" :loading="busy" :disabled="busy || csvSelected.size === 0" data-testid="csv-import-confirm" @click="applyCsvImport">确认导入</n-button>
           </n-space>
         </template>
 
@@ -706,7 +706,7 @@ function revealExportFolder() { if (lastExportPath.value) void api.revealPath(la
           <n-checkbox v-if="replace" v-model:checked="overwriteConfirmed" data-testid="overwrite-confirm">我确认覆盖当前收藏和回收站</n-checkbox>
           <n-space>
             <n-button :disabled="busy" @click="preview = null">返回</n-button>
-            <n-button :loading="busy" :type="replace ? 'error' : 'primary'" data-testid="import-confirm" @click="applyImport">确认{{ replace ? '覆盖' : '合并' }}</n-button>
+            <n-button :loading="busy" :disabled="busy || previewSelected.size === 0" :type="replace ? 'error' : 'primary'" data-testid="import-confirm" @click="applyImport">确认{{ replace ? '覆盖' : '合并' }}</n-button>
           </n-space>
         </template>
 

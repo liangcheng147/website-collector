@@ -1441,6 +1441,23 @@ mod tests {
     }
 
     #[test]
+    fn import_json_text_rejects_future_version_with_unknown_fields() {
+        let d = tmp_dir("future_import_fields");
+        save_data(&d, &backup_sample("A")).unwrap();
+        let before = fs::read(data_file_path(&d)).unwrap();
+        let before_data = read_library(&d).unwrap();
+        let err = import_json_text(&d, r#"{"version":2,"categories":[],"sites":[],"recycleBin":[],"tags":[],"unknownField":{"a":1}}"#).unwrap_err();
+        assert!(err.contains("高于当前支持版本"), "version=2 必须拒绝：{err}");
+        assert_eq!(fs::read(data_file_path(&d)).unwrap(), before, "拒绝后原字节不变");
+        assert_eq!(
+            serde_json::to_value(read_library(&d).unwrap()).unwrap(),
+            serde_json::to_value(before_data).unwrap(),
+            "拒绝后内存库不变"
+        );
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
     fn restore_future_version_backup_is_rejected() {
         let d = tmp_dir("future_restore");
         save_data(&d, &backup_sample("A")).unwrap();

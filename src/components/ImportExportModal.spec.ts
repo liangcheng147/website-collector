@@ -118,7 +118,7 @@ describe('ImportExportModal', () => {
     expect(document.body.querySelector('[data-testid="csv-table"]')).not.toBeNull()
   })
 
-  it('previews CSV rows and imports selected rows with backup', async () => {
+  it('previews CSV rows and imports selected rows with the backend import backup', async () => {
     const store = useAppStore()
     await mountModal()
     actionButton('导入 CSV')!.click()
@@ -130,8 +130,9 @@ describe('ImportExportModal', () => {
     expect(document.body.textContent).toContain('预计导入后 2 条')
     actionButton('确认导入')!.click()
     await flushPromises()
-    expect(createBackupMock).toHaveBeenCalledTimes(1)
+    expect(createBackupMock).not.toHaveBeenCalled()
     expect(saveDataMock).toHaveBeenCalledTimes(1)
+    expect(saveDataMock.mock.calls[0][2]).toBe(true)
     expect(store.data.sites).toHaveLength(2)
     expect(store.data.sites[0].name).toBe('A')
     expect(store.data.sites[0].starred).toBe(true)
@@ -270,15 +271,15 @@ describe('ImportExportModal', () => {
     expect(document.body.querySelector('[data-testid="import-message"]')?.textContent).toContain('收藏版本已变化')
   })
 
-  it('keeps the original library and preview when backup fails', async () => {
+  it('keeps the original library and preview when the backend import backup fails', async () => {
     const store = useAppStore()
     await mountModal()
     actionButton('导入 CSV')!.click()
     await flushPromises()
-    createBackupMock.mockRejectedValueOnce(new Error('backup'))
+    saveDataMock.mockResolvedValueOnce({ ok: false, reason: '备份失败，已停止写入' })
     actionButton('确认导入')!.click()
     await flushPromises()
-    expect(saveDataMock).not.toHaveBeenCalled()
+    expect(saveDataMock).toHaveBeenCalledTimes(1)
     expect(store.data.sites).toHaveLength(0)
     expect(document.body.querySelector('[data-testid="csv-table"]')).not.toBeNull()
     expect(document.body.textContent).toContain('导入失败')
@@ -558,9 +559,149 @@ describe('ImportExportModal', () => {
     const rowCheckbox = document.body.querySelector('[data-testid="preview-table"] tbody .n-checkbox') as HTMLElement
     rowCheckbox.click()
     await nextTick()
-    actionButton('确认合并')!.click()
+    const confirm = actionButton('确认合并') as HTMLButtonElement
+    expect(confirm.disabled).toBe(true)
+    confirm.click()
     await flushPromises()
     expect(saveDataMock).not.toHaveBeenCalled()
-    expect(document.body.textContent).toContain('没有可导入的站点')
+    expect(document.body.querySelector('[data-testid="preview-table"]')).not.toBeNull()
+  })
+
+  it('disables the confirm button when no row is checked', async () => {
+    await mountModal()
+    previewImportMock.mockResolvedValue({
+      data: { version: 1, categories: [], sites: [], recycleBin: [], tags: [] },
+      added: 1, conflicts: 0, duplicates: 0, invalid: 0,
+      source: 'md', targetVersion: 1,
+      rows: [
+        { id: 'm1', source: 'md', sourceLine: 1, name: 'A', url: 'https://a.dev', category: '', tags: [], note: '', starred: false, valid: true, duplicate: false, conflict: false, error: null },
+      ],
+    })
+    openMock.mockResolvedValue('C:/test.md')
+    actionButton('导入 MD')!.click()
+    await flushPromises()
+    expect((actionButton('确认合并') as HTMLButtonElement).disabled).toBe(false)
+    ;(document.body.querySelector('[data-testid="preview-table"] tbody .n-checkbox') as HTMLElement).click()
+    await nextTick()
+    expect((actionButton('确认合并') as HTMLButtonElement).disabled).toBe(true)
+  })
+
+  it('disables the CSV confirm button when nothing is selected', async () => {
+    await mountModal()
+    actionButton('导入 CSV')!.click()
+    await flushPromises()
+    expect((actionButton('确认导入') as HTMLButtonElement).disabled).toBe(false)
+    ;(document.body.querySelector('[data-testid="csv-table"] thead .n-checkbox') as HTMLElement).click()
+    await nextTick()
+    expect((actionButton('确认导入') as HTMLButtonElement).disabled).toBe(true)
+    actionButton('确认导入')!.click()
+    await flushPromises()
+    expect(saveDataMock).not.toHaveBeenCalled()
+  })
+
+  it('overwrite import saves only checked rows and writes nothing after cancel', async () => {
+    const store = useAppStore()
+    await mountModal()
+    store.data = {
+      version: 1, categories: [],
+      sites: [{ id: 'c1', name: 'C', url: 'https://c.dev', categoryId: null, tags: [], status: 'ok', lastCheck: null, note: '' }],
+      recycleBin: [], tags: [], tagColors: {}, ignoredDuplicateKeys: [],
+    }
+    previewImportMock.mockResolvedValue({
+      data: { version: 1, categories: [], sites: [], recycleBin: [], tags: [] },
+      added: 2, conflicts: 0, duplicates: 0, invalid: 0,
+      source: 'md', targetVersion: 1,
+      rows: [
+        { id: 'm1', source: 'md', sourceLine: 1, name: 'A', url: 'https://a.dev', category: '', tags: [], note: '', starred: false, valid: true, duplicate: false, conflict: false, error: null },
+        { id: 'm2', source: 'md', sourceLine: 2, name: 'B', url: 'https://b.dev', category: '', tags: [], note: '', starred: true, valid: true, duplicate: false, conflict: false, error: null },
+      ],
+    })
+    openMock.mockResolvedValue('C:/test.md')
+    ;(document.body.querySelectorAll<HTMLElement>('.n-radio')[1]).click()
+    await nextTick()
+    actionButton('导入 MD')!.click()
+    await flushPromises()
+    ;(document.body.querySelector('[data-testid="overwrite-confirm"]') as HTMLElement).click()
+    await nextTick()
+    // 只保留 B
+    ;(document.body.querySelectorAll<HTMLElement>('[data-testid="preview-table"] tbody .n-checkbox')[0]).click()
+    await nextTick()
+    expect(document.body.textContent).toContain('预计导入后 1 条')
+
+    actionButton('确认覆盖')!.click()
+    await nextTick()
+    const negative = Array.from(document.body.querySelectorAll('.n-dialog button'))
+      .find(el => el.textContent?.trim() === '取消') as HTMLElement
+    negative.click()
+    await nextTick()
+    expect(saveDataMock).not.toHaveBeenCalled()
+    expect(store.data.sites.map(s => s.name)).toEqual(['C'])
+
+    actionButton('确认覆盖')!.click()
+    await nextTick()
+    const positive = Array.from(document.body.querySelectorAll('.n-dialog button'))
+      .find(el => el.textContent?.trim() === '覆盖导入') as HTMLElement
+    positive.click()
+    await flushPromises()
+    expect(saveDataMock).toHaveBeenCalledTimes(1)
+    const saved = saveDataMock.mock.calls[0][0] as AppData
+    expect(saved.sites.map(s => s.name)).toEqual(['B'])
+    expect(store.data.sites.map(s => s.name)).toEqual(['B'])
+  })
+
+  it('invalidates the previous preview when the new source fails to load', async () => {
+    const store = useAppStore()
+    await mountModal()
+    actionButton('导入 CSV')!.click()
+    await flushPromises()
+    expect(document.body.querySelector('[data-testid="csv-table"]')).not.toBeNull()
+    previewImportMock.mockRejectedValueOnce(new Error('read fail'))
+    openMock.mockResolvedValueOnce('C:/test.html')
+    actionButton('选择文件')!.click()
+    await flushPromises()
+    expect(previewImportMock).toHaveBeenCalledWith('C:/test.html', 'html', false)
+    expect(document.body.querySelector('[data-testid="csv-table"]')).toBeNull()
+    expect(document.body.querySelector('[data-testid="preview-table"]')).toBeNull()
+    expect(actionButton('确认导入')).toBeUndefined()
+    expect(document.body.textContent).toContain('预览失败')
+    expect(saveDataMock).not.toHaveBeenCalled()
+    expect(store.data.sites).toHaveLength(0)
+  })
+
+  it('keeps library and preview when the save receipt has no stamp', async () => {
+    const store = useAppStore()
+    await mountModal()
+    saveDataMock.mockResolvedValueOnce({ ok: true })
+    actionButton('导入 CSV')!.click()
+    await flushPromises()
+    actionButton('确认导入')!.click()
+    await flushPromises()
+    expect(store.data.sites).toHaveLength(0)
+    expect(document.body.querySelector('[data-testid="csv-table"]')).not.toBeNull()
+    expect(document.body.textContent).toContain('未收到有效的保存回执')
+    expect(document.body.textContent).not.toContain('CSV 导入完成')
+  })
+
+  it('keeps library and preview when the source file changed after preview', async () => {
+    const store = useAppStore()
+    await mountModal()
+    previewImportMock.mockResolvedValue({
+      data: { version: 1, categories: [], sites: [], recycleBin: [], tags: [] },
+      added: 1, conflicts: 0, duplicates: 0, invalid: 0,
+      source: 'md', targetVersion: 1,
+      rows: [
+        { id: 'm1', source: 'md', sourceLine: 1, name: 'A', url: 'https://a.dev', category: '', tags: [], note: '', starred: false, valid: true, duplicate: false, conflict: false, error: null },
+      ],
+    })
+    saveDataMock.mockResolvedValueOnce({ ok: false, reason: '文件内容已变化，请重新预览' })
+    actionButton('导入 MD')!.click()
+    await flushPromises()
+    expect(document.body.querySelector('[data-testid="preview-table"]')).not.toBeNull()
+    actionButton('确认合并')!.click()
+    await flushPromises()
+    expect(store.data.sites).toHaveLength(0)
+    expect(document.body.querySelector('[data-testid="preview-table"]')).not.toBeNull()
+    expect(document.body.textContent).toContain('文件内容已变化')
+    expect(document.body.textContent).not.toContain('导入完成')
   })
 })
