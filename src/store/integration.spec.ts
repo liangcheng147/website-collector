@@ -223,4 +223,39 @@ describe('11-I1 数据往返与故障回归', () => {
     expect(state.writes).toHaveLength(0)
     expect(state.data.sites[0].note).toBe('不应写入')
   })
+
+  it('read_snapshot 失败时不许用 load_data 加 getDataStamp 拼装快照', async () => {
+    const api = await import('../api')
+    vi.mocked(api.readSnapshot).mockRejectedValueOnce(new Error('快照读取失败'))
+    vi.mocked(api.loadData).mockClear()
+    const store = await boot()
+    expect(store.loadError).toContain('快照读取失败')
+    expect(store.dataReady).toBe(false)
+    expect(api.loadData).not.toHaveBeenCalled()
+    expect(store.libraryStamp).toBeNull()
+    await store.persist()
+    expect(state.writes).toHaveLength(0)
+    expect(state.data.sites[0].note).toBe('主站')
+  })
+
+  it('主窗用旧指纹保存得到 stale，磁盘保持另一窗口写入的 S2', async () => {
+    const store = await boot()
+    // 快速窗新增 B 并写成 S2
+    const quick = seedData()
+    quick.sites.push({
+      id: 's9', name: '快速窗', url: 'https://quick.example.org', categoryId: null,
+      tags: [], status: 'unknown', lastCheck: null, note: '',
+    })
+    state.data = quick
+    state.stamp = { path: 'fixture/websites.json', mtimeMs: 2, size: 2 }
+    // 主窗仍持有 S1，编辑 A 后保存
+    store.data.sites[0].note = '主窗修改'
+    await store.persist()
+    expect(store.saveError).toContain('其他窗口')
+    expect(store.saveError).toContain('重新加载')
+    expect(state.writes).toHaveLength(0)
+    expect(state.data.sites.map(s => s.id)).toContain('s9')
+    expect(state.data.sites[0].note).toBe('主站')
+    expect(state.stamp.mtimeMs).toBe(2)
+  })
 })

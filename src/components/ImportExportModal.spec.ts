@@ -682,6 +682,31 @@ describe('ImportExportModal', () => {
     expect(document.body.textContent).not.toContain('CSV 导入完成')
   })
 
+  it('导入进行中重复点击只写一次', async () => {
+    const store = useAppStore()
+    const api = await import('../api')
+    let releaseStamp: (value: unknown) => void = () => {}
+    vi.mocked(api.getDataStamp)
+      .mockResolvedValueOnce({ path: 'fixture/websites.json', mtimeMs: 1, size: 1 })
+      .mockReturnValueOnce(new Promise(resolve => { releaseStamp = resolve }))
+    await mountModal()
+    let release: (value: unknown) => void = () => {}
+    saveDataMock.mockReturnValue(new Promise(resolve => { release = resolve }))
+    actionButton('导入 CSV')!.click()
+    await flushPromises()
+    const confirm = actionButton('确认导入') as HTMLButtonElement
+    confirm.click()
+    await nextTick()
+    // 第一次请求仍在等指纹，此时再点一次
+    confirm.click()
+    releaseStamp({ path: 'fixture/websites.json', mtimeMs: 1, size: 1 })
+    await flushPromises()
+    expect(saveDataMock).toHaveBeenCalledTimes(1)
+    release({ ok: true, stamp: { path: 'fixture/websites.json', mtimeMs: 2, size: 12 } })
+    await flushPromises()
+    expect(store.data.sites).toHaveLength(2)
+  })
+
   it('keeps library and preview when the source file changed after preview', async () => {
     const store = useAppStore()
     await mountModal()

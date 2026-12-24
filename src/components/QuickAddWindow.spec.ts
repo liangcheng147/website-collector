@@ -77,4 +77,23 @@ describe('QuickAddWindow', () => {
     expect(submitActionMock).not.toHaveBeenCalled()
     expect(closeQuickAddMock).toHaveBeenCalled()
   })
+
+  it('其他窗口写入后保存过期，提示重载并刷新为磁盘上的 S2', async () => {
+    const store = useAppStore()
+    const wrapper = mount(QuickAddWindow)
+    await flushPromises()
+    submitActionMock.mockResolvedValueOnce({ ok: false, reason: 'stale' })
+    loadDataMock.mockResolvedValue(data([
+      { id: 's2', name: '快速窗', url: 'https://quick.dev', categoryId: null, tags: [], status: 'ok', lastCheck: null, note: '' },
+    ]))
+    getDataStampMock.mockResolvedValue({ ...stamp, mtimeMs: 2 })
+    await wrapper.get('[data-testid="quick-url"]').setValue('example.dev')
+    await wrapper.get('[data-testid="quick-name"]').setValue('Example')
+    await wrapper.get('[data-testid="quick-save"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-testid="quick-error"]').text()).toContain('其他窗口')
+    expect(closeQuickAddMock).not.toHaveBeenCalled()
+    expect(store.data.sites.map(s => s.id)).toEqual(['s2'])
+    expect(store.libraryStamp?.mtimeMs).toBe(2)
+  })
 })

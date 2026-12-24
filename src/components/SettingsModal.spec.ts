@@ -1130,4 +1130,24 @@ describe('SettingsModal', () => {
     expect(restoreBtn.className).not.toContain('n-button--disabled')
     expect(restoreBackupMock).not.toHaveBeenCalled()
   })
+
+  it('预览后收藏被其他窗口修改时拒绝恢复', async () => {
+    const target = backupInfo('backup-20260101-000000.json')
+    listBackupsMock.mockResolvedValue([target])
+    const store = useAppStore()
+    store.data = seedData(['a'])
+    store.libraryStamp = { path: 'fixture/websites.json', mtimeMs: 1, size: 1 }
+    await mountModal()
+    await openTab('settings-tab-storage')
+    ;(document.body.querySelector('[aria-label="恢复备份 backup-20260101-000000.json"]') as HTMLElement).click()
+    await nextTick()
+    store.libraryStamp = { path: 'other/websites.json', mtimeMs: 5, size: 5 }
+    const positive = Array.from(document.body.querySelectorAll('.n-dialog button'))
+      .find(el => el.textContent?.trim() === '恢复') as HTMLElement
+    positive.click()
+    await flushPromises()
+    expect(restoreBackupMock).not.toHaveBeenCalled()
+    expect(store.data.sites.map(s => s.id)).toEqual(['a'])
+    expect(document.body.textContent).toContain('收藏已变化')
+  })
 })

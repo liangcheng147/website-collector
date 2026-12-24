@@ -370,12 +370,13 @@ async function applyCsvImport() {
 }
 
 async function runCsvImport(plan: ReturnType<typeof planCsvImport>) {
-  const stamp = await confirmStamp()
-  if (!stamp) return
-  importStatus.value = { kind: 'busy', text: '正在备份并写入…' }
+  // 先占住写入保护位：确认指纹的异步间隙里重复点击不会再发起第二次导入
   busy.value = true
-  store.saving = true
   try {
+    const stamp = await confirmStamp()
+    if (!stamp) return
+    importStatus.value = { kind: 'busy', text: '正在备份并写入…' }
+    store.saving = true
     // 导入备份由后端 save_library_in(importing=true) 在同一写入锁内、写入前完成；
     // 这里不再额外建一份手动备份，避免同一写操作产生两份相同快照。
     await savePlan(plan.data, stamp)
@@ -401,12 +402,13 @@ async function runImport(planOverride?: ImportPlan) {
     return
   }
   const payload = plan.data
-  const stamp = await confirmStamp()
-  if (!stamp) return
-  importStatus.value = { kind: 'busy', text: '正在备份并写入…' }
+  // 先占住写入保护位：确认指纹的异步间隙里重复点击不会再发起第二次导入
   busy.value = true
-  store.saving = true
   try {
+    const stamp = await confirmStamp()
+    if (!stamp) return
+    importStatus.value = { kind: 'busy', text: '正在备份并写入…' }
+    store.saving = true
     const previous = new Set(store.data.sites.map(s => s.id))
     const now = new Date().toISOString()
     for (const site of payload.sites) if (!previous.has(site.id)) site.createdAt ??= now

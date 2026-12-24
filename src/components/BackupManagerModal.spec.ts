@@ -17,6 +17,16 @@ const mocks = vi.hoisted(() => ({
   revealBackup: vi.fn(),
   previewRestore: vi.fn(),
   restoreMissingFromBackup: vi.fn(),
+  store: {
+    location: { dir: 'C:/data' },
+    saving: false,
+    checking: false,
+    saveError: '',
+    libraryStamp: null as { path: string; mtimeMs: number; size: number; fingerprint?: string } | null,
+    init: vi.fn(),
+    refreshLocation: vi.fn(),
+    replaceDataFromBackup: vi.fn(),
+  },
 }))
 
 vi.mock('../api', () => ({
@@ -34,12 +44,7 @@ vi.mock('../api', () => ({
   getDataStamp: vi.fn().mockResolvedValue({ path: 'fixture/websites.json', mtimeMs: 1, size: 1 }),
 }))
 vi.mock('../store/app', () => ({
-  useAppStore: () => ({
-    location: { dir: 'C:/data' },
-    init: vi.fn(),
-    refreshLocation: vi.fn(),
-    replaceDataFromBackup: vi.fn(),
-  }),
+  useAppStore: () => mocks.store,
 }))
 
 function backup(overrides: Partial<BackupInfo> = {}): BackupInfo {
@@ -60,7 +65,19 @@ function backup(overrides: Partial<BackupInfo> = {}): BackupInfo {
 describe('BackupManagerModal', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
-    Object.values(mocks).forEach((m) => m.mockReset())
+    Object.values(mocks).forEach((m) => {
+      if (typeof m === 'object' && m !== null && 'replaceDataFromBackup' in m) {
+        m.replaceDataFromBackup.mockReset()
+        m.init.mockReset()
+        m.refreshLocation.mockReset().mockResolvedValue(undefined)
+        m.saving = false
+        m.checking = false
+        m.saveError = ''
+        m.libraryStamp = null
+        return
+      }
+      ;(m as ReturnType<typeof vi.fn>).mockReset()
+    })
     mocks.listBackups.mockResolvedValue([
       backup(),
       backup({ path: 'C:/data/backups/manual-2.json', fileName: 'manual-2.json', kind: 'manual', siteCount: 9, source: 'manual', size: 4096 }),
@@ -163,5 +180,72 @@ describe('BackupManagerModal', () => {
     await wrapper.get('[data-testid="restore-cancel"]').trigger('click')
     expect(mocks.restoreBackup).not.toHaveBeenCalled()
     expect(mocks.restoreMissingFromBackup).not.toHaveBeenCalled()
+  })
+
+  it('完整恢复把命令返回的数据与指纹交给 store', async () => {
+    const restoredData = { version: 1, categories: [], sites: [{ id: 'r1', name: '恢复站', url: 'https://r.dev', categoryId: null, tags: [], status: 'ok', lastCheck: null, note: '' }], recycleBin: [], tags: [] }
+    const restoredStamp = { path: 'fixture/websites.json', mtimeMs: 9, size: 99 }
+    mocks.restoreBackup.mockResolvedValue({ data: restoredData, stamp: restoredStamp })
+    const wrapper = mount(BackupManagerModal)
+    await flushPromises()
+    await wrapper.findAll('[data-testid="bm-restore"]')[0].trigger('click')
+    await flushPromises()
+    window.confirm = vi.fn(() => true)
+    await wrapper.get('[data-testid="restore-full"]').trigger('click')
+    await flushPromises()
+    expect(mocks.restoreBackup).toHaveBeenCalledWith('C:/data/backups/auto-1.json', expect.anything())
+    expect(mocks.store.replaceDataFromBackup).toHaveBeenCalledWith(restoredData, restoredStamp)
+  })
+
+  it('恢复进行中重复点击只写一次', async () => {
+    let release: (value: unknown) => void = () => {}
+    mocks.restoreBackup.mockReturnValue(new Promise(resolve => { release = resolve }))
+    const wrapper = mount(BackupManagerModal)
+    await flushPromises()
+    await wrapper.findAll('[data-testid="bm-restore"]')[0].trigger('click')
+    await flushPromises()
+    window.confirm = vi.fn(() => true)
+    const full = wrapper.get('[data-testid="restore-full"]')
+    await full.trigger('click')
+    await full.trigger('click')
+    await flushPromises()
+    expect(mocks.restoreBackup).toHaveBeenCalledTimes(1)
+    release({ data: { version: 1, categories: [], sites: [], recycleBin: [], tags: [] }, stamp: { path: 'fixture/websites.json', mtimeMs: 9, size: 9 } })
+    await flushPromises()
+  })
+
+  it('恢复失败后仍可再次发起恢复', async () => {
+    mocks.restoreBackup.mockRejectedValueOnce(new Error('boom'))
+    mocks.restoreBackup.mockResolvedValueOnce({
+      data: { version: 1, categories: [], sites: [], recycleBin: [], tags: [] },
+      stamp: { path: 'fixture/websites.json', mtimeMs: 9, size: 9 },
+    })
+    const wrapper = mount(BackupManagerModal)
+    await flushPromises()
+    await wrapper.findAll('[data-testid="bm-restore"]')[0].trigger('click')
+    await flushPromises()
+    window.confirm = vi.fn(() => true)
+    await wrapper.get('[data-testid="restore-full"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-testid="bm-message"]').text()).toContain('恢复失败')
+    await wrapper.get('[data-testid="restore-full"]').trigger('click')
+    await flushPromises()
+    expect(mocks.restoreBackup).toHaveBeenCalledTimes(2)
+    expect(mocks.store.replaceDataFromBackup).toHaveBeenCalledTimes(1)
+  })
+
+  it('预览后收藏被其他窗口修改时拒绝恢复', async () => {
+    mocks.store.libraryStamp = { path: 'fixture/websites.json', mtimeMs: 1, size: 1 }
+    const wrapper = mount(BackupManagerModal)
+    await flushPromises()
+    await wrapper.findAll('[data-testid="bm-restore"]')[0].trigger('click')
+    await flushPromises()
+    mocks.store.libraryStamp = { path: 'fixture/websites.json', mtimeMs: 2, size: 2 }
+    window.confirm = vi.fn(() => true)
+    await wrapper.get('[data-testid="restore-full"]').trigger('click')
+    await flushPromises()
+    expect(mocks.restoreBackup).not.toHaveBeenCalled()
+    expect(mocks.store.replaceDataFromBackup).not.toHaveBeenCalled()
+    expect(wrapper.get('[data-testid="bm-message"]').text()).toContain('收藏已变化')
   })
 })
