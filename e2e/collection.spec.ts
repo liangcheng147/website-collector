@@ -50,12 +50,46 @@ test.beforeEach(async ({page}) => {
 
 test('compact window, folded tags and virtual scrolling',async ({page}) => {
   const side = page.locator('aside')
+  const tagList = side.locator('[data-testid="tag-list"]')
+  const main = page.locator('main.content')
+  const mainWidth = (await main.boundingBox())!.width
+  const beforeHeight = (await tagList.boundingBox())!.height
   await expect(side.locator('.tag-chip')).toHaveCount(6)
-  await side.locator('.tag-more').click()
-  const tagPanel = side.locator('[data-testid="tag-panel"]')
-  await expect(tagPanel).toBeVisible()
-  await expect(tagPanel.locator('.tag-option')).toHaveCount(12)
+  await expect(side.locator('[data-testid="tag-panel"]')).toHaveCount(0)
+
+  // 滚到展开按钮后再展开
+  const scroll = side.locator('.sidebar-scroll')
+  await scroll.evaluate(el => { el.scrollTop = el.scrollHeight })
+  const more = side.locator('[data-testid="tag-more"]')
+  await expect(more).toBeInViewport()
+  await expect(more).toHaveAttribute('aria-expanded', 'false')
+  await expect(more).toContainText('展开全部 +6')
+
+  await more.click()
+  await expect(side.locator('[data-testid="tag-panel"]')).toHaveCount(0)
+  await expect(more).toHaveText('收起')
+  await expect(more).toHaveAttribute('aria-expanded', 'true')
+  await expect(side.locator('.tag-chip')).toHaveCount(12)
+  const afterHeight = (await tagList.boundingBox())!.height
+  expect(afterHeight).toBeGreaterThan(beforeHeight)
+  // 标题与第一个标签没有被覆盖，标签区仍在侧栏滚动区内
+  const title = await side.locator('.sidebar-tags .group-label').boundingBox()
+  const firstChip = await side.locator('.tag-chip').first().boundingBox()
+  const scrollBox = await scroll.boundingBox()
+  expect(firstChip!.y).toBeGreaterThanOrEqual(title!.y + title!.height - 1)
+  expect(firstChip!.y + firstChip!.height).toBeLessThanOrEqual(scrollBox!.y + scrollBox!.height + 1)
+  // 展开不推动右侧列表宽度，也不产生页面横向溢出
+  expect(Math.abs((await main.boundingBox())!.width - mainWidth)).toBeLessThanOrEqual(1)
+  expect(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1)).toBe(true)
+  // 只有一个滚动区：标签列表自身不滚动
+  expect(await tagList.evaluate(el => el.scrollHeight > el.clientHeight + 1)).toBe(false)
+  await expect(side.getByText('回收站')).toBeInViewport()
+
+  await more.click()
   await expect(side.locator('.tag-chip')).toHaveCount(6)
+  await expect(more).toHaveAttribute('aria-expanded', 'false')
+  await expect(side.locator('[data-testid="tag-panel"]')).toHaveCount(0)
+
   await expect(side.locator('.sidebar-scroll')).toBeInViewport()
   await expect(side.getByText('回收站')).toBeInViewport()
   expect(await page.locator('tbody tr').count()).toBeLessThan(100)

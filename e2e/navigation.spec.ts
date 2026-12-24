@@ -87,14 +87,19 @@ test('navigate to sub-category', async ({ page }) => {
 })
 
 test('filter by tag', async ({ page }) => {
-  // Select "框架" tag from the filter panel
+  // 顶部标签选择器负责任一匹配的多选（侧栏标签是单选快捷筛选）
   await page.click('[data-testid="filter-toggle"]')
   await page.click('[data-testid="tag-filter"]')
-  await page.locator('[data-testid="tag-filter-menu"]').getByText('框架', { exact: true }).first().click()
+  const menu = page.locator('[data-testid="tag-filter-menu"]')
+  await menu.getByText('框架', { exact: true }).first().click()
+  await menu.getByText('编辑器', { exact: true }).first().click()
   await page.waitForTimeout(200)
   await expect(page.getByRole('table')).toContainText('React')
   await expect(page.getByRole('table')).toContainText('Spring')
-  await expect(page.getByRole('table')).not.toContainText('VS Code')
+  await expect(page.getByRole('table')).toContainText('VS Code')
+  // 两个标签同属一组，角标只计 1，站点不重复
+  await expect(page.locator('[data-testid="filter-count"]')).toHaveText('1')
+  await expect(page.getByRole('table').locator('tbody tr')).toHaveCount(3)
 })
 
 test('dead view shows only dead sites', async ({ page }) => {

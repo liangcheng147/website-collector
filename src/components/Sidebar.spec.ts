@@ -11,10 +11,10 @@ import { useAppStore } from '../store/app'
 import { useContextMenuStore } from '../store/contextMenu'
 
 // Sidebar → CategoryNode 在 setup 里调 useDialog()，没有 provider 会抛异常
-function mountWithDialog(component: Component) {
+function mountWithDialog(component: Component, options: Parameters<typeof mount>[1] = {}) {
   return mount({
     setup: () => () => h(NDialogProvider, null, { default: () => h(component) }),
-  })
+  }, options)
 }
 
 describe('Sidebar', () => {
@@ -240,28 +240,75 @@ describe('Sidebar', () => {
       expect(store.settings.collapsedCategories).toContain('other')
     })
 
-    it('标签面板不撑高侧栏，提供搜索、多选、数量、清空与管理', async () => {
+    it('标签组原地展开：同一组按钮增删，不创建浮层面板', async () => {
       const store = useAppStore()
       store.data.tags = ['a', 'b', 'c', 'd', 'e', 'f', 'g']
       const w = mountWithDialog(Sidebar)
-      await w.get('.tag-more').trigger('click')
-      const panel = w.get('[data-testid="tag-panel"]')
-      expect(panel.text()).toContain('共 7 个')
-      const search = panel.get('[data-testid="tag-panel-search"]')
-      ;(search.element as HTMLInputElement).value = 'g'
-      await search.trigger('input')
-      const options = w.findAll('.tag-option')
-      expect(options).toHaveLength(1)
-      expect(options[0].attributes('data-tag')).toBe('g')
-      const check = options[0].get('input[type="checkbox"]')
-      ;(check.element as HTMLInputElement).checked = true
-      await check.trigger('change')
-      expect(store.filters.tags).toEqual(['g'])
+      expect(w.findAll('.tag-chip')).toHaveLength(6)
+      expect(w.find('[data-testid="tag-panel"]').exists()).toBe(false)
+      const more = w.get('[data-testid="tag-more"]')
+      expect(more.text()).toBe('展开全部 +1')
+      expect(more.attributes('aria-expanded')).toBe('false')
+      expect(more.attributes('aria-controls')).toBe('sidebar-tag-list')
+      expect(w.find('[data-testid="tag-list"]').exists()).toBe(true)
+
+      await more.trigger('click')
+      expect(w.findAll('.tag-chip')).toHaveLength(7)
       expect(w.findAll('.tag-chip').map(c => c.text())).toContain('g')
-      await w.get('[data-testid="tag-panel-clear"]').trigger('click')
-      expect(store.filters.tags).toEqual([])
-      await w.get('[data-testid="tag-panel-manage"]').trigger('click')
-      expect(w.findComponent(Sidebar).emitted('manage')).toBeTruthy()
+      expect(w.get('[data-testid="tag-more"]').text()).toBe('收起')
+      expect(w.get('[data-testid="tag-more"]').attributes('aria-expanded')).toBe('true')
+      expect(w.find('[data-testid="tag-panel"]').exists()).toBe(false)
+
+      await w.get('[data-testid="tag-more"]').trigger('click')
+      expect(w.findAll('.tag-chip')).toHaveLength(6)
+      expect(w.find('[data-testid="tag-panel"]').exists()).toBe(false)
+    })
+
+    it('剩余数量按收起时实际显示数计算，已选超过 6 个时全部显示', async () => {
+      const store = useAppStore()
+      const all = Array.from({ length: 24 }, (_, i) => 't' + String(i).padStart(2, '0'))
+      store.data.tags = all
+      store.setTagFilter(all.slice(0, 8))
+      const w = mountWithDialog(Sidebar)
+      const chips = w.findAll('.tag-chip').map(c => c.text())
+      expect(chips).toHaveLength(8)
+      expect(chips).toContain('t07')
+      expect(w.get('[data-testid="tag-more"]').text()).toBe('展开全部 +16')
+    })
+
+    it('全部标签都已显示时隐藏展开按钮，不出现 +0', async () => {
+      const store = useAppStore()
+      store.data.tags = ['a', 'b', 'c', 'd', 'e', 'f', 'g']
+      store.setTagFilter(['a', 'b', 'c', 'd', 'e', 'f', 'g'])
+      const w = mountWithDialog(Sidebar)
+      expect(w.findAll('.tag-chip')).toHaveLength(7)
+      expect(w.find('[data-testid="tag-more"]').exists()).toBe(false)
+      expect(w.text()).not.toContain('+0')
+    })
+
+    it('标签集合变化后展开状态回到默认', async () => {
+      const store = useAppStore()
+      store.data.tags = ['a', 'b', 'c', 'd', 'e', 'f', 'g']
+      const w = mountWithDialog(Sidebar)
+      await w.get('[data-testid="tag-more"]').trigger('click')
+      expect(w.findAll('.tag-chip')).toHaveLength(7)
+      store.data.tags = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h']
+      await nextTick()
+      expect(w.findAll('.tag-chip')).toHaveLength(6)
+      expect(w.get('[data-testid="tag-more"]').text()).toBe('展开全部 +2')
+    })
+
+    it('收起后焦点回到展开按钮，不落在已删除元素上', async () => {
+      const store = useAppStore()
+      store.data.tags = ['a', 'b', 'c', 'd', 'e', 'f', 'g']
+      const w = mountWithDialog(Sidebar, { attachTo: document.body })
+      await w.get('[data-testid="tag-more"]').trigger('click')
+      ;(w.get('[title="g"]').element as HTMLElement).focus()
+      expect(document.activeElement).toBe(w.get('[title="g"]').element)
+      await w.get('[data-testid="tag-more"]').trigger('click')
+      expect(w.findAll('.tag-chip')).toHaveLength(6)
+      expect(document.activeElement).toBe(w.get('[data-testid="tag-more"]').element)
+      w.unmount()
     })
 
     it('底部仅保留管理中心', async () => {

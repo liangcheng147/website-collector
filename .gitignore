@@ -39,5 +39,8 @@ coverage/
 playwright-report/
 test-results/
 
+# Local UI simplification screenshots (not committed)
+output/
+
 # Local portable build output (manual testing)
 portable-*/

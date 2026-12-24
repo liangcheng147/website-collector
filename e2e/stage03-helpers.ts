@@ -18,13 +18,18 @@ export async function screenshotStage03(page: Page, name: string) {
 export interface Stage03MockOptions {
   siteCount?: number
   zoom?: number
+  /** 唯一标签数量，默认 9（保持既有用例数据不变）。 */
+  tagCount?: number
+  /** 一级分类数量，默认 16（>15 才显示分类搜索）。 */
+  categoryCount?: number
 }
 
 export async function mockStage03(page: Page, opts: Stage03MockOptions = {}) {
-  const { siteCount = 10000, zoom = 100 } = opts
-  await page.addInitScript(({ siteCount, zoom }) => {
+  const { siteCount = 10000, zoom = 100, tagCount = 9, categoryCount = 16 } = opts
+  await page.addInitScript(({ siteCount, zoom, tagCount, categoryCount }) => {
     const tagNames = ['前端', '后端', '工具', '文档', '设计', '框架', '数据库', '运维', '测试']
-    const categories = Array.from({ length: 16 }, (_, i) => ({
+    const tags = Array.from({ length: tagCount }, (_, i) => i < tagNames.length ? tagNames[i] : `标签${i}`)
+    const categories = Array.from({ length: categoryCount }, (_, i) => ({
       id: `cat-${i}`,
       name: `分类 ${String(i).padStart(2, '0')}`,
       children: i === 0 ? [{ id: 'cat-0-1', name: '深层子分类', children: [] }] : [],
@@ -33,18 +38,18 @@ export async function mockStage03(page: Page, opts: Stage03MockOptions = {}) {
     const statuses = ['ok', 'error', 'restricted', 'dead', 'unknown'] as const
     const sites = Array.from({ length: siteCount }, (_, i) => {
       const status = statuses[i % statuses.length]
-      const tags = [
-        tagNames[i % tagNames.length],
-        tagNames[(i + 1) % tagNames.length],
-        tagNames[(i + 2) % tagNames.length],
-        tagNames[(i + 3) % tagNames.length],
+      const siteTags = [
+        tags[i % tags.length],
+        tags[(i + 1) % tags.length],
+        tags[(i + 2) % tags.length],
+        tags[(i + 3) % tags.length],
       ]
       return {
         id: `site-${pad(i)}`,
         name: `站点 ${pad(i)}`,
         url: `https://www.example.org/docs/guide/${pad(i)}?ref=stage03`,
-        categoryId: i % 20 === 0 ? null : (i % 20 === 1 ? 'cat-0-1' : `cat-${i % 16}`),
-        tags: [...new Set(tags)],
+        categoryId: i % 20 === 0 ? null : (i % 20 === 1 ? 'cat-0-1' : `cat-${i % categoryCount}`),
+        tags: [...new Set(siteTags)],
         status,
         lastCheck: i % 7 === 0 ? null : new Date(Date.UTC(2026, 11, 1) + i * 60000).toISOString(),
         checkReason: status === 'error' ? 'HTTP 404 Not Found' : status === 'restricted' ? '浏览器可达，无法确认页面状态' : null,
@@ -75,7 +80,7 @@ export async function mockStage03(page: Page, opts: Stage03MockOptions = {}) {
             return { data: await ipc.invoke('load_data'), stamp: { path: 'fixture/websites.json', mtimeMs: 1, size: 1 } }
           }
           case 'load_data':
-            return { version: 1, categories, sites, recycleBin: [], tags: tagNames }
+            return { version: 1, categories, sites, recycleBin: [], tags }
           case 'get_data_stamp': return { path: 'fixture/websites.json', mtimeMs: 1, size: 1 }
           case 'save_data_checked': return { ok: true, stamp: { path: 'fixture/websites.json', mtimeMs: 2, size: 2 } }
           case 'save_data':
@@ -125,7 +130,7 @@ export async function mockStage03(page: Page, opts: Stage03MockOptions = {}) {
         }
       },
     }
-  }, { siteCount, zoom })
+  }, { siteCount, zoom, tagCount, categoryCount })
 }
 
 export async function bootStage03(page: Page, opts: Stage03MockOptions = {}) {

@@ -1,6 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch, nextTick, onMounted, onBeforeUnmount } from 'vue'
-import type { CSSProperties } from 'vue'
+import { computed, ref, watch, nextTick } from 'vue'
 import { NDropdown } from 'naive-ui'
 import {
   AlertTriangle, Trash2, Layers, Inbox, Star, History, Plus, Ellipsis, ChevronRight, ChevronDown,
@@ -133,48 +132,15 @@ const views = [
 ] as const
 const activity = computed(() => views.find(v => v.key === store.view.kind))
 
-// ---- 标签：默认 6 个，查看全部面板（搜索/多选/数量/清空/管理） ----
+// ---- 标签：组内最多 6 个，展开只改变显示数量，不另开浮层 ----
 const limit = 6
-const tagPanelOpen = ref(false)
-const tagQuery = ref('')
-const sidebarEl = ref<HTMLElement>()
+const tagExpanded = ref(false)
 const tagMoreEl = ref<HTMLElement>()
-const tagPanelStyle = ref<CSSProperties>({})
-let resizeObserver: ResizeObserver | undefined
-/** 面板固定在「查看全部」上方，避免遮住可再次点击收起的入口。 */
-function positionTagPanel() {
-  if (!tagPanelOpen.value) return
-  const sidebar = sidebarEl.value
-  const trigger = tagMoreEl.value
-  if (!sidebar || !trigger) return
-  const s = sidebar.getBoundingClientRect()
-  const t = trigger.getBoundingClientRect()
-  if (!s.height || !t.height) return
-  const above = t.top - s.top - 6
-  const below = s.bottom - t.bottom - 6
-  if (above >= 160 || above >= below) {
-    tagPanelStyle.value = {
-      top: 'auto',
-      bottom: `${Math.max(0, s.bottom - t.top + 6)}px`,
-      maxHeight: `${Math.max(0, above)}px`,
-    }
-  } else {
-    tagPanelStyle.value = {
-      bottom: 'auto',
-      top: `${Math.max(0, t.bottom - s.top + 6)}px`,
-      maxHeight: `${Math.max(0, below)}px`,
-    }
-  }
-}
 const rankedTags = computed(() => {
   const counts = new Map<string, number>()
   for (const site of store.data.sites)
     for (const tag of site.tags) counts.set(tag, (counts.get(tag) ?? 0) + 1)
   return [...store.data.tags].sort((a, b) => (counts.get(b) ?? 0) - (counts.get(a) ?? 0))
-})
-const panelTags = computed(() => {
-  const q = tagQuery.value.trim().toLowerCase()
-  return q ? rankedTags.value.filter(t => t.toLowerCase().includes(q)) : rankedTags.value
 })
 const requiredTags = computed(() => {
   const set = new Set<string>()
@@ -182,57 +148,54 @@ const requiredTags = computed(() => {
   for (const t of store.filters.tags) set.add(t)
   return set
 })
-const visibleTags = computed(() => {
+/** 收起时实际显示：前 6 个，被选中但靠后的标签替换末尾未选项，不重复、不改库内顺序。 */
+const collapsedTags = computed(() => {
   const tags = rankedTags.value
   if (tags.length <= limit) return tags
   const visible = tags.slice(0, limit)
   const required = requiredTags.value
-  for (const req of required) {
-    if (!tags.includes(req) || visible.includes(req)) continue
-    const idx = visible.findIndex(t => !required.has(t))
-    if (idx >= 0) visible[idx] = req
-    else visible.push(req)
-  }
+  const missing = tags.filter(t => required.has(t) && !visible.includes(t))
+  if (!missing.length) return visible
+  const freeIdx: number[] = []
+  visible.forEach((t, i) => { if (!required.has(t)) freeIdx.push(i) })
+  const slots = freeIdx.slice(Math.max(0, freeIdx.length - missing.length))
+  missing.forEach((t, i) => {
+    if (i < slots.length) visible[slots[i]] = t
+    else visible.push(t)
+  })
   return visible
+})
+/** 无可折叠项时不显示展开按钮，避免出现 +0。 */
+const canExpand = computed(() => rankedTags.value.length > collapsedTags.value.length)
+const hiddenTagCount = computed(() => Math.max(0, rankedTags.value.length - collapsedTags.value.length))
+/** 展开时保留收起顺序，后续标签按原排序继续自然换行。 */
+const displayTags = computed(() => {
+  if (!tagExpanded.value) return collapsedTags.value
+  const base = collapsedTags.value
+  return [...base, ...rankedTags.value.filter(t => !base.includes(t))]
 })
 function isTagActive(t: string) {
   return (store.view.kind === 'tag' && store.view.id === t) || store.filters.tags.includes(t)
 }
-function toggleTagFilter(t: string) {
-  const cur = store.filters.tags
-  store.setTagFilter(cur.includes(t) ? cur.filter(x => x !== t) : [...cur, t])
-}
-function clearTagFilters() {
-  store.setTagFilter([])
-  tagQuery.value = ''
-}
 function pickTag(t: string) {
   setView('tag', t)
-  tagPanelOpen.value = false
 }
-function openTagPanel() {
-  tagPanelOpen.value = !tagPanelOpen.value
-  if (!tagPanelOpen.value) {
-    tagQuery.value = ''
-    return
-  }
-  void nextTick(positionTagPanel)
+/** 收起后若焦点落在已删除的标签上，移回仍可聚焦的展开按钮。 */
+function restoreTagFocus() {
+  if (document.activeElement && document.activeElement !== document.body) return
+  tagMoreEl.value?.focus()
 }
-onMounted(() => {
-  window.addEventListener('resize', positionTagPanel)
-  if (typeof ResizeObserver !== 'undefined' && sidebarEl.value) {
-    resizeObserver = new ResizeObserver(() => positionTagPanel())
-    resizeObserver.observe(sidebarEl.value)
-  }
-})
-onBeforeUnmount(() => {
-  window.removeEventListener('resize', positionTagPanel)
-  resizeObserver?.disconnect()
-})
+function toggleTagExpanded() {
+  tagExpanded.value = !tagExpanded.value
+  if (!tagExpanded.value) void nextTick(restoreTagFocus)
+}
+// 展开状态只记当前会话；换库、标签增删或已无可折叠项时回到默认。
+watch(() => store.data.tags.join('\u0000'), () => { tagExpanded.value = false })
+watch(canExpand, (v) => { if (!v) tagExpanded.value = false })
 </script>
 
 <template>
-  <aside ref="sidebarEl" class="sidebar" :class="{ folded }" :data-folded="folded ? 'true' : 'false'">
+  <aside class="sidebar" :class="{ folded }" :data-folded="folded ? 'true' : 'false'">
     <template v-if="folded">
       <nav class="sidebar-rail" data-testid="sidebar-rail" aria-label="折叠侧栏">
         <button class="rail-btn" data-testid="side-fold-toggle" title="展开侧栏（Ctrl+B）" aria-label="展开侧栏" @click="toggleFold">
@@ -326,21 +289,21 @@ onBeforeUnmount(() => {
           <CategoryNode v-for="c in filteredCategories" :key="c.id" :cat="c" :depth="0" :force-expanded="forceCategoryExpanded" />
           <div v-if="categoryQuery.trim() && !filteredCategories.length" class="category-empty">没有匹配的分类</div>
         </template>
-        <div class="sidebar-tags">
+        <div class="sidebar-tags" data-testid="sidebar-tags">
           <button class="group-label" :aria-expanded="!isCollapsed('标签')" @click="toggleGroup('标签')">
             <ChevronRight v-if="isCollapsed('标签')" :size="13" /><ChevronDown v-else :size="13" />标签
             <span>{{ store.data.tags.length }}</span>
           </button>
-          <div v-if="!isCollapsed('标签')" class="tag-list">
-            <button v-for="t in visibleTags" :key="t" :title="t" class="tag-chip"
+          <div v-if="!isCollapsed('标签')" id="sidebar-tag-list" class="tag-list" data-testid="tag-list">
+            <button v-for="t in displayTags" :key="t" :title="t" class="tag-chip"
               data-ctx="tag" :data-tag="t"
               :class="[tagColorClass(store.tagColors[t]), { active: isTagActive(t), 'drop-over': tagDrop === t }]"
               draggable="true" @click="setView('tag', t)" @dragstart="onTagDragStart($event, t)"
               @dragover="onTagDragOver($event, t)" @dragleave="tagDrop = null" @drop="onTagDrop($event, t)">
               {{ t }}
             </button>
-            <button v-if="store.data.tags.length > limit" ref="tagMoreEl" class="tag-more" :aria-expanded="tagPanelOpen" data-testid="tag-more" @click="openTagPanel">
-              {{ tagPanelOpen ? '收起' : '查看全部 +' + (store.data.tags.length - limit) }}
+            <button v-if="canExpand" ref="tagMoreEl" class="tag-more" :aria-expanded="tagExpanded" aria-controls="sidebar-tag-list" data-testid="tag-more" @click="toggleTagExpanded">
+              {{ tagExpanded ? '收起' : '展开全部 +' + hiddenTagCount }}
             </button>
           </div>
         </div>
@@ -357,24 +320,6 @@ onBeforeUnmount(() => {
         </div>
       </div>
     </template>
-
-    <div v-if="!folded && tagPanelOpen" class="tag-panel" :style="tagPanelStyle" data-testid="tag-panel" role="dialog" aria-label="全部标签">
-      <div class="tag-panel-head">
-        <input v-model="tagQuery" class="tag-panel-search" data-testid="tag-panel-search" type="search" placeholder="搜索标签" aria-label="搜索标签" />
-        <span class="tag-panel-count">共 {{ store.data.tags.length }} 个</span>
-      </div>
-      <div class="tag-panel-list">
-        <div v-for="t in panelTags" :key="t" class="tag-option" :data-tag="t">
-          <input type="checkbox" :checked="store.filters.tags.includes(t)" :aria-label="'筛选标签 ' + t" @change="toggleTagFilter(t)" />
-          <button class="tag-option-name" :class="[tagColorClass(store.tagColors[t]), { active: store.view.kind === 'tag' && store.view.id === t }]" :title="t" @click="pickTag(t)">{{ t }}</button>
-        </div>
-        <div v-if="!panelTags.length" class="category-empty">没有匹配的标签</div>
-      </div>
-      <div class="tag-panel-foot">
-        <button class="tag-panel-btn" data-testid="tag-panel-clear" @click="clearTagFilters">清空</button>
-        <button class="tag-panel-btn" data-testid="tag-panel-manage" @click="emit('manage'); tagPanelOpen = false">管理</button>
-      </div>
-    </div>
 
     <AddCategoryModal v-if="showAdd" :parent-id="null" @created="created" @close="showAdd = false" />
   </aside>

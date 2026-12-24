@@ -132,32 +132,87 @@ test('分类搜索过滤并保留祖先路径，标签面板搜索多选、清�
   await expect(rows).toHaveCount(17)
   await page.locator('[data-testid="category-search-toggle"]').click()
 
-  // 标签默认 6 个；查看全部面板提供搜索、数量、多选、清空与管理
+  // 标签原地展开：不创建浮层，展开后标签区实际变高，标题与首项不被覆盖
+  const tagList = page.locator('[data-testid="tag-list"]')
+  const collapsedHeight = (await tagList.boundingBox())!.height
+  await expect(page.locator('[data-testid="tag-panel"]')).toHaveCount(0)
   await expect(page.locator('.sidebar .tag-chip')).toHaveCount(6)
-  await page.locator('.tag-more').click()
-  const panel = page.locator('[data-testid="tag-panel"]')
-  await expect(panel).toBeVisible()
-  await expect(panel).toContainText('共 9 个')
-  const panelSearch = panel.locator('[data-testid="tag-panel-search"]')
-  await panelSearch.fill('测试')
-  await expect(panel.locator('.tag-option')).toHaveCount(1)
-  await panel.locator('.tag-option input[type="checkbox"]').check()
-  await expect(page.locator('[data-testid="filter-count"]')).toHaveText('1')
-  await screenshotStage03(page, 'workspace-tag-panel')
-
-  // 低频已选标签在面板关闭后仍出现在默认 6 个里且可识别
-  await page.locator('.tag-more').click()
-  await expect(panel).toHaveCount(0)
-  await expect(page.locator('.sidebar .tag-chip.active')).toContainText('测试')
-  await page.locator('.tag-more').click()
-  await panel.locator('[data-testid="tag-panel-clear"]').click()
-  await expect(page.locator('[data-testid="filter-count"]')).toHaveCount(0)
+  const more = page.locator('[data-testid="tag-more"]')
+  await expect(more).toHaveText('展开全部 +3')
+  await more.click()
+  await expect(more).toHaveText('收起')
+  await expect(page.locator('[data-testid="tag-panel"]')).toHaveCount(0)
+  await expect(tagList.locator('.tag-chip')).toHaveCount(9)
+  expect((await tagList.boundingBox())!.height).toBeGreaterThan(collapsedHeight)
   await expect(page.locator('.sidebar .tag-chip.active')).toHaveCount(0)
 
+  // 顶部筛选负责多选：标签这一组只计 1，结果按任一匹配
+  await page.locator('[data-testid="filter-toggle"]').click()
+  await page.locator('[data-testid="tag-filter"] .n-base-selection').click()
+  const tagMenu = page.locator('[data-testid="tag-filter-menu"]')
+  await tagMenu.getByText('测试', { exact: true }).click()
+  await tagMenu.getByText('前端', { exact: true }).click()
+  await expect(page.locator('[data-testid="filter-count"]')).toHaveText('1')
+  await expect(page.locator('[data-site-id="site-00005"]')).toBeVisible()
+  await expect(page.locator('[data-site-id="site-00000"]')).toBeVisible()
+  await expect(page.locator('[data-site-id="site-00003"]')).toHaveCount(0)
+  await page.locator('[data-testid="filter-reset"]').click()
+  await expect(page.locator('[data-testid="filter-count"]')).toHaveCount(0)
+  await page.keyboard.press('Escape')
+
+  // 展开态下仍能直接选标签，收起后选中的标签仍在默认 6 个里
+  await page.locator('.sidebar .tag-chip[data-tag="测试"]').click()
+  await expect(page.locator('.sidebar .tag-chip.active')).toContainText('测试')
+  await more.click()
+  await expect(more).toHaveText('展开全部 +3')
+  await expect(page.locator('.sidebar .tag-chip.active')).toContainText('测试')
+  await expect(page.locator('.sidebar .tag-chip')).toHaveCount(6)
+
   // 管理入口与底部清理入口接入真实弹层/管理视图
-  await panel.locator('[data-testid="tag-panel-manage"]').click()
+  await page.getByTestId('side-manage').click()
   await expect(page.locator('.manage')).toBeVisible()
   await expect(page.locator('aside.sidebar')).toHaveCount(0)
+})
+
+test('长侧栏 24 标签原地展开：末尾可达、无第二滚动区、侧栏宽度不变', async ({ page }) => {
+  await page.setViewportSize({ width: 1200, height: 800 })
+  await bootStage03(page, { siteCount: 300, tagCount: 24 })
+  const side = page.locator('aside.sidebar')
+  const scroll = side.locator('.sidebar-scroll')
+  const tagList = side.locator('[data-testid="tag-list"]')
+  const more = side.locator('[data-testid="tag-more"]')
+  const widthBefore = (await side.boundingBox())!.width
+
+  await expect(side.locator('.tag-chip')).toHaveCount(6)
+  await scroll.evaluate(el => { el.scrollTop = el.scrollHeight })
+  await more.scrollIntoViewIfNeeded()
+  await expect(more).toBeInViewport()
+  await expect(more).toHaveText('展开全部 +18')
+  await more.click()
+  await expect(more).toHaveText('收起')
+
+  // 展开后滚到末尾仍能点击最后一项与收起按钮
+  const lastChip = side.locator('.tag-chip').last()
+  await expect(lastChip).toHaveText('标签23')
+  await lastChip.click()
+  const picked = side.locator('.tag-chip[data-tag="标签23"]')
+  await expect(picked).toHaveClass(/active/)
+  await more.scrollIntoViewIfNeeded()
+  await expect(more).toHaveText('收起')
+  await more.click()
+  await expect(more).toHaveAttribute('aria-expanded', 'false')
+  await expect(side.locator('.tag-chip')).toHaveCount(6)
+  await expect(side.locator('.tag-chip.active')).toHaveText('标签23')
+
+  // 底部入口始终可达，展开不推动右侧列表宽度
+  await expect(page.getByTestId('side-manage')).toBeInViewport()
+  await expect(side.getByText('回收站')).toBeInViewport()
+  expect(Math.abs((await side.boundingBox())!.width - widthBefore)).toBeLessThanOrEqual(1)
+
+  // 只有一个滚动区：标签列表自身不滚动，侧栏中部滚动
+  expect(await tagList.evaluate(el => getComputedStyle(el).overflowY)).toBe('visible')
+  expect(await tagList.evaluate((el: HTMLElement) => el.scrollHeight > el.clientHeight + 1)).toBe(false)
+  expect(await scroll.evaluate((el: HTMLElement) => el.scrollHeight > el.clientHeight)).toBe(true)
 })
 
 test('组合筛选保存/应用/重置、长期未检测范围与菜单真实动作', async ({ page }) => {
