@@ -280,6 +280,26 @@ describe('BackupManagerModal', () => {
     expect(mocks.restoreBackup).toHaveBeenCalledTimes(1)
   })
 
+  it('预览后备份被重新锁定时后端拒绝，当前数据不变', async () => {
+    mocks.restoreBackup.mockRejectedValue(new Error('该备份已锁定，请先解锁再恢复'))
+    const wrapper = mount(BackupManagerModal)
+    await flushPromises()
+    await wrapper.findAll('[data-testid="bm-restore"]')[0].trigger('click')
+    await flushPromises()
+    window.confirm = vi.fn(() => true)
+    await wrapper.get('[data-testid="restore-full"]').trigger('click')
+    await flushPromises()
+    expect(mocks.store.replaceDataFromBackup).not.toHaveBeenCalled()
+    expect(wrapper.get('[data-testid="bm-message"]').text()).toContain('已锁定')
+  })
+
+  it('锁定备份的恢复按钮说明原因', async () => {
+    const wrapper = mount(BackupManagerModal)
+    await flushPromises()
+    const lockedRestore = wrapper.findAll('[data-testid="bm-row"]')[2].get('[data-testid="bm-restore"]')
+    expect(lockedRestore.attributes('title')).toContain('已锁定')
+  })
+
   it('预览后收藏被其他窗口修改时拒绝恢复', async () => {
     mocks.store.libraryStamp = { path: 'fixture/websites.json', mtimeMs: 1, size: 1 }
     const wrapper = mount(BackupManagerModal)

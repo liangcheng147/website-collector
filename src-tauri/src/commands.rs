@@ -519,6 +519,9 @@ pub fn restore_missing_from_backup(
     if !favicon::path_is_within(&canonical_root, &canonical) {
         return Err("恢复失败：目标不在备份目录内".to_string());
     }
+    if data::backup_is_locked(&canonical) {
+        return Err("该备份已锁定，请先解锁再恢复".to_string());
+    }
     let text = checked_source(&expected, &path)?;
     data::ensure_supported_version(&text)?;
     let backup = serde_json::from_str(&text).map_err(|_| "备份内容无法解析")?;
@@ -544,13 +547,15 @@ pub fn restore_backup(
     let root = std::fs::canonicalize(data::backup_root(&dir, &app_data_dir(&app))).map_err(|e| e.to_string())?;
     let target = std::fs::canonicalize(&path).map_err(|e| e.to_string())?;
     if !favicon::path_is_within(&root, &target) { return Err("目标不在备份目录内".into()); }
+    if data::backup_is_locked(&target) { return Err("该备份已锁定，请先解锁再恢复".into()); }
     let text = checked_source(&expected, &path)?;
     committed(&dir, data::restore_backup_text(&dir, &app_data_dir(&app), &text)?)
 }
 
-/// 锁定/解锁备份；锁定后自动轮换与删除都不处理。
+/// 锁定/解锁备份；锁定后自动轮换与删除都不处理。与恢复串行，避免同一写入锁重入。
 #[tauri::command]
 pub fn set_backup_lock(app: tauri::AppHandle, path: String, locked: bool) -> Result<data::BackupInfo, String> {
+    let _guard = ACTION_LOCK.lock().map_err(|_| "写入锁不可用".to_string())?;
     let dir = active_data_dir(&app);
     data::set_backup_lock_in(&dir, &app_data_dir(&app), std::path::Path::new(&path), locked)
 }
@@ -1468,6 +1473,20 @@ mod tests {
         std::fs::write(&path, b"bar").unwrap();
         assert!(super::checked_source(&stamp, name).is_err());
         std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
+    fn ensure_stamp_rejects_stale_library_before_restore() {
+        let dir = std::env::temp_dir().join(format!("ensure-stamp-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        crate::data::save_data(&dir, &crate::data::AppData::default()).unwrap();
+        let current = super::data_stamp(&dir);
+        assert!(super::ensure_stamp(&dir, &current).is_ok());
+        let mut stale = current.clone();
+        stale.mtime_ms = current.mtime_ms.saturating_add(1);
+        assert!(super::ensure_stamp(&dir, &stale).is_err(), "目标库被快速窗修改后必须拒绝写入");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

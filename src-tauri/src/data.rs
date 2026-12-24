@@ -1085,6 +1085,9 @@ pub fn restore_backup_in(
     if !crate::favicon::path_is_within(&canonical_dir, &canonical_target) {
         return Err("恢复失败：目标不在备份目录内".to_string());
     }
+    if is_locked(&canonical_target) {
+        return Err("恢复失败：备份已锁定，请先解锁".to_string());
+    }
     let text = fs::read_to_string(&canonical_target).map_err(|e| format!("读取备份失败：{}", e))?;
     restore_backup_text(data_dir, app_data_dir, &text)
 }
@@ -2150,6 +2153,84 @@ assert_eq!(loaded.sites[0].name, "React");
         assert!(!listed.contains(&names[0].as_str()), "最早的两份应被删除");
         assert!(!listed.contains(&names[1].as_str()));
         assert!(listed.contains(&names[31].as_str()), "最新一份必须保留");
+    }
+
+    #[test]
+    fn full_restore_replaces_library_with_backup_content() {
+        let d = tmp_dir("bk_restore_full");
+        let mut current = AppData::default();
+        for (id, note) in [("a", "本地A"), ("b", "本地B")] {
+            current.sites.push(Site {
+                id: id.into(), name: id.to_uppercase().into(), url: format!("https://{}.dev", id),
+                category_id: None, tags: vec![], status: "ok".into(), last_check: None,
+                note: note.into(), favicon_path: None, activity: Default::default(),
+                consecutive_failures: 0, check_history: Vec::new(), check_ignored: false,
+            });
+        }
+        save_data(&d, &current).unwrap();
+        let mut backup = AppData::default();
+        for (id, note) in [("b", "备份B"), ("c", "备份C")] {
+            backup.sites.push(Site {
+                id: id.into(), name: id.to_uppercase().into(), url: format!("https://{}.dev", id),
+                category_id: None, tags: vec![], status: "ok".into(), last_check: None,
+                note: note.into(), favicon_path: None, activity: Default::default(),
+                consecutive_failures: 0, check_history: Vec::new(), check_ignored: false,
+            });
+        }
+        let backup_path = d.join(BACKUP_DIR_NAME).join("manual-20260101-000000.json");
+        fs::create_dir_all(backup_path.parent().unwrap()).unwrap();
+        fs::write(&backup_path, serde_json::to_string(&backup).unwrap()).unwrap();
+
+        let restored = restore_backup_in(&d, &d, &backup_path).unwrap();
+        let ids: Vec<&str> = restored.sites.iter().map(|s| s.id.as_str()).collect();
+        assert_eq!(ids, vec!["b", "c"], "完整恢复只保留备份内容");
+        assert_eq!(restored.sites[0].note, "备份B");
+        let on_disk = read_library(&d).unwrap();
+        assert_eq!(on_disk.sites.len(), 2);
+        assert_eq!(on_disk.sites[0].note, "备份B");
+    }
+
+    #[test]
+    fn restore_missing_only_keeps_local_note_and_adds_missing() {
+        let d = tmp_dir("bk_restore_missing");
+        let mut current = AppData::default();
+        for (id, note) in [("a", "本地A"), ("b", "本地B")] {
+            current.sites.push(Site {
+                id: id.into(), name: id.to_uppercase().into(), url: format!("https://{}.dev", id),
+                category_id: None, tags: vec![], status: "ok".into(), last_check: None,
+                note: note.into(), favicon_path: None, activity: Default::default(),
+                consecutive_failures: 0, check_history: Vec::new(), check_ignored: false,
+            });
+        }
+        let mut backup = AppData::default();
+        for (id, note) in [("b", "备份B"), ("c", "备份C")] {
+            backup.sites.push(Site {
+                id: id.into(), name: id.to_uppercase().into(), url: format!("https://{}.dev", id),
+                category_id: None, tags: vec![], status: "ok".into(), last_check: None,
+                note: note.into(), favicon_path: None, activity: Default::default(),
+                consecutive_failures: 0, check_history: Vec::new(), check_ignored: false,
+            });
+        }
+        let merged = restore_missing_only(&current, &backup);
+        let ids: Vec<&str> = merged.sites.iter().map(|s| s.id.as_str()).collect();
+        assert_eq!(ids.len(), 3, "仅补缺失后为 A、B、C");
+        assert!(ids.contains(&"a") && ids.contains(&"b") && ids.contains(&"c"));
+        assert_eq!(merged.sites.iter().find(|s| s.id == "b").unwrap().note, "本地B", "保留本地备注");
+    }
+
+    #[test]
+    fn locked_backup_cannot_be_restored_and_library_bytes_unchanged() {
+        let d = tmp_dir("bk_restore_locked");
+        save_data(&d, &backup_sample("A")).unwrap();
+        let before = fs::read(data_file_path(&d)).unwrap();
+        let backup_path = d.join(BACKUP_DIR_NAME).join("manual-20260101-000000.json");
+        fs::create_dir_all(backup_path.parent().unwrap()).unwrap();
+        fs::write(&backup_path, serde_json::to_string(&backup_sample("B")).unwrap()).unwrap();
+        set_backup_lock_in(&d, &d, &backup_path, true).unwrap();
+
+        let err = restore_backup_in(&d, &d, &backup_path).unwrap_err();
+        assert!(err.contains("锁定"), "锁定备份必须拒绝恢复：{err}");
+        assert_eq!(fs::read(data_file_path(&d)).unwrap(), before, "原字节不变");
     }
 
     #[test]

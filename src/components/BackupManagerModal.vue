@@ -93,7 +93,7 @@ async function showPreview(b: BackupInfo) {
 }
 
 async function restore(b: BackupInfo) {
-  if (busy.value || store.saving || store.checking || store.saveError) {
+  if (busy.value || store.saving || store.checking || store.checkingConnection || store.saveError || store.loadError || store.dataBlocked) {
     error.value = '请等待检测结束并确认收藏已保存'
     return
   }
@@ -118,7 +118,7 @@ let restoreStamp: import('../types').DataStamp | null = null
 async function applyRestore(mode: 'full' | 'missing') {
   const target = restoreTarget.value
   if (!target || busy.value) return
-  if (store.saving || store.checking || store.saveError ||
+  if (store.saving || store.checking || store.checkingConnection || store.saveError || store.loadError || store.dataBlocked ||
       (store.libraryStamp && restoreStamp && !sameLibraryStamp(store.libraryStamp, restoreStamp))) {
     error.value = '收藏已变化或正在保存，请重新预览'
     return
@@ -267,7 +267,7 @@ async function reveal(b: BackupInfo) {
             </td>
             <td class="row-actions">
               <button type="button" data-testid="bm-preview" @click="showPreview(b)">预览</button>
-              <button type="button" data-testid="bm-restore" :disabled="busy" @click="restore(b)">恢复</button>
+              <button type="button" data-testid="bm-restore" :disabled="busy" :title="b.locked ? '该备份已锁定，请先解锁再恢复' : '恢复此备份'" @click="restore(b)">恢复</button>
               <button type="button" data-testid="bm-export" @click="exportOne(b)">导出</button>
               <button type="button" data-testid="bm-reveal" @click="reveal(b)">定位</button>
               <button type="button" data-testid="bm-lock" @click="toggleLock(b)">{{ b.locked ? '解锁' : '锁定' }}</button>

@@ -15,6 +15,7 @@ async function mockBackup(page: Page, opts: { backups?: unknown[]; failList?: bo
   await page.addInitScript(({ backups, failList }) => {
     const w = window as any
     w.__calls = [] as string[]
+    let current = backups.map((b: any) => ({ ...b }))
     w.__TAURI_INTERNALS__ = {
       invoke: async (cmd: string, args: any) => {
         w.__calls.push(cmd)
@@ -36,8 +37,8 @@ async function mockBackup(page: Page, opts: { backups?: unknown[]; failList?: bo
           case 'check_connectivity_cmd': return true
           case 'list_backups':
             if (failList) throw new Error('boom')
-            return backups
-          case 'create_backup': return backups[0]
+            return current
+          case 'create_backup': return current[0]
           case 'preview_backup': return { siteCount: 5, categoryCount: 1, tagCount: 1, recycleCount: 0 }
           case 'preview_restore': return {
             current: { sites: 3, categories: 0, tags: 0, starred: 0, recycle: 0 },
@@ -48,8 +49,14 @@ async function mockBackup(page: Page, opts: { backups?: unknown[]; failList?: bo
           case 'restore_backup':
           case 'restore_missing_from_backup': return { data: { version: 1, categories: [], sites: [], recycleBin: [], tags: [] }, stamp: { path: 'fixture/websites.json', mtimeMs: 2, size: 2 } }
           case 'delete_backup':
+            current = current.filter((b: any) => b.path !== args.path)
+            return undefined
           case 'set_backup_lock':
+            current = current.map((b: any) => (b.path === args.path ? { ...b, locked: args.locked } : b))
+            return current.find((b: any) => b.path === args.path)
           case 'set_backup_note':
+            current = current.map((b: any) => (b.path === args.path ? { ...b, note: args.note } : b))
+            return current.find((b: any) => b.path === args.path)
           case 'export_backup':
           case 'reveal_backup':
           case 'open_backup_dir':
@@ -134,6 +141,32 @@ test('Esc 先关备份管理再关设置，900×600 底部操作可达', async (
   // 再按 Esc 关设置
   await page.keyboard.press('Escape')
   await expect(page.locator('[data-testid="modal-settings"]')).toHaveCount(0)
+})
+
+test('锁定备份不能恢复或删除，但可预览、导出和手动解锁', async ({ page }) => {
+  await page.setViewportSize({ width: 1200, height: 800 })
+  await boot(page, { backups: [{ ...BACKUPS[0], locked: true }, BACKUPS[1]] })
+  await openStorage(page)
+  await page.locator('[data-testid="btn-backup-manager"]').click()
+  const lockedRow = page.locator('[data-testid="bm-row"]').first()
+  await expect(lockedRow).toContainText('🔒')
+  // 锁定备份仍可预览、导出、解锁
+  await expect(lockedRow.locator('[data-testid="bm-preview"]')).toBeEnabled()
+  await expect(lockedRow.locator('[data-testid="bm-export"]')).toBeEnabled()
+  await expect(lockedRow.locator('[data-testid="bm-lock"]')).toHaveText('解锁')
+  // 锁定备份禁止删除
+  await expect(lockedRow.locator('[data-testid="bm-delete"]')).toBeDisabled()
+  // 恢复被拒绝并说明原因，不产生恢复预览
+  await lockedRow.locator('[data-testid="bm-restore"]').click()
+  await expect(page.locator('[data-testid="bm-message"]')).toContainText('已锁定')
+  await expect(page.locator('[data-testid="restore-preview"]')).toHaveCount(0)
+  expect(await page.evaluate(() => (window as any).__calls.includes('restore_backup'))).toBe(false)
+
+  // 手动解锁后可恢复
+  await lockedRow.locator('[data-testid="bm-lock"]').click()
+  await expect(lockedRow.locator('[data-testid="bm-lock"]')).toHaveText('锁定')
+  await lockedRow.locator('[data-testid="bm-restore"]').click()
+  await expect(page.locator('[data-testid="restore-preview"]')).toBeVisible()
 })
 
 test('管理窗口创建/删除后设置页摘要刷新', async ({ page }) => {

@@ -261,7 +261,7 @@ git status --short
 |03A|管理页直达设置|已完成|ManageView 9 项、SettingsModal/App 73 项单测通过；e2e stage04-manage 11 项通过（含标签/重复链接/链接健康页 Esc 返回）。下一步 03B|
 |03B|统一列表设置|已完成|SettingsModal/SiteTable/App 单测 675 项通过；e2e stage02-context-menu 11 项、stage03-workspace 19 项、list-settings 2 项通过。下一步 04A|
 |04A|备份管理入口|已完成|SettingsModal 45 项、BackupManagerModal 14 项单测通过；e2e backup-settings 4 项、ui-05/ui-06 15 项通过。下一步 04B|
-|04B|锁定与恢复保护|待执行|临时目录测试|
+|04B|锁定与恢复保护|已完成|Rust 216 项通过（新增完整恢复/仅补缺失/锁定拒绝/过期指纹用例）；BackupManagerModal 16 项、SettingsModal 45 项单测通过；e2e backup-settings 5 项通过。下一步 05|
 |05|筛选方案按需展开|待执行|回测 01B|
 |06A|视觉、键盘与缩放矩阵|待执行|模拟数据|
 |06B|最终回归和交付|待执行|等待用户确认合并|
