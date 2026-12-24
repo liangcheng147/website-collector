@@ -91,6 +91,19 @@ test('first frame uses cached dark/harbor/150% and removes the startup lock afte
   await screenshot(page, 'startup-ready')
 })
 
+test('first frame keeps a new theme palette cache', async ({ page }) => {
+  await page.addInitScript(() => {
+    localStorage.setItem('site-collector-theme', 'light')
+    localStorage.setItem('site-collector-palette', 'ink')
+  })
+  await mockInvoke(page, { slowMs: 1200 })
+  await page.goto('/', { waitUntil: 'domcontentloaded' })
+  await expect(page.locator('html')).toHaveAttribute('data-palette', 'ink')
+  expect(await page.evaluate(() => localStorage.getItem('site-collector-palette'))).toBe('ink')
+  await expect(page.locator('[data-testid="boot-screen"]')).toBeVisible()
+  await expect(page.locator('.site-table tbody tr:not([aria-hidden="true"])').first()).toBeVisible({ timeout: 5000 })
+})
+
 test('first frame defaults to 100% when the zoom cache is missing', async ({ page }) => {
   await mockInvoke(page, { slowMs: 800, zoom: 100 })
   await page.goto('/')

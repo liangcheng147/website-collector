@@ -117,11 +117,13 @@ pub fn settings_file_path(data_dir: &Path) -> PathBuf {
     data_dir.join("settings.json")
 }
 
-/// 旧版本 11 套色板 ID → 当前四套主题；未知值回退 graphite。
+/// 旧版本 11 套色板 ID → 当前八套主题；未知值回退 graphite。
 pub fn normalize_palette(id: &str) -> String {
     let trimmed = id.trim();
     match trimmed {
-        "graphite" | "harbor" | "paper" | "iris" => return trimmed.to_string(),
+        "graphite" | "harbor" | "paper" | "iris" | "ink" | "steel" | "moss" | "blueprint" => {
+            return trimmed.to_string()
+        }
         _ => {}
     }
     match trimmed.to_ascii_lowercase().as_str() {
@@ -370,10 +372,26 @@ mod tests {
         for id in ["graphite", "harbor", "paper", "iris"] {
             assert_eq!(normalize_palette(id), id);
         }
+        // 八主题新增 ID 也必须原样保留，否则保存后下次启动会退回 graphite
+        for id in ["ink", "steel", "moss", "blueprint"] {
+            assert_eq!(normalize_palette(id), id);
+        }
         assert_eq!(normalize_palette("  paper  "), "paper");
         assert_eq!(normalize_palette("OCEAN"), "harbor");
         assert_eq!(normalize_palette("nope"), "graphite");
         assert_eq!(normalize_palette(""), "graphite");
+    }
+
+    #[test]
+    fn new_palette_ids_roundtrip() {
+        for id in ["ink", "steel", "moss", "blueprint"] {
+            let d = tmp_dir("new_palette_roundtrip");
+            let mut s = Settings::defaults();
+            s.palette = id.into();
+            save_settings(&d, &s).unwrap();
+            assert_eq!(load_settings(&d).palette, id, "主题 {id} 保存后未保留");
+            let _ = fs::remove_dir_all(&d);
+        }
     }
 
     #[test]

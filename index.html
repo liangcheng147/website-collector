@@ -44,7 +44,7 @@
             amber: 'paper', stone: 'paper', emerald: 'paper',
             violet: 'iris', rose: 'iris', plum: 'iris'
           };
-          var ids = ['graphite', 'harbor', 'paper', 'iris'];
+          var ids = ['graphite', 'harbor', 'paper', 'iris', 'ink', 'steel', 'moss', 'blueprint'];
           var rawPalette = localStorage.getItem('site-collector-palette');
           var palette = rawPalette && ids.indexOf(rawPalette) >= 0
             ? rawPalette
@@ -73,23 +73,43 @@
             graphite: {
               radius: 6, chip: 4,
               light: ['#ffffff', '#f6f8f8', '#20292b', '#58696c', '#e5eaea', '#f2f6f6', '#006f66', '#ffffff', '#dcf2ed', '#f1f4f4', '#263738', '#5b6d6c', '#e6edec', '#d5ebe6', '#005d55', '#eff3f3', '#4f6161', '#e2e8e8'],
-              dark: ['#1b2023', '#20272a', '#e6edef', '#a3b0b6', '#30383c', '#252e31', '#56d5c3', '#0c2a29', '#193f3d', '#151a1d', '#dbe9e9', '#95a8ae', '#212b2e', '#1b403e', '#7be4d2', '#273134', '#b4c4c7', '#0d1214']
+              dark: ['#1b2023', '#20272a', '#e6edef', '#a3b0b6', '#30383c', '#252e31', '#56d5c3', '#0c2a29', '#193f3d', '#151a1d', '#dbe9e9', '#95a8ae', '#212b2e', '#1b403e', '#7be4d2', '#273134', '#b4c4c7', '#0d1214'],
             },
             harbor: {
               radius: 5, chip: 4,
               light: ['#ffffff', '#f2f5fa', '#192941', '#526580', '#e1e7f0', '#ebf1fd', '#2658bf', '#ffffff', '#e0ebff', '#192e4a', '#edf3fd', '#b2c5dc', '#243f60', '#305fbc', '#ffffff', '#e8effb', '#325693', '#dce4ef'],
-              dark: ['#151f30', '#19263a', '#e4edff', '#a4b8d4', '#2a3a51', '#22334d', '#91b9ff', '#0b2345', '#243d62', '#0d1728', '#e4edff', '#9db2d4', '#1b304f', '#274f91', '#ffffff', '#243853', '#b4d0ff', '#080e19']
+              dark: ['#151f30', '#19263a', '#e4edff', '#a4b8d4', '#2a3a51', '#22334d', '#91b9ff', '#0b2345', '#243d62', '#0d1728', '#e4edff', '#9db2d4', '#1b304f', '#274f91', '#ffffff', '#243853', '#b4d0ff', '#080e19'],
             },
             paper: {
               radius: 4, chip: 3,
               light: ['#fffdf6', '#f8f4e9', '#313729', '#686756', '#e7e1d1', '#f5f1e4', '#365f46', '#ffffff', '#e2ecdc', '#f2eddf', '#354432', '#696952', '#e9e2cf', '#365f46', '#fffdf6', '#f1ead8', '#71532e', '#e4dfd2'],
-              dark: ['#23241e', '#292a22', '#f4efdf', '#bfb9a3', '#3a3b31', '#303329', '#a6d3a6', '#1d3221', '#344938', '#1b1f18', '#e5e5d2', '#b0b09a', '#2c3429', '#375b41', '#effde8', '#393327', '#e6c695', '#131510']
+              dark: ['#23241e', '#292a22', '#f4efdf', '#bfb9a3', '#3a3b31', '#303329', '#a6d3a6', '#1d3221', '#344938', '#1b1f18', '#e5e5d2', '#b0b09a', '#2c3429', '#375b41', '#effde8', '#393327', '#e6c695', '#131510'],
             },
             iris: {
               radius: 9, chip: 16,
               light: ['#ffffff', '#f8f7fc', '#28263b', '#68647c', '#eae7f3', '#f4f1fd', '#6546b5', '#ffffff', '#eee7ff', '#f1eefb', '#362f52', '#6d6385', '#e9e4f9', '#ffffff', '#5736a9', '#f0eafa', '#634b93', '#e7e4f2'],
-              dark: ['#201e2b', '#272433', '#f0ebfa', '#b7adc9', '#383247', '#302b40', '#c3aaff', '#29184b', '#453663', '#191625', '#e3d9f9', '#b5a7d1', '#2a253b', '#3a3057', '#e7dcff', '#382e50', '#d8c5ff', '#100e19']
-            }
+              dark: ['#201e2b', '#272433', '#f0ebfa', '#b7adc9', '#383247', '#302b40', '#c3aaff', '#29184b', '#453663', '#191625', '#e3d9f9', '#b5a7d1', '#2a253b', '#3a3057', '#e7dcff', '#382e50', '#d8c5ff', '#100e19'],
+            },
+            ink: {
+              radius: 2, chip: 2,
+              light: ['#ffffff', '#f4f4f1', '#141413', '#5b5b57', '#d8d8d2', '#efefea', '#141413', '#ffffff', '#e7e7e1', '#eeeee9', '#1b1b19', '#686862', '#e2e2dc', '#141413', '#ffffff', '#eeeee8', '#3b3b37', '#dcdcd5'],
+              dark: ['#121211', '#191918', '#f0f0e9', '#a1a19a', '#33332f', '#201f1d', '#f0f0e9', '#121211', '#2c2c27', '#0c0c0b', '#e8e8e1', '#989890', '#1c1b19', '#f0f0e9', '#121211', '#24231f', '#cfcfc5', '#070706'],
+            },
+            steel: {
+              radius: 0, chip: 0,
+              light: ['#f5f6f5', '#ebeceb', '#182026', '#56616a', '#c9ced1', '#e8ebec', '#27363f', '#ffffff', '#dde4e8', '#e3e6e7', '#1d272e', '#59656d', '#d6dadd', '#27363f', '#ffffff', '#e4e8ea', '#3a4852', '#d4d8da'],
+              dark: ['#14191c', '#1a2125', '#e6ecef', '#9fabb2', '#354148', '#222b30', '#c2d3dc', '#10171b', '#2b3a43', '#0f1417', '#dde5e9', '#94a1a9', '#1d262b', '#c2d3dc', '#10171b', '#243037', '#bccbd4', '#080c0e'],
+            },
+            moss: {
+              radius: 4, chip: 3,
+              light: ['#fbfcf8', '#f1f4ec', '#1e2a20', '#5c6b5d', '#dde4d8', '#eef3e8', '#4c6328', '#ffffff', '#dde9c8', '#eef2e6', '#243322', '#61705d', '#e3ead9', '#4c6328', '#ffffff', '#e9efdd', '#4f6027', '#dfe4d7'],
+              dark: ['#181d16', '#1e241b', '#eaf0e2', '#a8b3a0', '#313a2d', '#252d22', '#b9cf82', '#1c260c', '#33421f', '#121610', '#e2ead8', '#9aa792', '#20271c', '#4c6328', '#f3f9e8', '#293124', '#c4d49a', '#0b0f09'],
+            },
+            blueprint: {
+              radius: 3, chip: 2,
+              light: ['#fbfdff', '#eff5fa', '#172736', '#556b7e', '#d8e4ee', '#e8f2f9', '#1b4f7a', '#ffffff', '#d5e8f4', '#edf4fa', '#18344a', '#546b7f', '#e0ecf5', '#1b4f7a', '#ffffff', '#e2eef6', '#235a7f', '#dae4ec'],
+              dark: ['#0d151d', '#121d28', '#e6eff6', '#9db0c1', '#283948', '#182733', '#8fd3f4', '#08212e', '#1f3d50', '#08111a', '#dfeaf3', '#8da2b5', '#152431', '#8fd3f4', '#08212e', '#1b2f3d', '#a8d8ef', '#060b10'],
+            },
           };
           var status = {
             light: ['#18805c', '#45629e', '#935c06', '#b8313b', '#da9417'],
