@@ -16,7 +16,6 @@ import TitleBar from './components/TitleBar.vue'
 import BootSkeleton from './components/BootSkeleton.vue'
 import ContextMenuHost from './components/ContextMenuHost.vue'
 import AddCategoryModal from './components/AddCategoryModal.vue'
-import ListSettingsModal from './components/ListSettingsModal.vue'
 import SiteDetailModal from './components/SiteDetailModal.vue'
 import TopBar from './components/TopBar.vue'
 import Sidebar from './components/Sidebar.vue'
@@ -127,7 +126,12 @@ function closeManage() {
 }
 const paletteOpen = ref(false)
 const siteDetail = ref<Site | undefined>(undefined)
-const listSettingsOpen = ref(false)
+const settingsSection = ref<string | undefined>(undefined)
+/** 统一打开设置：列表入口直接定位「列表与显示」，普通齿轮保持默认分区。 */
+function openSettings(section?: string) {
+  settingsSection.value = section
+  modal.value = 'settings'
+}
 const addCategoryParent = ref<string | null | undefined>(undefined)
 const {
   width: sidebarWidth,
@@ -510,7 +514,7 @@ function onContextAction(kind: string, target: MenuTarget) {
     else if (kind === 'add-batch') openAdd({ batch: true })
     else if (kind === 'add-clipboard') void addFromClipboard()
     else if (kind === 'select-all') store.selectAllVisible()
-    else if (kind === 'list-settings') listSettingsOpen.value = true
+    else if (kind === 'list-settings') openSettings('list')
   }
 }
 function onPaletteView(view: View) {
@@ -525,7 +529,7 @@ function onTrayAction(payload: unknown) {
   if (action === 'quick-add') { void api.openQuickAdd(false); return }
   if (action === 'clipboard-add') { void api.openQuickAdd(true); return }
   if (action === 'check-all') { void store.checkAll(); return }
-  if (action === 'settings') { modal.value = 'settings'; return }
+  if (action === 'settings') { openSettings(); return }
   if (action === 'quit') { void requestExit(); return }
   if (action === 'open-site') {
     const id = (payload as { id?: string }).id
@@ -570,7 +574,7 @@ function onGlobalKey(e: KeyboardEvent) {
     }
     if ((e.key === ',' || e.code === 'Comma') && !editable) {
       e.preventDefault()
-      modal.value = 'settings'
+      openSettings()
       return
     }
   }
@@ -671,10 +675,9 @@ onUnmounted(() => {
             @add-clipboard="addFromClipboard"
             @add-category="addCategoryParent = null"
             @import-export="openImportExport"
-            @settings="modal = 'settings'"
+            @settings="openSettings()"
             @cancel-check="store.cancelCheck"
             @check-scope="(scope) => store.checkByScope(scope)"
-            @list-settings="listSettingsOpen = true"
             @palette="paletteOpen = true"
             @open-data-dir="openDataDir"
           />
@@ -696,10 +699,10 @@ onUnmounted(() => {
               <div class="load-error-actions">
                 <button data-testid="btn-retry-load" @click="store.init()">重试</button>
                 <button data-testid="btn-switch-data-dir" @click="switchDataDir">切换数据目录</button>
-                <button data-testid="btn-restore-backup" @click="modal = 'settings'">从设置恢复备份</button>
+                <button data-testid="btn-restore-backup" @click="openSettings()">从设置恢复备份</button>
               </div>
             </div>
-            <ManageView v-else-if="manage" ref="manageViewRef" @back="closeManage" @dead-cleanup="deadCleanup = true" @settings="modal = 'settings'" @open="(s) => void store.openSites([s])" @edit="openEdit" @add="openAdd" />
+            <ManageView v-else-if="manage" ref="manageViewRef" @back="closeManage" @dead-cleanup="deadCleanup = true" @settings="openSettings()" @open="(s) => void store.openSites([s])" @edit="openEdit" @add="openAdd" />
             <template v-else>
               <Sidebar @manage="openManage" />
               <main class="content">
@@ -712,7 +715,7 @@ onUnmounted(() => {
                   @exit="exitAfterDataError"
                 />
                 <RecycleView v-if="store.view.kind === 'recycle'" />
-                <SiteTable v-else @import="modal = 'import'" @add="openAdd" @edit="openEdit" @check-site="(ids: string[]) => ids.length === 1 ? store.checkOne(ids[0]) : store.checkSelected(ids)" @move="pickIds = $event" @tag="tagIds = $event" @cleanup="deadCleanup = true" />
+                <SiteTable v-else @import="modal = 'import'" @add="openAdd" @edit="openEdit" @check-site="(ids: string[]) => ids.length === 1 ? store.checkOne(ids[0]) : store.checkSelected(ids)" @move="pickIds = $event" @tag="tagIds = $event" @cleanup="deadCleanup = true" @list-settings="openSettings('list')" />
               </main>
               <div
                 v-if="!store.sidebarFolded"
@@ -745,12 +748,11 @@ onUnmounted(() => {
             @edit-existing="openEdit"
           />
           <ImportExportModal v-if="modal === 'import'" :initial-tab="importExportTab" @close="modal = ''" />
-          <SettingsModal v-if="modal === 'settings'" @close="closeSettings" />
+          <SettingsModal v-if="modal === 'settings'" :initial-section="settingsSection" @close="closeSettings" />
           <PickCategoryModal v-if="pickIds.length" :site-ids="pickIds" @close="pickIds = []" />
           <AddTagsModal v-if="tagIds.length" :site-ids="tagIds" @close="tagIds = []" />
           <DeadCleanupModal v-if="deadCleanup" @close="deadCleanup = false" />
           <SiteDetailModal v-if="siteDetail" :site="siteDetail" @close="siteDetail = undefined" />
-          <ListSettingsModal v-if="listSettingsOpen" @close="listSettingsOpen = false" />
           <AddCategoryModal
             v-if="addCategoryParent !== undefined"
             :parent-id="addCategoryParent"
@@ -763,7 +765,7 @@ onUnmounted(() => {
             @add="openAdd"
             @import-export="openImportExport"
             @check-all="store.checkAll"
-            @settings="modal = 'settings'"
+            @settings="openSettings()"
             @manage="openManage"
             @cleanup="deadCleanup = true"
             @view="onPaletteView"

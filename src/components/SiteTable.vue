@@ -18,7 +18,7 @@ import { useRiskConfirm } from '../composables/useRiskConfirm'
 const store = useAppStore()
 const menuStore = useContextMenuStore()
 const { requestDelete, requestStar } = useRiskConfirm()
-const emit = defineEmits(['edit', 'check-site', 'move', 'tag', 'cleanup', 'import', 'add'])
+const emit = defineEmits(['edit', 'check-site', 'move', 'tag', 'cleanup', 'import', 'add', 'list-settings'])
 const statusLabels = { ok:'正常', error:'页面异常', restricted:'访问受限', dead:'失效', unknown:'待检测', suspect:'疑似失效' }
 const emptyTitle = computed(() => {
   if (!store.data.sites.length) return '还没有网站'
@@ -262,7 +262,8 @@ function onRowDragOver(e: DragEvent) {
                 <b>显示列</b>
                 <n-checkbox v-for="col in columns.slice(1)" :key="col.key" :checked="!layout.hidden.includes(col.key)"
                   @update:checked="v => layout.hidden = v ? layout.hidden.filter(x => x !== col.key) : [...layout.hidden, col.key]">{{ col.label }}</n-checkbox>
-                <n-button size="small" @click="reset">恢复默认布局</n-button>
+                <n-button size="small" data-testid="btn-reset-table-layout" @click="reset">恢复表格布局</n-button>
+                <n-button size="small" quaternary data-testid="btn-full-list-settings" @click="columnMenuOpen = false; emit('list-settings')">完整列表设置…</n-button>
               </div>
             </n-popover>
           </th>

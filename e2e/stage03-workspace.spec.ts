@@ -296,11 +296,12 @@ test('组合筛选保存/应用/重置、长期未检测范围与菜单真实动
   await page.locator('[data-testid="btn-check-all"]').click()
   await expect(page.locator('[data-site-id="site-00007"] .status.ok')).toHaveCount(1, { timeout: 15000 })
 
-  // 更多菜单：打开数据目录、命令面板、列表设置
+  // 更多菜单：打开数据目录、命令面板（列表设置已合并到全局设置）
   await openMoreMenu(page)
-  for (const id of ['btn-import-export', 'btn-export', 'btn-list-settings', 'btn-open-palette', 'btn-open-data-dir']) {
+  for (const id of ['btn-import-export', 'btn-export', 'btn-open-palette', 'btn-open-data-dir']) {
     await expect(page.locator(`[data-testid="${id}"]`)).toBeVisible()
   }
+  await expect(page.locator('[data-testid="btn-list-settings"]')).toHaveCount(0)
   await page.locator('[data-testid="btn-open-data-dir"]').click()
   await expect.poll(async () => page.evaluate(() => (window as any).__calls.includes('open_data_dir'))).toBe(true)
 
@@ -310,11 +311,15 @@ test('组合筛选保存/应用/重置、长期未检测范围与菜单真实动
   await page.keyboard.press('Escape')
   await expect(page.locator('[data-testid="command-palette-modal"]')).toHaveCount(0)
 
-  await openMoreMenu(page)
-  await page.locator('[data-testid="btn-list-settings"]').click()
-  await expect(page.locator('[data-testid="modal-list-settings"]')).toBeVisible()
-  await page.locator('[data-testid="modal-list-settings"]').getByRole('button', { name: /关闭|取消|完成/ }).first().click()
-  await expect(page.locator('[data-testid="modal-list-settings"]')).toHaveCount(0)
+  // 表头快捷菜单：恢复表格布局 + 完整列表设置（打开全局设置 list 分区）
+  await page.locator('th.controls button[title="列表设置"]').click()
+  await expect(page.locator('.column-menu')).toBeVisible()
+  await expect(page.locator('[data-testid="btn-reset-table-layout"]')).toHaveText('恢复表格布局')
+  await page.locator('[data-testid="btn-full-list-settings"]').click()
+  await expect(page.locator('[data-testid="modal-settings"]')).toBeVisible()
+  await expect(page.locator('[data-testid="list-pane"]')).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(page.locator('[data-testid="modal-settings"]')).toHaveCount(0)
 
   // 添加分段按钮下拉：批量添加、从剪贴板、新建分类
   await page.locator('[data-testid="btn-add-more"]').click()

@@ -620,9 +620,10 @@ describe('SettingsModal', () => {
       showCategoryCounts: true, hideZeroCounts: true,
     })
     expect(tableLayout).toMatchObject({ hidden: [], widths: {}, height: 40 })
-    expect(store.sortKey).toBeNull()
-    expect(store.sortDir).toBe('asc')
-    expect(localStorage.getItem(SIDEBAR_WIDTH_STORAGE_KEY)).toBe('190')
+    // 列表分区恢复默认不改排序与侧栏宽度（各有独立动作）
+    expect(store.sortKey).toBe('name')
+    expect(store.sortDir).toBe('desc')
+    expect(localStorage.getItem(SIDEBAR_WIDTH_STORAGE_KEY)).toBe('300')
     expect(store.data.sites.map(s => s.id)).toEqual(['keep-a', 'keep-b'])
 
     await openTab('settings-tab-favorites')
@@ -706,26 +707,60 @@ describe('SettingsModal', () => {
     expect(refreshTrayMenuMock).toHaveBeenCalled()
   })
 
-  it('renders list preferences and resets columns, sort and sidebar layout', async () => {
+  it('opens directly on the requested section', async () => {
+    const store = useAppStore()
+    store.location = { dir: 'C:/data', isFallback: false, mode: 'standard', status: 'ok', message: '', ambiguous: false, candidates: [] }
+    const wrapper = mount({
+      setup: () => () => h(NDialogProvider, null, { default: () => h(SettingsModal, { initialSection: 'list' }) }),
+    })
+    mounted.push(wrapper)
+    await nextTick()
+    await nextTick()
+    expect(byTestId('list-pane')).not.toBeNull()
+    expect(byTestId('settings-density')).not.toBeNull()
+    expect(byTestId('settings-col-note')).not.toBeNull()
+  })
+
+  it('renders list preferences and resets table layout, sidebar and sort separately', async () => {
     const store = await mountModal()
     await openTab('settings-tab-list')
     for (const id of ['settings-show-icons', 'settings-simplify-url', 'settings-show-star', 'settings-star-first', 'settings-category-counts', 'settings-hide-zero']) {
       expect(byTestId(id)).not.toBeNull()
     }
+    // 行高与列显隐在设置页与表头快捷菜单共享同一 tableLayout
+    expect(byTestId('settings-density')).not.toBeNull()
+    expect(byTestId('settings-col-note')).not.toBeNull()
+    expect(byTestId('settings-col-name')).not.toBeNull()
     byTestId('settings-show-icons').click()
     await nextTick()
     expect(store.settings.showSiteIcons).toBe(false)
+
     tableLayout.hidden = ['note']
     tableLayout.widths = { name: 220 }
     tableLayout.height = 56
     store.sortKey = 'name'
     store.sortDir = 'desc'
     localStorage.setItem(SIDEBAR_WIDTH_STORAGE_KEY, '300')
+
+    // 恢复表格布局只影响行高/列宽/列显隐
     byTestId('btn-reset-layout').click()
     await nextTick()
     expect(tableLayout).toMatchObject({ hidden: [], widths: {}, height: 40 })
+    expect(store.sortKey).toBe('name')
+    expect(store.sortDir).toBe('desc')
+    expect(localStorage.getItem(SIDEBAR_WIDTH_STORAGE_KEY)).toBe('300')
+
+    // 恢复排序不影响表格布局
+    tableLayout.hidden = ['note']
+    byTestId('btn-reset-sort').click()
+    await nextTick()
     expect(store.sortKey).toBeNull()
     expect(store.sortDir).toBe('asc')
+    expect(tableLayout.hidden).toEqual(['note'])
+
+    // 恢复侧栏宽度不影响其他设置
+    byTestId('btn-reset-sidebar').click()
+    await nextTick()
     expect(localStorage.getItem(SIDEBAR_WIDTH_STORAGE_KEY)).toBe('190')
   })
 

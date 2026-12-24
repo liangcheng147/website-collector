@@ -241,7 +241,9 @@ test('list blank menu adds, batch-adds, clipboard-adds, selects all and opens li
   await expect(menu(page)).toContainText('列表显示设置…')
   await screenshot(page, 'menu-list-blank')
   await item(page, '列表显示设置…').click()
-  await expect(page.locator('[data-testid="modal-list-settings"]')).toBeVisible()
+  // 直接打开全局设置并定位「列表与显示」，不再有独立弹窗
+  await expect(page.locator('[data-testid="modal-settings"]')).toBeVisible()
+  await expect(page.locator('[data-testid="list-pane"]')).toBeVisible()
   await page.keyboard.press('Escape')
 
   await rightClickBlank(page)

@@ -5,7 +5,7 @@ import { getVersion } from '@tauri-apps/api/app'
 import {
   NModal, NSelect, NSlider, NSwitch, NProgress, NButton,
   NInput, NText, NSpace, NAlert, useDialog,
-  NRadioGroup, NRadioButton,
+  NRadioGroup, NRadioButton, NCheckbox,
 } from 'naive-ui'
 import { CircleCheck, Monitor, Moon, Sun, Settings2, Palette as PaletteIcon, Eye, List, Star, RefreshCw, Database, Wrench, Keyboard, Info } from 'lucide-vue-next'
 import * as api from '../api'
@@ -14,7 +14,8 @@ import * as updater from '../updater'
 import { PALETTES, resolveTheme, type Palette } from '../theme'
 import { useAppStore } from '../store/app'
 import { CANCEL_FOCUS_DIALOG } from '../utils/confirm'
-import { resetTableLayout } from '../composables/useTableLayout'
+import { resetTableLayout, tableLayout } from '../composables/useTableLayout'
+import { TABLE_COLUMNS } from '../composables/tableColumns'
 import { resetSidebarWidth } from '../composables/useSidebarResize'
 import MigrationModal from './MigrationModal.vue'
 import BackupManagerModal from './BackupManagerModal.vue'
@@ -27,7 +28,7 @@ const store = useAppStore()
 const dialog = useDialog()
 const filePath = ref('')
 const msg = ref('')
-const section = ref('theme')
+const props = defineProps<{ initialSection?: string }>()
 const navEl = ref<HTMLElement | null>(null)
 /** 顶层对话框（恢复默认/重置等确认）打开时，Esc 只关对话框，不关设置弹窗。 */
 const dialogOpen = ref(false)
@@ -44,6 +45,8 @@ const SECTIONS = [
   { key: 'about', label: '关于', desc: '版本、更新与诊断', icon: Info },
 ] as const
 type SectionKey = typeof SECTIONS[number]['key']
+/** 从列表设置等入口打开时直接定位分区；普通齿轮保持默认「外观与主题」。 */
+const section = ref<SectionKey>(props.initialSection && SECTIONS.some(i => i.key === props.initialSection) ? props.initialSection as SectionKey : 'theme')
 const currentSection = computed(() => SECTIONS.find(item => item.key === section.value) ?? SECTIONS[0])
 type SliderKey = 'zoom' | 'checkInterval' | 'retryCount' | 'concurrency' | 'backupLimit' | 'checkHistoryLimit'
 const sliderDrafts = ref<Partial<Record<SliderKey, number>>>({})
@@ -407,9 +410,25 @@ function setListPreference(key: ListPreferenceKey, value: boolean) {
   void store.updateSettings({ [key]: value })
 }
 function resetLayout() {
+  // 只恢复表格行高、列宽与列显隐；侧栏宽度与排序各有独立动作
   resetTableLayout()
+}
+function resetSidebar() {
   resetSidebarWidth()
+}
+function resetSort() {
   store.resetSort()
+}
+const densityOptions = [
+  { label: '紧凑（32px）', value: 32 },
+  { label: '标准（40px）', value: 40 },
+  { label: '舒适（56px）', value: 56 },
+]
+function toggleColumn(key: string, checked: boolean) {
+  if (key === 'name') return
+  tableLayout.hidden = checked
+    ? tableLayout.hidden.filter(k => k !== key)
+    : [...new Set([...tableLayout.hidden, key])]
 }
 // 检查策略：统一走 updateSettings，直接写 store.settings 不会持久化
 const autoCheck = computed({
@@ -1119,12 +1138,36 @@ function askRestore(b: BackupInfo) {
               </div>
             </div>
           </div>
-          <div class="settings-group">
-            <n-text class="group-title" depth="1">布局</n-text>
-            <n-text class="group-hint" depth="3">行高、列宽与列显隐可在列表右上角「列表设置」调整；列表标签最多显示 2 个，侧栏常用标签 6 个，侧栏默认 190px。</n-text>
-            <div class="link-row">
-              <n-button size="small" data-testid="btn-reset-layout" @click="resetLayout">恢复布局</n-button>
+          <div class="settings-group" data-testid="settings-layout">
+            <n-text class="group-title" depth="1">表格布局</n-text>
+            <div class="setting-row">
+              <div class="setting-copy">
+                <n-text class="group-title" depth="1">行高</n-text>
+                <n-text class="group-hint" depth="3">紧凑 32px、标准 40px、舒适 56px；与表头快捷菜单共享同一设置。</n-text>
+              </div>
+              <div class="setting-control">
+                <n-select size="small" style="width:170px" data-testid="settings-density" :value="tableLayout.height" :options="densityOptions" @update:value="v => tableLayout.height = v" />
+              </div>
             </div>
+            <div class="setting-copy">
+              <n-text class="group-title" depth="1">显示列</n-text>
+              <n-text class="group-hint" depth="3">名称列始终保留；列宽可直接拖动表头调整。</n-text>
+            </div>
+          </div>
+          <div class="columns-grid">
+            <n-checkbox
+              v-for="col in TABLE_COLUMNS"
+              :key="col.key"
+              :checked="!tableLayout.hidden.includes(col.key)"
+              :disabled="col.key === 'name'"
+              :data-testid="'settings-col-' + col.key"
+              @update:checked="v => toggleColumn(col.key, v)"
+            >{{ col.label }}</n-checkbox>
+          </div>
+          <div class="link-row">
+            <n-button size="small" data-testid="btn-reset-layout" @click="resetLayout">恢复表格布局</n-button>
+            <n-button size="small" quaternary data-testid="btn-reset-sidebar" @click="resetSidebar">恢复侧栏宽度</n-button>
+            <n-button size="small" quaternary data-testid="btn-reset-sort" @click="resetSort">恢复排序</n-button>
           </div>
           <div class="section-reset-row">
             <n-button size="small" quaternary data-testid="btn-reset-list" @click="resetSection">恢复本页默认值</n-button>
@@ -1970,6 +2013,7 @@ function askRestore(b: BackupInfo) {
 .app-head { font-size: 16px; font-weight: 700; }
 .app-version { color: var(--primary); margin-left: 6px; font-weight: 600; }
 .link-row { display: flex; gap: 8px; flex-wrap: wrap; }
+.columns-grid { display: flex; flex-wrap: wrap; gap: 8px 16px; }
 .diag-label { display: block; font-size: 12px; }
 .diag-value { display: block; word-break: break-all; font-family: var(--mono); font-size: 12px; }
 .diag-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }

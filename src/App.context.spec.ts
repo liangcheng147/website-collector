@@ -152,7 +152,7 @@ describe('App context menu actions', () => {
     expect(mocks.checkSiteOnce.mock.calls.map(c => c[0]).sort()).toEqual(['https://a.dev', 'https://b.dev'])
   })
 
-  it('opens the shared list settings modal from list blank', async () => {
+  it('opens the shared list settings section from list blank', async () => {
     await mountApp()
     rightClick(document.body.querySelector('[data-ctx="site-blank"]')!)
     await flushPromises()
@@ -162,7 +162,8 @@ describe('App context menu actions', () => {
     expect(text).toContain('从剪贴板添加…')
     expect(text).toContain('全选')
     await clickMenu('列表显示设置…')
-    expect(document.body.querySelector('[data-testid="modal-list-settings"]')).not.toBeNull()
+    // 不再有独立弹窗：直接打开全局设置（分区定位由 SettingsModal 单测覆盖）
+    expect(document.body.querySelector('settings-modal-stub')).not.toBeNull()
   })
 
   it('opens site detail and edit from the row menu', async () => {

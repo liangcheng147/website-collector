@@ -14,7 +14,7 @@ const store = useAppStore()
 const emit = defineEmits([
   'cancel-check', 'add', 'add-batch', 'add-clipboard', 'add-category',
   'import-export', 'settings', 'check-scope',
-  'list-settings', 'palette', 'open-data-dir',
+  'palette', 'open-data-dir',
 ])
 
 const scopeOptions = [
@@ -169,7 +169,6 @@ const addMenuOptions = [
 const moreMenuOptions = [
   { type: 'item' as const, label: '导入', key: 'import', props: { 'data-testid': 'btn-import-export' } as HTMLAttributes },
   { type: 'item' as const, label: '导出', key: 'export', props: { 'data-testid': 'btn-export' } as HTMLAttributes },
-  { type: 'item' as const, label: '列表设置…', key: 'list-settings', props: { 'data-testid': 'btn-list-settings' } as HTMLAttributes },
   { type: 'item' as const, label: '命令面板', key: 'palette', props: { 'data-testid': 'btn-open-palette' } as HTMLAttributes },
   { type: 'item' as const, label: '打开数据目录', key: 'data-dir', props: { 'data-testid': 'btn-open-data-dir' } as HTMLAttributes },
 ]
@@ -180,7 +179,6 @@ function onAddMenu(key: string) {
 }
 function onMoreMenu(key: string) {
   if (key === 'import' || key === 'export') emit('import-export', key)
-  else if (key === 'list-settings') emit('list-settings')
   else if (key === 'palette') emit('palette')
   else if (key === 'data-dir') emit('open-data-dir')
 }

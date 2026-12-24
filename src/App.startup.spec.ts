@@ -66,7 +66,6 @@ const stubs = {
   AddEditModal: true,
   AddCategoryModal: true,
   SiteDetailModal: true,
-  ListSettingsModal: true,
 }
 
 const settings: Settings = {
