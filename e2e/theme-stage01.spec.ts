@@ -1212,4 +1212,65 @@ test.describe('Stage 01 themes', () => {
     await screenshot(page, 'viewport-1200x800-iris-light-settings')
     await closeSettingsWithEsc(page)
   })
+
+  test('新主题在 900×600 与 1200×800 下可用，八卡设置页不遮挡 footer', async ({ page }) => {
+    test.setTimeout(240_000)
+    await boot(page)
+
+    const assertLayout = async (width: number, height: number, label: string) => {
+      await expect(page.locator('.sidebar')).toBeVisible()
+      await expect(page.locator('.site-table tbody tr:not([aria-hidden="true"])').first()).toBeVisible()
+      await expect(page.locator('.topbar')).toBeVisible()
+      await expect(page.locator('.statusbar')).toBeVisible()
+      const metrics = await page.evaluate(() => {
+        const sidebar = document.querySelector('.sidebar')!.getBoundingClientRect()
+        const table = document.querySelector('.site-table')!.getBoundingClientRect()
+        const topbar = document.querySelector('.topbar') as HTMLElement
+        return {
+          sidebarWidth: sidebar.width,
+          tableWidth: table.width,
+          docScrollWidth: document.documentElement.scrollWidth,
+          viewportWidth: window.innerWidth,
+          topbarScrollWidth: topbar.scrollWidth,
+          topbarClientWidth: topbar.clientWidth,
+        }
+      })
+      expect(metrics.sidebarWidth, label).toBeGreaterThan(120)
+      expect(metrics.tableWidth, label).toBeGreaterThan(300)
+      expect(metrics.docScrollWidth, label).toBeLessThanOrEqual(metrics.viewportWidth + 1)
+      expect(metrics.topbarScrollWidth, label).toBeLessThanOrEqual(metrics.topbarClientWidth + 1)
+      await screenshot(page, `viewport-${width}x${height}-${label}`)
+    }
+
+    const assertSettingsFooter = async (width: number, height: number, label: string) => {
+      await page.setViewportSize({ width, height })
+      await openSettings(page)
+      await page.click('[data-testid="settings-tab-theme"]')
+      await expect(page.locator('[data-testid="appearance-pane"]')).toBeVisible()
+      await expect(page.locator('.theme-card-name')).toHaveCount(8)
+      const content = page.locator('[data-testid="settings-content"]')
+      const lastCard = page.locator('[data-testid="theme-card-blueprint"]')
+      await content.evaluate(el => { el.scrollTop = el.scrollHeight })
+      await expect(lastCard.locator('.theme-card-name')).toBeInViewport({ ratio: 1 })
+      const clipped = await lastCard.locator('.theme-card-name').evaluate(el => el.scrollWidth > el.clientWidth + 1)
+      expect(clipped, label).toBe(false)
+      await expect(page.locator('[data-testid="btn-apply-appearance"]')).toBeInViewport({ ratio: 1 })
+      await expect(page.locator('[data-testid="btn-cancel-appearance"]')).toBeInViewport({ ratio: 1 })
+      await screenshot(page, `settings-${width}x${height}-${label}`)
+      await closeSettingsWithEsc(page)
+    }
+
+    for (const palette of ['ink', 'steel', 'moss', 'blueprint'] as ThemeId[]) {
+      for (const mode of ['light', 'dark'] as Mode[]) {
+        const label = `${palette}-${mode}`
+        await page.setViewportSize({ width: 900, height: 600 })
+        await applyAppearance(page, palette, mode)
+        await assertLayout(900, 600, label)
+        await assertSettingsFooter(900, 600, label)
+        await page.setViewportSize({ width: 1200, height: 800 })
+        await assertLayout(1200, 800, label)
+        await assertSettingsFooter(1200, 800, label)
+      }
+    }
+  })
 })
