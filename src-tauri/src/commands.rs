@@ -74,8 +74,9 @@ pub struct DataSnapshot {
 pub fn read_snapshot(app: tauri::AppHandle) -> Result<DataSnapshot, String> {
     let _guard = ACTION_LOCK.lock().map_err(|_| "写入锁不可用".to_string())?;
     let dir = ensure_data_ready(&app)?;
-    let data = data::read_library(&dir)?;
-    Ok(DataSnapshot { data, stamp: data_stamp(&dir) })
+    let (data, text) = data::read_library_with_source(&dir)?;
+    let digest = text.as_ref().map(|s| fingerprint(s.as_bytes())).unwrap_or_else(|| "missing".into());
+    Ok(DataSnapshot { data, stamp: stamp_for_file(&data::data_file_path(&dir), digest) })
 }
 
 #[tauri::command]
@@ -104,6 +105,35 @@ pub struct DataStamp {
     pub path: String,
     pub mtime_ms: u64,
     pub size: u64,
+    pub fingerprint: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<SourceStamp>,
+}
+
+#[derive(serde::Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct SourceStamp {
+    path: String,
+    fingerprint: String,
+}
+
+fn fingerprint(bytes: &[u8]) -> String {
+    format!("{:016x}", data::bytes_fingerprint(bytes))
+}
+
+fn checked_source(expected: &DataStamp, path: &str) -> Result<String, String> {
+    let src = expected.source.as_ref().ok_or("缺少预览信息，请重新选择文件")?;
+    if src.path != path { return Err("文件路径已变化，请重新预览".into()); }
+    let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
+    if fingerprint(text.as_bytes()) != src.fingerprint {
+        return Err("文件内容已变化，请重新预览".into());
+    }
+    Ok(text)
+}
+
+fn committed(dir: &std::path::Path, data: data::AppData) -> Result<DataSnapshot, String> {
+    let stamp = data_stamp(dir);
+    if stamp.fingerprint.is_empty() { return Err("写入后无法校验，请重新加载".into()); }
+    Ok(DataSnapshot { data, stamp })
 }
 
 #[derive(Deserialize, Clone, Debug)]
@@ -144,7 +174,16 @@ pub struct ActionResult {
 
 fn data_stamp(dir: &std::path::Path) -> DataStamp {
     let path = data::data_file_path(dir);
-    let meta = std::fs::metadata(&path).ok();
+    let digest = match std::fs::read(&path) {
+        Ok(bytes) => fingerprint(&bytes),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => "missing".into(),
+        Err(_) => String::new(),
+    };
+    stamp_for_file(&path, digest)
+}
+
+fn stamp_for_file(path: &std::path::Path, fingerprint: String) -> DataStamp {
+    let meta = std::fs::metadata(path).ok();
     let mtime_ms = meta
         .as_ref()
         .and_then(|m| m.modified().ok())
@@ -152,11 +191,12 @@ fn data_stamp(dir: &std::path::Path) -> DataStamp {
         .map(|d| d.as_millis() as u64)
         .unwrap_or(0);
     let size = meta.map(|m| m.len()).unwrap_or(0);
-    DataStamp { path: path.to_string_lossy().to_string(), mtime_ms, size }
+    DataStamp { path: path.to_string_lossy().to_string(), mtime_ms, size, fingerprint, source: None }
 }
 
 fn stamp_matches(expected: &DataStamp, current: &DataStamp) -> bool {
-    expected.path == current.path && expected.mtime_ms == current.mtime_ms && expected.size == current.size
+    !current.fingerprint.is_empty() && expected.fingerprint == current.fingerprint
+        && expected.path == current.path && expected.mtime_ms == current.mtime_ms && expected.size == current.size
 }
 
 fn action_error(reason: String) -> ActionResult {
@@ -238,8 +278,15 @@ fn apply_action(data: &mut data::AppData, action: ActionRequest) -> Result<(), S
 }
 
 #[tauri::command]
-pub fn get_data_stamp(app: tauri::AppHandle) -> DataStamp {
-    data_stamp(&active_data_dir(&app))
+pub fn get_data_stamp(app: tauri::AppHandle, source_path: Option<String>) -> Result<DataStamp, String> {
+    let _guard = ACTION_LOCK.lock().map_err(|_| "写入锁不可用".to_string())?;
+    let mut stamp = data_stamp(&ensure_data_ready(&app)?);
+    if stamp.fingerprint.is_empty() { return Err("无法读取收藏库指纹".into()); }
+    if let Some(path) = source_path {
+        let bytes = std::fs::read(&path).map_err(|e| e.to_string())?;
+        stamp.source = Some(SourceStamp { path, fingerprint: fingerprint(&bytes) });
+    }
+    Ok(stamp)
 }
 
 #[tauri::command]
@@ -303,6 +350,10 @@ pub fn save_data(
     let current = data_stamp(&dir);
     if !stamp_matches(&expected, &current) {
         return action_error("stale".into());
+    }
+    if importing.unwrap_or(false) {
+        let Some(src) = expected.source.as_ref() else { return action_error("缺少文件预览".into()); };
+        if let Err(e) = checked_source(&expected, &src.path) { return action_error(e); }
     }
     match data::save_library_in(&dir, &app_data_dir(&app), &data, importing.unwrap_or(false)) {
         Ok(()) => ActionResult { ok: true, reason: None, data: None, stamp: Some(data_stamp(&dir)) },
@@ -389,11 +440,12 @@ pub fn import_json_from_file(
     app: tauri::AppHandle,
     path: String,
     expected: DataStamp,
-) -> Result<data::AppData, String> {
+) -> Result<DataSnapshot, String> {
     let _guard = ACTION_LOCK.lock().map_err(|_| "写入锁不可用".to_string())?;
     let dir = ensure_data_ready(&app)?;
     ensure_stamp(&dir, &expected)?;
-    data::import_json_from_path(&dir, std::path::Path::new(&path))
+    let text = checked_source(&expected, &path)?;
+    committed(&dir, data::import_json_text(&dir, &text)?)
 }
 
 #[tauri::command]
@@ -444,14 +496,9 @@ pub fn preview_restore(app: tauri::AppHandle, path: String) -> Result<data::Rest
     if !favicon::path_is_within(&canonical_root, &canonical) {
         return Err("预览失败：目标不在备份目录内".to_string());
     }
-    let backup = data::read_library(&canonical.parent().unwrap_or(std::path::Path::new(".")))
-        .ok()
-        .and_then(|_| {
-            std::fs::read_to_string(&canonical)
-                .ok()
-                .and_then(|text| serde_json::from_str::<data::AppData>(&text).ok())
-        })
-        .ok_or_else(|| "备份内容无法解析".to_string())?;
+    let text = std::fs::read_to_string(&canonical).map_err(|e| e.to_string())?;
+    data::ensure_supported_version(&text)?;
+    let backup = serde_json::from_str(&text).map_err(|_| "备份内容无法解析")?;
     let current = data::read_library(&dir)?;
     Ok(data::restore_preview(&current, &backup))
 }
@@ -462,7 +509,7 @@ pub fn restore_missing_from_backup(
     app: tauri::AppHandle,
     path: String,
     expected: DataStamp,
-) -> Result<data::AppData, String> {
+) -> Result<DataSnapshot, String> {
     let _guard = ACTION_LOCK.lock().map_err(|_| "写入锁不可用".to_string())?;
     let dir = ensure_data_ready(&app)?;
     ensure_stamp(&dir, &expected)?;
@@ -472,17 +519,16 @@ pub fn restore_missing_from_backup(
     if !favicon::path_is_within(&canonical_root, &canonical) {
         return Err("恢复失败：目标不在备份目录内".to_string());
     }
-    let backup = std::fs::read_to_string(&canonical)
-        .ok()
-        .and_then(|text| serde_json::from_str::<data::AppData>(&text).ok())
-        .ok_or_else(|| "备份内容无法解析".to_string())?;
+    let text = checked_source(&expected, &path)?;
+    data::ensure_supported_version(&text)?;
+    let backup = serde_json::from_str(&text).map_err(|_| "备份内容无法解析")?;
     let current = data::read_library(&dir)?;
     let merged = data::restore_missing_only(&current, &backup);
     data::create_snapshot_in(&dir, &app_data_dir(&app))
         .map_err(|e| format!("恢复前备份失败，已中止：{e}"))?;
     data::save_data(&dir, &merged)?;
     let _ = app.emit("data-changed", ());
-    Ok(merged)
+    committed(&dir, merged)
 }
 
 /// 恢复指定备份：恢复前自动快照当前数据，返回恢复后的 AppData 供前端直接替换。
@@ -491,11 +537,15 @@ pub fn restore_backup(
     app: tauri::AppHandle,
     path: String,
     expected: DataStamp,
-) -> Result<data::AppData, String> {
+) -> Result<DataSnapshot, String> {
     let _guard = ACTION_LOCK.lock().map_err(|_| "写入锁不可用".to_string())?;
     let dir = ensure_data_ready(&app)?;
     ensure_stamp(&dir, &expected)?;
-    data::restore_backup_in(&dir, &app_data_dir(&app), std::path::Path::new(&path))
+    let root = std::fs::canonicalize(data::backup_root(&dir, &app_data_dir(&app))).map_err(|e| e.to_string())?;
+    let target = std::fs::canonicalize(&path).map_err(|e| e.to_string())?;
+    if !favicon::path_is_within(&root, &target) { return Err("目标不在备份目录内".into()); }
+    let text = checked_source(&expected, &path)?;
+    committed(&dir, data::restore_backup_text(&dir, &app_data_dir(&app), &text)?)
 }
 
 /// 锁定/解锁备份；锁定后自动轮换与删除都不处理。
@@ -601,8 +651,9 @@ pub fn inspect_migration_package_cmd(path: String) -> Result<crate::migrate::Mig
 /// 应用已校验的迁移包：合并到当前库，迁移图标与备份。
 #[tauri::command]
 pub fn apply_migration_package(app: tauri::AppHandle, temp_dir: String) -> Result<crate::migrate::MigrationReport, String> {
+    let _guard = ACTION_LOCK.lock().map_err(|_| "写入锁不可用".to_string())?;
     let report = crate::migrate::apply_migration_package(
-        &active_data_dir(&app),
+        &ensure_data_ready(&app)?,
         &app_data_dir(&app),
         std::path::Path::new(&temp_dir),
     )?;
@@ -1271,6 +1322,7 @@ pub fn preview_import(app: tauri::AppHandle, path: String, format: String, overw
     let text = std::fs::read_to_string(path).map_err(|e| e.to_string())?;
     let mut duplicates = 0;
     let mut invalid = 0;
+    if format == "json" { data::ensure_supported_version(&text)?; }
     let mut incoming = match format.as_str() {
         "json" => serde_json::from_str::<data::AppData>(&text).map_err(|e| e.to_string())?,
         "md" => {
@@ -1404,13 +1456,30 @@ mod tests {
     }
 
     #[test]
+    fn preview_rejects_changed_source_with_same_size() {
+        let path = std::env::temp_dir().join(format!("preview-source-{}.csv", std::process::id()));
+        let name = path.to_str().unwrap();
+        std::fs::write(&path, b"foo").unwrap();
+        let stamp = super::DataStamp {
+            path: "websites.json".into(), mtime_ms: 0, size: 0, fingerprint: "missing".into(),
+            source: Some(super::SourceStamp { path: name.into(), fingerprint: super::fingerprint(b"foo") }),
+        };
+        assert_eq!(super::checked_source(&stamp, name).unwrap(), "foo");
+        std::fs::write(&path, b"bar").unwrap();
+        assert!(super::checked_source(&stamp, name).is_err());
+        std::fs::remove_file(path).unwrap();
+    }
+
+    #[test]
     fn stamp_matches_requires_same_path_and_metadata() {
         use super::DataStamp;
-        let a = DataStamp { path: "C:/data/websites.json".into(), mtime_ms: 10, size: 100 };
-        let b = DataStamp { path: "C:/data/websites.json".into(), mtime_ms: 10, size: 100 };
-        let c = DataStamp { path: "C:/data/websites.json".into(), mtime_ms: 11, size: 100 };
-        let d = DataStamp { path: "C:/other/websites.json".into(), mtime_ms: 10, size: 100 };
+        let a = DataStamp { path: "C:/data/websites.json".into(), mtime_ms: 10, size: 100, fingerprint: "abc".into(), source: None };
+        let b = DataStamp { path: "C:/data/websites.json".into(), mtime_ms: 10, size: 100, fingerprint: "abc".into(), source: None };
+        let c = DataStamp { path: "C:/data/websites.json".into(), mtime_ms: 11, size: 100, fingerprint: "abc".into(), source: None };
+        let d = DataStamp { path: "C:/other/websites.json".into(), mtime_ms: 10, size: 100, fingerprint: "abc".into(), source: None };
         assert!(super::stamp_matches(&a, &b));
+        let changed = DataStamp { fingerprint: "def".into(), ..b.clone() };
+        assert!(!super::stamp_matches(&a, &changed));
         assert!(!super::stamp_matches(&a, &c));
         assert!(!super::stamp_matches(&a, &d));
     }

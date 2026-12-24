@@ -45,6 +45,7 @@ export const settingsActions = actionsFor({
     const app = document.querySelector('.app') as HTMLElement | null
     if (!app) return
     const scale = (this.zoomPreview ?? this.settings.zoom) / 100
+    document.documentElement.style.setProperty('--overlay-scale', String(scale))
     if (scale === 1) {
       app.style.transform = ''
       app.style.transformOrigin = ''

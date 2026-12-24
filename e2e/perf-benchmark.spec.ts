@@ -51,6 +51,10 @@ async function mock(page: Page, n: number) {
     ;(window as unknown as { __TAURI_INTERNALS__: unknown }).__TAURI_INTERNALS__ = {
       invoke: async (cmd: string, args: Record<string, unknown>) => {
         switch (cmd) {
+          case 'read_snapshot': {
+            const ipc = (window as unknown as { __TAURI_INTERNALS__: { invoke(cmd: string): Promise<unknown> } }).__TAURI_INTERNALS__
+            return { data: await ipc.invoke('load_data'), stamp: { path: 'fixture/websites.json', mtimeMs: 1, size: 1 } }
+          }
           case 'load_data': return payload
           case 'get_data_stamp': return { path: 'fixture/websites.json', mtimeMs: state.stamp, size: 1 }
           case 'save_data_checked':

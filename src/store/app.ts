@@ -353,9 +353,13 @@ export const useAppStore = defineStore('app', {
     async runInit() {
       this.bootWarnings = []
       // 优先用原子快照：库内容与指纹来自同一次读取，避免分别读取的竞态
-      const snapshot = 'readSnapshot' in api ? await api.readSnapshot().catch(() => null) : null
+      let snapshot: import('../types').DataSnapshot | undefined
       const [dataResult, locationResult, settingsResult] = await Promise.allSettled([
-        snapshot ? Promise.resolve(snapshot.data) : api.loadData(),
+        Reflect.has(api, 'readSnapshot') ? api.readSnapshot().then(result => {
+          if (!result?.stamp || !result.data) throw new Error('读取收藏快照失败')
+          snapshot = result
+          return result.data
+        }) : api.loadData(),
         api.getDataLocation(),
         api.getSettings(),
       ])
@@ -363,6 +367,7 @@ export const useAppStore = defineStore('app', {
         if (dataResult.value) {
           this.data = dataResult.value
           this.libraryId++
+          this.lastCheckIds = []
           // 换库/重载后旧图标缓存可能指向已删除文件，丢弃并重新按需读取
           clearFaviconCache()
           this.data.ignoredDuplicateKeys = Array.isArray(this.data.ignoredDuplicateKeys)
@@ -450,6 +455,7 @@ export const useAppStore = defineStore('app', {
       // 新库代次 + 清空旧指纹：下一次保存会在写入锁内重新取当前文件指纹，
       // 不会拿旧库的指纹去校验新库，也不会被旧库的迟到回执覆盖。
       this.libraryId++
+      this.lastCheckIds = []
       this.libraryStamp = stamp ?? null
       this.revision++
       // Rust 已落盘，替换后的内存快照即为已保存状态

@@ -124,6 +124,10 @@ async function mockApp(page: Page, seed: Seed = {}) {
     ;(window as unknown as Record<string, unknown>).__TAURI_INTERNALS__ = {
       invoke: async (cmd: string, args: Record<string, unknown>) => {
         switch (cmd) {
+          case 'read_snapshot': {
+            const ipc = (window as unknown as { __TAURI_INTERNALS__: { invoke(cmd: string): Promise<unknown> } }).__TAURI_INTERNALS__
+            return { data: await ipc.invoke('load_data'), stamp: { path: 'fixture/websites.json', mtimeMs: 1, size: 1 } }
+          }
           case 'load_data':
             return { version: 1, categories, sites, recycleBin: [], tags: ['前端', '后端', '工具', '文档'] }
           case 'get_data_stamp': return { path: 'fixture/websites.json', mtimeMs: 1, size: 1 }
@@ -460,7 +464,7 @@ test.describe('Stage 01 themes', () => {
         await expect(addModal).toBeHidden()
 
         // 管理页：无残留旧样式，四主题颜色一致
-        await page.click('[data-testid="btn-manage"]')
+        await page.click('[data-testid="side-manage"]')
         const manage = page.locator('.manage')
         await expect(manage).toBeVisible()
         const manageStyle = await page.evaluate(() => {

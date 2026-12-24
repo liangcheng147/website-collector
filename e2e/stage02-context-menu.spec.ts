@@ -52,6 +52,10 @@ async function mockInvoke(page: Page, opts: { zoom?: number } = {}) {
       invoke: async (cmd: string, args: any) => {
         w.__calls.push(cmd)
         switch (cmd) {
+          case 'read_snapshot': {
+            const ipc = (window as unknown as { __TAURI_INTERNALS__: { invoke(cmd: string): Promise<unknown> } }).__TAURI_INTERNALS__
+            return { data: await ipc.invoke('load_data'), stamp: { path: 'fixture/websites.json', mtimeMs: 1, size: 1 } }
+          }
           case 'load_data': return { version: 1, categories, sites, recycleBin, tags: ['前端', '后端', '工具'] }
           case 'get_data_stamp': return { path: 'fixture/websites.json', mtimeMs: 1, size: 1 }
           case 'save_data_checked': return { ok: true, stamp: { path: 'fixture/websites.json', mtimeMs: 2, size: 2 } }
@@ -94,7 +98,7 @@ async function rightClick(page: Page, locator: ReturnType<Page['locator']>) {
 }
 async function rightClickBlank(page: Page) {
   const head = page.locator('.site-table thead')
-  if (await head.count()) {
+  if (await head.isVisible()) {
     await head.click({ button: 'right' })
   } else {
     const wrap = page.locator('[data-ctx="site-blank"]')
@@ -346,6 +350,10 @@ test('empty library disables select all but keeps add entries', async ({ page })
     w.__TAURI_INTERNALS__ = {
       invoke: async (cmd: string) => {
         switch (cmd) {
+          case 'read_snapshot': {
+            const ipc = (window as unknown as { __TAURI_INTERNALS__: { invoke(cmd: string): Promise<unknown> } }).__TAURI_INTERNALS__
+            return { data: await ipc.invoke('load_data'), stamp: { path: 'fixture/websites.json', mtimeMs: 1, size: 1 } }
+          }
           case 'load_data': return { version: 1, categories: [], sites: [], recycleBin: [], tags: [] }
           case 'get_settings': return { theme: 'system', palette: 'graphite', zoom: 100, sidebarCollapsed: [], collapsedCategories: [], autoCheckUpdate: false, autoFetchFavicon: false, autoCheck: false, checkInterval: 0, checkScope: 'all', retryCount: 0, concurrency: 1 }
           case 'get_data_location': return { dir: 'fixture', isFallback: false }

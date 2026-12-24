@@ -9,6 +9,7 @@ import {
 } from 'naive-ui'
 import { CircleCheck, Monitor, Moon, Sun, Settings2, Palette as PaletteIcon, Eye, List, Star, RefreshCw, Database, Wrench, Keyboard, Info } from 'lucide-vue-next'
 import * as api from '../api'
+import { sameLibraryStamp } from '../services/persistence'
 import * as updater from '../updater'
 import { PALETTES, resolveTheme, type Palette } from '../theme'
 import { useAppStore } from '../store/app'
@@ -750,6 +751,7 @@ function askRestore(b: BackupInfo) {
   if (restoreBusy.value) return
   restoreBusy.value = true
   restoringPath.value = ''
+  const previewStamp = api.getDataStamp(b.path).catch(() => null)
   warn({
     ...CANCEL_FOCUS_DIALOG,
     title: '恢复备份',
@@ -760,10 +762,15 @@ function askRestore(b: BackupInfo) {
       if (restoringPath.value) return false // 已有恢复在途，忽略重复确认
       restoringPath.value = b.path
       try {
-        const expected = await api.getDataStamp().catch(() => null)
+        const expected = await previewStamp
         if (!expected) { backupMsg.value = '无法获取可靠指纹，已停止恢复'; return false }
+        if (store.saving || store.checking || store.saveError ||
+            (store.libraryStamp && !sameLibraryStamp(store.libraryStamp, expected))) {
+          backupMsg.value = '收藏已变化或正在保存，请重新加载后再恢复'
+          return false
+        }
         const restored = await api.restoreBackup(b.path, expected)
-        store.replaceDataFromBackup(restored)
+        store.replaceDataFromBackup(restored.data, restored.stamp)
         backupMsg.value = `已恢复备份：${b.fileName}`
         await refreshBackups()
       } catch (e) { backupMsg.value = '恢复失败：' + e }
@@ -787,7 +794,7 @@ function askRestore(b: BackupInfo) {
     :close-on-esc="false"
     :trap-focus="true"
     :auto-focus="true"
-    :style="{ width: 'min(860px, 92vw)', height: 'min(620px, 90vh)' }"
+    :style="{ width: 'min(860px, 92vw)', height: 'min(620px, calc(90vh / var(--overlay-scale, 1)))' }"
     content-style="padding: 0; overflow: hidden; display: flex; flex-direction: column; min-height: 0; flex: 1"
     data-testid="modal-settings"
     @update:show="closeModal"
@@ -998,26 +1005,7 @@ function askRestore(b: BackupInfo) {
               </div>
             </div>
           </section>
-          <div class="appearance-actions">
-            <n-button size="small" quaternary data-testid="btn-reset-appearance" @click="resetAppearance">恢复默认外观</n-button>
-            <span
-              v-if="appearanceMessage"
-              class="appearance-msg"
-              :class="{ error: appearanceError }"
-              role="status"
-              data-testid="appearance-msg"
-            >{{ appearanceMessage }}</span>
-            <span class="appearance-spacer"></span>
-            <n-button size="small" data-testid="btn-cancel-appearance" @click="closeModal">取消</n-button>
-            <n-button
-              size="small"
-              type="primary"
-              :loading="applyingAppearance"
-              :disabled="!store.appearancePreview || applyingAppearance"
-              data-testid="btn-apply-appearance"
-              @click="applyAppearance"
-            >应用外观</n-button>
-          </div>
+
         </div>
 
       <!-- 显示 -->
@@ -1739,8 +1727,27 @@ function askRestore(b: BackupInfo) {
         </n-space>
       </div>
       </div>
-      <!-- 外观页的取消/应用在正文内；其余分区统一使用这一处底栏关闭 -->
-      <div v-if="section !== 'theme'" class="modal-footer settings-footer" data-testid="settings-footer">
+      <div v-if="section === 'theme'" class="appearance-actions settings-footer">
+        <n-button size="small" quaternary data-testid="btn-reset-appearance" @click="resetAppearance">恢复默认外观</n-button>
+        <span
+          v-if="appearanceMessage"
+          class="appearance-msg"
+          :class="{ error: appearanceError }"
+          role="status"
+          data-testid="appearance-msg"
+        >{{ appearanceMessage }}</span>
+        <span class="appearance-spacer"></span>
+        <n-button size="small" data-testid="btn-cancel-appearance" @click="closeModal">取消</n-button>
+        <n-button
+          size="small"
+          type="primary"
+          :loading="applyingAppearance"
+          :disabled="!store.appearancePreview || applyingAppearance"
+          data-testid="btn-apply-appearance"
+          @click="applyAppearance"
+        >应用外观</n-button>
+      </div>
+      <div v-else class="modal-footer settings-footer" data-testid="settings-footer">
         <n-button @click="closeModal">关闭</n-button>
       </div>
     </div>
@@ -1768,6 +1775,7 @@ function askRestore(b: BackupInfo) {
 }
 /* 局部覆盖全局 button 的 32px 高度，并禁止 flex 压缩导致文字裁切 */
 .settings-nav-btn {
+  justify-content: flex-start;
   flex: none;
   display: flex;
   align-items: center;
@@ -1804,6 +1812,7 @@ function askRestore(b: BackupInfo) {
 .settings-pane-title { margin: 0; font-size: 16px; font-weight: 600; line-height: 1.7; color: var(--text); }
 .settings-pane-desc { margin: 2px 0 0; font-size: 12px; line-height: 1.5; color: var(--text-2); }
 .settings-content {
+  container: settings-body / inline-size;
   min-width: 0;
   min-height: 0;
   overflow-y: auto;
@@ -1951,11 +1960,11 @@ function askRestore(b: BackupInfo) {
 .switch-row span { cursor: pointer; }
 .pre-wrap { white-space: pre-wrap; }
 /* 窄窗：说明置于控件上方；主题卡在极窄时改单列 */
-@media (max-width: 900px) {
+@container settings-body (max-width: 620px) {
   .setting-row { grid-template-columns: minmax(0, 1fr); gap: 6px; }
-  .settings-content { padding: 18px 20px 20px; }
+
 }
-@media (max-width: 700px) {
+@container settings-body (max-width: 436px) {
   .theme-grid { grid-template-columns: minmax(0, 1fr); }
 }
 .app-head { font-size: 16px; font-weight: 700; }

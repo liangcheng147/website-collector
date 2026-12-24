@@ -33,6 +33,7 @@ async function mockInvoke(page: Page, opts: { slowMs?: number; fail?: boolean; z
     w.__TAURI_INTERNALS__ = {
       invoke: async (cmd: string, args: any) => {
         w.__calls.push(cmd)
+        if (cmd === 'read_snapshot') return { data: await w.__TAURI_INTERNALS__.invoke('load_data'), stamp: { path: 'fixture/websites.json', mtimeMs: 1, size: 1 } }
         if (cmd === 'load_data') {
           if (slowMs) await new Promise(r => setTimeout(r, slowMs))
           if (w.__failLoad) throw new Error('收藏文件无法解析，已保留原文件：bad json')

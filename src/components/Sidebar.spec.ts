@@ -264,12 +264,11 @@ describe('Sidebar', () => {
       expect(w.findComponent(Sidebar).emitted('manage')).toBeTruthy()
     })
 
-    it('底部提供管理与清理入口', async () => {
+    it('底部仅保留管理中心', async () => {
       const w = mountWithDialog(Sidebar)
       await w.get('[data-testid="side-manage"]').trigger('click')
       expect(w.findComponent(Sidebar).emitted('manage')).toBeTruthy()
-      await w.get('[data-testid="side-cleanup"]').trigger('click')
-      expect(w.findComponent(Sidebar).emitted('cleanup')).toBeTruthy()
+      expect(w.find('[data-testid="side-cleanup"]').exists()).toBe(false)
     })
   })
 })

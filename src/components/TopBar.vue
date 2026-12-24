@@ -3,7 +3,7 @@ import { computed, ref, watch, onUnmounted, onMounted } from 'vue'
 import type { HTMLAttributes } from 'vue'
 import { NInput, NSelect, NButton, NPopover, NDropdown } from 'naive-ui'
 import {
-  Plus, LayoutGrid, Settings, Square, Activity, Search, SlidersHorizontal, Trash2,
+  Plus, Settings, Square, Activity, Search, SlidersHorizontal, Trash2,
   ChevronDown,
 } from 'lucide-vue-next'
 import { useAppStore, UNCATEGORIZED_ID } from '../store/app'
@@ -13,7 +13,7 @@ import type { CheckScope, FilterStatus, FilterTimeRange } from '../types'
 const store = useAppStore()
 const emit = defineEmits([
   'cancel-check', 'add', 'add-batch', 'add-clipboard', 'add-category',
-  'import-export', 'settings', 'manage', 'check-scope',
+  'import-export', 'settings', 'check-scope',
   'list-settings', 'palette', 'open-data-dir',
 ])
 
@@ -303,15 +303,6 @@ function onMoreMenu(key: string) {
       </n-dropdown>
     </div>
 
-    <n-button
-      class="topbar-btn manage-btn"
-      quaternary
-      data-testid="btn-manage"
-      title="管理"
-      aria-label="管理"
-      @click="emit('manage')"
-    ><LayoutGrid :size="16" /><span class="btn-label">管理</span></n-button>
-
     <n-dropdown trigger="click" :options="moreMenuOptions" @select="onMoreMenu">
       <n-button class="topbar-btn more-btn" quaternary data-testid="btn-more" title="更多" aria-label="更多">
         <SlidersHorizontal :size="16" hidden /><span class="btn-label">更多</span><ChevronDown :size="14" />
@@ -361,7 +352,7 @@ function onMoreMenu(key: string) {
   :global(.topbar) { gap:6px; padding:8px 10px; }
 }
 @media (max-width: 999px) {
-  .filter-btn .btn-label, .manage-btn .btn-label, .more-btn .btn-label { display:none; }
+  .filter-btn .btn-label, .more-btn .btn-label { display:none; }
   /* 窄窗先缩搜索区，不缩小检测范围文字 */
   .search-wrap { min-width: 80px; }
   .scope-select { width: 120px; }

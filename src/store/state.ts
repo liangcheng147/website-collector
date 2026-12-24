@@ -47,6 +47,7 @@ export const initialState = () => ({
   cancelRequested: false,
   /** 检测代次：恢复备份等整体替换数据的操作自增，使在途检测队列失效。 */
   checkGeneration: 0,
+  lastCheckIds: [] as string[],
   progress: { done: 0, total: 0 },
   connectivityError: false,
   flashMsg: '',

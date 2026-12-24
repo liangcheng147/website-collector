@@ -227,7 +227,7 @@ function onRowDragOver(e: DragEvent) {
 </script>
 
 <template>
-  <div class="table-wrap" data-ctx="site-blank" @dragover="onTableDragOver">
+  <div class="table-wrap" :class="{ 'empty-library-view': !store.filteredSites.length }" data-ctx="site-blank" @dragover="onTableDragOver">
     <div v-if="showBatchRow" class="batchbar header-batchbar" role="toolbar" aria-label="批量操作">
       <template v-if="hasSelection">
         <b>已选 {{ store.selectedIds.length }} 项</b>
@@ -250,7 +250,7 @@ function onRowDragOver(e: DragEvent) {
       >清理失效…</n-button>
       <n-button v-if="hasSelection" size="small" class="batch-cancel" @click="store.clearSelection()"><X :size="14" /> 取消选择</n-button>
     </div>
-    <table ref="table" class="site-table library" :data-density="rowHeight === 32 ? 'compact' : rowHeight >= 56 ? 'comfortable' : 'standard'" :style="{ '--rh': rowHeight + 'px', minWidth: (68 + 34 + visible.reduce((n,c) => n + (layout.widths[c.key] ?? c.width), 0)) + 'px' }">
+    <table v-show="store.filteredSites.length" ref="table" class="site-table library" :data-density="rowHeight === 32 ? 'compact' : rowHeight >= 56 ? 'comfortable' : 'standard'" :style="{ '--rh': rowHeight + 'px', minWidth: (68 + 34 + visible.reduce((n,c) => n + (layout.widths[c.key] ?? c.width), 0)) + 'px' }">
       <thead>
         <tr :class="{ 'is-batch-hidden': showBatchRow }">
           <th class="controls">
@@ -374,6 +374,9 @@ function onRowDragOver(e: DragEvent) {
 
 <style scoped>
 .table-wrap { position: relative; }
+.empty-library-view { display:flex; align-items:center; justify-content:center; min-height:100%; min-width:0; }
+.empty-library-view .empty-state { margin:0; width:100%; padding:24px 12px; background:transparent; border:0; white-space:normal; }
+.empty-library-view .header-batchbar { position:absolute; top:0; inset-inline:0; }
 .library { table-layout:fixed; width:100%; }
 .library th { position:relative; height:46px; }
 .library td { height:var(--rh); padding-block:0; }
@@ -404,7 +407,8 @@ function onRowDragOver(e: DragEvent) {
 .quick-link:hover { color:var(--primary); text-decoration:underline; }
 .tags-cell { overflow:hidden; }
 .tags-cell .chip { border:0; cursor:pointer; font-family:inherit; line-height:1.6; max-width:92px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; vertical-align:middle; }
-.tags-cell .chip-more { color:var(--text-2); }
+.tags-cell > .chip { max-width:calc((100% - 34px) / 2); padding-inline:5px; }
+.tags-cell .chip-more { padding-inline:3px; color:var(--text-2); }
 .chip-more-wrap { display:inline-block; vertical-align:middle; }
 .tag-pop { display:flex; flex-wrap:wrap; gap:4px; max-width:260px; padding:2px; }
 .status-cell { white-space:nowrap; }

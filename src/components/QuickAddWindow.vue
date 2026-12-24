@@ -43,9 +43,9 @@ function normalizeInput(raw: string): string {
 }
 
 async function refresh() {
-  const data = await api.loadData()
-  store.data = data
-  store.libraryStamp = await api.getDataStamp().catch(() => null)
+  const snapshot = await api.readSnapshot()
+  store.data = snapshot.data
+  store.libraryStamp = snapshot.stamp
 }
 
 onMounted(async () => {
@@ -99,7 +99,8 @@ async function save() {
   }
   busy.value = true
   try {
-    const stamp = store.libraryStamp ?? await api.getDataStamp()
+    const stamp = store.libraryStamp
+    if (!stamp) throw new Error('请重新加载收藏库')
     const result = await api.submitAction(stamp, {
       type: 'add-site',
       name: name.value.trim(),

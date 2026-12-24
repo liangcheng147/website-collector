@@ -64,7 +64,7 @@ describe('ImportExportModal', () => {
       targetVersion: 1,
     })
     createBackupMock.mockReset().mockResolvedValue({ path: 'backup.json', fileName: 'backup.json', size: 1, createdAt: 1 })
-    saveDataMock.mockReset().mockResolvedValue(undefined)
+    saveDataMock.mockReset().mockResolvedValue({ok: true, stamp: { path: 'fixture/websites.json', mtimeMs: 2, size: 12 }})
     exportCsvMock.mockReset().mockResolvedValue(undefined)
     exportSelectedMock.mockReset().mockResolvedValue(undefined)
     exportJsonMock.mockReset().mockResolvedValue(undefined)
@@ -95,6 +95,29 @@ describe('ImportExportModal', () => {
     }
   })
 
+  it('blocks an import when another window changed the library before preview', async () => {
+    const store = useAppStore()
+    await mountModal()
+    store.libraryStamp = { path: 'fixture/websites.json', mtimeMs: 1, size: 1, fingerprint: 'old' }
+    actionButton('导入 CSV')!.click()
+    await flushPromises()
+    expect(document.body.textContent).toContain('其他窗口已修改收藏')
+    expect(saveDataMock).not.toHaveBeenCalled()
+  })
+
+  it('keeps preview and original library when Rust returns a stale result', async () => {
+    const store = useAppStore()
+    await mountModal()
+    saveDataMock.mockResolvedValueOnce({ ok: false, reason: 'stale' })
+    actionButton('导入 CSV')!.click()
+    await flushPromises()
+    actionButton('确认导入')!.click()
+    await flushPromises()
+    expect(store.data.sites).toHaveLength(0)
+    expect(document.body.textContent).toContain('请重新预览')
+    expect(document.body.querySelector('[data-testid="csv-table"]')).not.toBeNull()
+  })
+
   it('previews CSV rows and imports selected rows with backup', async () => {
     const store = useAppStore()
     await mountModal()
@@ -112,6 +135,7 @@ describe('ImportExportModal', () => {
     expect(store.data.sites).toHaveLength(2)
     expect(store.data.sites[0].name).toBe('A')
     expect(store.data.sites[0].starred).toBe(true)
+    expect(store.libraryStamp?.mtimeMs).toBe(2)
   })
 
   it('requires explicit confirmation for suspect CSV rows before adding', async () => {
@@ -353,7 +377,8 @@ describe('ImportExportModal', () => {
       recycleBin: [], tags: ['x'], tagColors: {}, ignoredDuplicateKeys: [],
     }
     previewImportMock.mockResolvedValue({ data: restored, added: 1, conflicts: 0, duplicates: 0, invalid: 0, source: 'json', targetVersion: 1, rows: [] })
-    importJsonMock.mockResolvedValue(restored)
+    useAppStore().revision = 3
+    importJsonMock.mockResolvedValue({data: restored, stamp: { path: 'fixture/websites.json', mtimeMs: 2, size: 12 }})
     openMock.mockResolvedValue('C:/backup.json')
     const store = useAppStore()
     await mountModal()

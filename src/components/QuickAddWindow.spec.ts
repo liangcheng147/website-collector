@@ -14,6 +14,7 @@ const closeQuickAddMock = vi.fn()
 const fetchSiteTitleMock = vi.fn()
 
 vi.mock('../api', () => ({
+  readSnapshot: async () => ({ data: await loadDataMock(), stamp: await getDataStampMock() }),
   loadData: (...args: unknown[]) => loadDataMock(...args),
   getDataStamp: (...args: unknown[]) => getDataStampMock(...args),
   getSettings: (...args: unknown[]) => getSettingsMock(...args),

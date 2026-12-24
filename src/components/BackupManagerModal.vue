@@ -1,8 +1,9 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import * as api from '../api'
+import { sameLibraryStamp } from '../services/persistence'
 import { useAppStore } from '../store/app'
-import type { AppData, BackupInfo, RestorePreview } from '../types'
+import type { BackupInfo, RestorePreview } from '../types'
 
 const emit = defineEmits<{ close: [] }>()
 const store = useAppStore()
@@ -86,9 +87,17 @@ async function showPreview(b: BackupInfo) {
 }
 
 async function restore(b: BackupInfo) {
+  if (busy.value || store.saving || store.checking || store.saveError) {
+    error.value = '请等待检测结束并确认收藏已保存'
+    return
+  }
   if (b.locked) { error.value = '该备份已锁定，请先解锁再恢复'; return }
   try {
     busy.value = true
+    restoreStamp = await api.getDataStamp(b.path)
+    if (store.libraryStamp && !sameLibraryStamp(store.libraryStamp, restoreStamp)) {
+      throw new Error('其他窗口已修改收藏，请重新加载后再恢复')
+    }
     restorePreview.value = await api.previewRestore(b.path)
     restoreTarget.value = b
   } catch (e) {
@@ -99,9 +108,15 @@ async function restore(b: BackupInfo) {
   }
 }
 
+let restoreStamp: import('../types').DataStamp | null = null
 async function applyRestore(mode: 'full' | 'missing') {
   const target = restoreTarget.value
-  if (!target) return
+  if (!target || busy.value) return
+  if (store.saving || store.checking || store.saveError ||
+      (store.libraryStamp && restoreStamp && !sameLibraryStamp(store.libraryStamp, restoreStamp))) {
+    error.value = '收藏已变化或正在保存，请重新预览'
+    return
+  }
   const preview = restorePreview.value
   if (mode === 'full' && preview && !window.confirm(
     `完整恢复会用备份覆盖当前 ${preview.current.sites} 条收藏（备份 ${preview.backup.sites} 条）。继续？`,
@@ -111,8 +126,8 @@ async function applyRestore(mode: 'full' | 'missing') {
   )) return
   try {
     busy.value = true
-    let restored: AppData
-    const expected = await api.getDataStamp().catch(() => null)
+    let restored: import('../types').DataSnapshot
+    const expected = restoreStamp
     if (!expected) { error.value = '无法获取可靠指纹，已停止恢复'; return }
     if (mode === 'full') {
       restored = await api.restoreBackup(target.path, expected)
@@ -120,10 +135,9 @@ async function applyRestore(mode: 'full' | 'missing') {
       restored = await api.restoreMissingFromBackup(target.path, expected)
     }
     // 用命令返回的数据整体替换，并自增库代次/清空旧指纹
-    store.replaceDataFromBackup(restored)
+    store.replaceDataFromBackup(restored.data, restored.stamp)
     restorePreview.value = null
     restoreTarget.value = null
-    await store.refreshLocation()
     await store.refreshLocation()
     await refresh()
     error.value = mode === 'full' ? '已完整恢复 ' + target.fileName : '已找回缺失项'

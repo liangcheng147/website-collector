@@ -10,8 +10,12 @@ test.beforeEach(async ({page}) => {
       tags:Array.from({length:12},(_,i)=>'标签'+i) }
     Object.assign(window, { __TAURI_INTERNALS__: { invoke: async (cmd: string, args: any) => {
       switch (cmd) {
+        case 'read_snapshot': {
+          const ipc = (window as unknown as { __TAURI_INTERNALS__: { invoke(cmd: string): Promise<unknown> } }).__TAURI_INTERNALS__
+          return { data: await ipc.invoke('load_data'), stamp: { path: 'fixture/websites.json', mtimeMs: 1, size: 1 } }
+        }
         case 'load_data': return JSON.parse(localStorage.library ?? JSON.stringify(data))
-        case 'save_data': localStorage.library = JSON.stringify(args.data); return { ok: true }
+        case 'save_data': localStorage.library = JSON.stringify(args.data); return { ok: true, stamp: { path: 'fixture/websites.json', mtimeMs: 2, size: 2 } }
         case 'plugin:dialog|open': return 'demo.md'
         case 'preview_import': {
           const rows = [

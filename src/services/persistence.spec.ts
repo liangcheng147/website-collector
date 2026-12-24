@@ -62,16 +62,14 @@ describe('writeLatest', () => {
     expect(store.libraryStamp).toBeNull()
   })
 
-  it('替换数据后立即保存会重新取当前指纹', async () => {
+  it('替换数据后没有回执时停写，不能拿最新指纹保存旧数据', async () => {
     const store = library()
     store.libraryId++
     store.libraryStamp = null
-    getDataStampMock.mockResolvedValue({ ...stamp, mtimeMs: 7 })
-    saveDataCheckedMock.mockResolvedValue({ ok: true, stamp: { ...stamp, mtimeMs: 8 } })
     await writeLatest(store)
-    expect(getDataStampMock).toHaveBeenCalled()
-    expect(saveDataCheckedMock).toHaveBeenCalledWith(data, { ...stamp, mtimeMs: 7 })
-    expect(store.libraryStamp).toEqual({ ...stamp, mtimeMs: 8 })
+    expect(store.saveError).toContain('停止写入')
+    expect(getDataStampMock).not.toHaveBeenCalled()
+    expect(saveDataCheckedMock).not.toHaveBeenCalled()
   })
 
   it('真实 Pinia：替换数据后立即保存使用新库指纹', async () => {
@@ -88,8 +86,7 @@ describe('writeLatest', () => {
       }],
       recycleBin: [],
       tags: [],
-    })
-    getDataStampMock.mockResolvedValue({ path: 'C:/new/websites.json', mtimeMs: 5, size: 5 })
+    }, { path: 'C:/new/websites.json', mtimeMs: 5, size: 5 })
     saveDataCheckedMock.mockResolvedValue({ ok: true, stamp: { path: 'C:/new/websites.json', mtimeMs: 6, size: 6 } })
     await store.persist()
     expect(saveDataCheckedMock).toHaveBeenCalledWith(expect.anything(), { path: 'C:/new/websites.json', mtimeMs: 5, size: 5 })

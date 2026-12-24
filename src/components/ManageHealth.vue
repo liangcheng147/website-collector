@@ -127,7 +127,7 @@ const emptyActionLabel = computed(() => {
 function runEmptyAction() {
   switch (emptyScenario.value) {
     case 'empty-library': emit('add'); return
-    case 'check-failed': void store.checkByScope(); return
+    case 'check-failed': void store.recheckIds(store.lastCheckIds); return
     case 'no-match': searchText.value = ''; return
     case 'never-checked':
     case 'partial': void store.recheckIds(checkableUnknown.value.map(s => s.id)); return

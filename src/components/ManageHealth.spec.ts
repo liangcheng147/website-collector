@@ -129,6 +129,7 @@ describe('ManageHealth', () => {
     const store = useAppStore()
     store.data = data([site({ id: 'a', name: 'A', url: 'https://a.dev', status: 'unknown' })])
     store.connectivityError = true
+    store.lastCheckIds = ['a']
     const w = mountHealth()
     expect(w.get('[data-testid="health-empty"]').text()).toContain('无法完成链接检测')
     await w.get('[data-testid="health-empty-check-failed"]').trigger('click')

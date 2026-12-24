@@ -66,7 +66,7 @@ fn should_auto_backup(
     )
 }
 
-fn bytes_fingerprint(bytes: &[u8]) -> u64 {
+pub(crate) fn bytes_fingerprint(bytes: &[u8]) -> u64 {
     let mut hasher = DefaultHasher::new();
     bytes.hash(&mut hasher);
     hasher.finish()
@@ -199,7 +199,7 @@ fn raw_data_version(text: &str) -> Option<u32> {
         .and_then(|v| v.get("version").and_then(|x| x.as_u64()).map(|x| x as u32))
 }
 
-fn ensure_supported_version(text: &str) -> Result<(), String> {
+pub(crate) fn ensure_supported_version(text: &str) -> Result<(), String> {
     if let Some(version) = raw_data_version(text) {
         if version > SUPPORTED_DATA_VERSION {
             return Err(format!(
@@ -211,15 +211,20 @@ fn ensure_supported_version(text: &str) -> Result<(), String> {
 }
 
 pub fn read_library(dir: &Path) -> Result<AppData, String> {
+    read_library_with_source(dir).map(|(data, _)| data)
+}
+
+pub(crate) fn read_library_with_source(dir: &Path) -> Result<(AppData, Option<String>), String> {
     let text = match fs::read_to_string(data_file_path(dir)) {
         Ok(text) => text,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(AppData { version: SUPPORTED_DATA_VERSION, ..Default::default() }),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound =>
+            return Ok((AppData { version: SUPPORTED_DATA_VERSION, ..Default::default() }, None)),
         Err(e) => return Err(e.to_string()),
     };
     ensure_supported_version(&text)?;
     let mut data: AppData = serde_json::from_str(&text).map_err(|e| format!("收藏文件无法解析，已保留原文件：{e}"))?;
     repair_ids(&mut data);
-    Ok(data)
+    Ok((data, Some(text)))
 }
 
 // Back up the previous on-disk state once per UTC day, even across restarts.
@@ -283,6 +288,7 @@ pub fn ensure_writable(dir: &Path) -> Result<(), String> {
 }
 
 pub fn save_data(app_data_dir: &Path, data: &AppData) -> Result<(), String> {
+    if data.version > SUPPORTED_DATA_VERSION { return Err("不支持的收藏库版本，已停止写入".into()); }
     ensure_writable(app_data_dir)?;
     let path = data_file_path(app_data_dir);
     // 目标已是未来版本时禁止降级覆盖
@@ -310,10 +316,15 @@ pub fn export_json_to_path(data: &AppData, path: &Path) -> Result<(), String> {
     fs::write(path, json).map_err(|e| e.to_string())
 }
 
+#[cfg(test)]
 pub fn import_json_from_path(app_data_dir: &Path, path: &Path) -> Result<AppData, String> {
     let text = fs::read_to_string(path).map_err(|e| e.to_string())?;
-    ensure_supported_version(&text)?;
-    let mut incoming: AppData = serde_json::from_str(&text).map_err(|e| format!("JSON 解析失败：{}", e))?;
+    import_json_text(app_data_dir, &text)
+}
+
+pub fn import_json_text(app_data_dir: &Path, text: &str) -> Result<AppData, String> {
+    ensure_supported_version(text)?;
+    let mut incoming: AppData = serde_json::from_str(text).map_err(|e| format!("JSON 解析失败：{}", e))?;
     repair_ids(&mut incoming);
     backup_data_file(app_data_dir)?;
     save_data(app_data_dir, &incoming)?;
@@ -1075,8 +1086,13 @@ pub fn restore_backup_in(
         return Err("恢复失败：目标不在备份目录内".to_string());
     }
     let text = fs::read_to_string(&canonical_target).map_err(|e| format!("读取备份失败：{}", e))?;
-    ensure_supported_version(&text)?;
-    let mut incoming: AppData = serde_json::from_str(&text).map_err(|e| format!("备份内容解析失败：{}", e))?;
+    restore_backup_text(data_dir, app_data_dir, &text)
+}
+
+pub fn restore_backup_text(data_dir: &Path, app_data_dir: &Path, text: &str) -> Result<AppData, String> {
+    let dir = backup_root(data_dir, app_data_dir);
+    ensure_supported_version(text)?;
+    let mut incoming: AppData = serde_json::from_str(text).map_err(|e| format!("备份内容解析失败：{}", e))?;
     repair_ids(&mut incoming);
     let current = data_file_path(data_dir);
     if current.exists() {

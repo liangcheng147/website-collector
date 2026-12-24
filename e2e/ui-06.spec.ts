@@ -54,6 +54,10 @@ async function mock(page: Page, seed: Seed = {}) {
     ;(window as unknown as { __TAURI_INTERNALS__: unknown }).__TAURI_INTERNALS__ = {
       invoke: async (cmd: string, args: Record<string, unknown>) => {
         switch (cmd) {
+          case 'read_snapshot': {
+            const ipc = (window as unknown as { __TAURI_INTERNALS__: { invoke(cmd: string): Promise<unknown> } }).__TAURI_INTERNALS__
+            return { data: await ipc.invoke('load_data'), stamp: { path: 'fixture/websites.json', mtimeMs: 1, size: 1 } }
+          }
           case 'load_data':
             if (cfg.slowLoad) await new Promise(r => setTimeout(r, 1500))
             if (cfg.failLoad) throw new Error('收藏文件无法解析，已保留原文件')

@@ -83,7 +83,7 @@ describe('BackupManagerModal', () => {
       duplicates: [],
       categoryMissing: [{ change: 'category-missing', kind: 'site', id: 'c1', name: '旧分类站', url: 'https://c.dev' }],
     })
-    mocks.restoreMissingFromBackup.mockResolvedValue({ version: 1, categories: [], sites: [], recycleBin: [], tags: [] })
+    mocks.restoreMissingFromBackup.mockResolvedValue({data: { version: 1, categories: [], sites: [], recycleBin: [], tags: [] }, stamp: { path: 'fixture/websites.json', mtimeMs: 2, size: 12 }})
   })
 
   it('列出全部备份并显示分类、来源、站点数与总占用', async () => {

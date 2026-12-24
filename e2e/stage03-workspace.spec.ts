@@ -13,13 +13,13 @@ test('1200px 完整工具栏，900px 小窗口与 125% 缩放仍可操作', asyn
   await page.setViewportSize({ width: 1200, height: 800 })
   await bootStage03(page, { siteCount: 60 })
   await expect(page.locator('.filter-btn .btn-label')).toBeVisible()
-  await expect(page.locator('.manage-btn .btn-label')).toBeVisible()
+  await expect(page.getByTestId('side-manage')).toBeVisible()
   await screenshotStage03(page, 'workspace-1200-toolbar')
 
   await page.setViewportSize({ width: 900, height: 600 })
   await expect(page.locator('.filter-btn .btn-label')).toBeHidden()
   await expect(page.locator('.manage-btn .btn-label')).toBeHidden()
-  for (const id of ['search-input', 'filter-toggle', 'btn-check-all', 'btn-add', 'btn-manage', 'btn-more', 'btn-settings']) {
+  for (const id of ['search-input', 'filter-toggle', 'btn-check-all', 'btn-add', 'btn-more', 'btn-settings']) {
     const el = page.locator(`[data-testid="${id}"]`)
     await expect(el).toBeVisible()
     const box = await el.boundingBox()
@@ -47,7 +47,7 @@ test('125% 缩放工具栏不溢出且首屏可用', async ({ page }) => {
   await expect(page.locator('[data-testid="search-input"]')).toBeVisible()
   await expect(page.locator('[data-testid="btn-add"]')).toBeVisible()
   await expect(page.locator('[data-testid="btn-settings"]')).toBeVisible()
-  for (const id of ['search-input', 'filter-toggle', 'btn-check-all', 'btn-add', 'btn-manage', 'btn-more', 'btn-settings']) {
+  for (const id of ['search-input', 'filter-toggle', 'btn-check-all', 'btn-add', 'btn-more', 'btn-settings']) {
     const box = await page.locator(`[data-testid="${id}"]`).boundingBox()
     expect(box).not.toBeNull()
     expect(box!.x).toBeGreaterThanOrEqual(-1)
@@ -235,7 +235,8 @@ test('组合筛选保存/应用/重置、长期未检测范围与菜单真实动
   await expect(page.locator('[data-testid="modal-add-edit"]')).toBeVisible()
   await page.locator('[data-testid="modal-add-edit"]').getByRole('button', { name: '取消', exact: true }).click()
 
-  // 底部清理入口
-  await page.locator('[data-testid="side-cleanup"]').click()
-  await expect(page.locator('[data-testid="modal-dead-cleanup"]')).toBeVisible()
+  await expect(page.getByTestId('side-cleanup')).toHaveCount(0)
+  await page.getByTestId('side-manage').click()
+  await page.locator('.manage-tabs button[data-name=health]').click()
+  await expect(page.getByTestId('health-cleanup')).toBeVisible()
 })

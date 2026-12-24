@@ -4,7 +4,7 @@ import type { CSSProperties } from 'vue'
 import { NDropdown } from 'naive-ui'
 import {
   AlertTriangle, Trash2, Layers, Inbox, Star, History, Plus, Ellipsis, ChevronRight, ChevronDown,
-  PanelLeftClose, PanelLeftOpen, FolderTree, Tags, Search, Settings2, Eraser,
+  PanelLeftClose, PanelLeftOpen, FolderTree, Tags, Search, Settings2,
 } from 'lucide-vue-next'
 import { useAppStore, UNCATEGORIZED_ID } from '../store/app'
 import { countCategories, filterCategoryTree, findCategoryAncestors } from '../store/tree'
@@ -14,7 +14,7 @@ import CategoryNode from './CategoryNode.vue'
 import AddCategoryModal from './AddCategoryModal.vue'
 
 const store = useAppStore()
-const emit = defineEmits(['manage', 'cleanup'])
+const emit = defineEmits(['manage'])
 const showAdd = ref(false)
 const folded = computed(() => store.sidebarFolded)
 const flyout = ref<'categories' | 'tags' | null>(null)
@@ -353,8 +353,7 @@ onBeforeUnmount(() => {
           <Trash2 :size="16" />回收站<span class="cnt">{{ store.trashedSites.length }}</span>
         </button>
         <div class="side-foot-actions">
-          <button class="side-action" data-testid="side-manage" title="管理分类与标签" @click="emit('manage')"><Settings2 :size="14" />管理</button>
-          <button class="side-action" data-testid="side-cleanup" title="清理失效链接" @click="emit('cleanup')"><Eraser :size="14" />清理</button>
+          <button class="side-action" data-testid="side-manage" title="管理分类、标签、重复链接和链接健康" @click="emit('manage')"><Settings2 :size="14" />管理中心</button>
         </div>
       </div>
     </template>

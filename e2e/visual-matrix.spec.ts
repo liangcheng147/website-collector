@@ -45,6 +45,10 @@ async function mock(page: Page) {
     ;(window as unknown as { __TAURI_INTERNALS__: unknown }).__TAURI_INTERNALS__ = {
       invoke: async (cmd: string, args: Record<string, unknown>) => {
         switch (cmd) {
+          case 'read_snapshot': {
+            const ipc = (window as unknown as { __TAURI_INTERNALS__: { invoke(cmd: string): Promise<unknown> } }).__TAURI_INTERNALS__
+            return { data: await ipc.invoke('load_data'), stamp: { path: 'fixture/websites.json', mtimeMs: 1, size: 1 } }
+          }
           case 'load_data': return { version: 1, categories: [], sites, recycleBin: [], tags: [] }
           case 'get_data_stamp': return { path: 'fixture/websites.json', mtimeMs: 1, size: 1 }
           case 'save_data_checked': return { ok: true, stamp: { path: 'fixture/websites.json', mtimeMs: 2, size: 2 } }
@@ -69,6 +73,45 @@ async function mock(page: Page) {
     }
   })
 }
+
+test('横向滚动后筛选为空，提示和操作仍在可视区域中心', async ({ page }) => {
+  await mock(page)
+  await page.setViewportSize({ width: 900, height: 600 })
+  await page.goto('/')
+  const main = page.locator('main.content')
+  await expect(main.locator('.site-table')).toBeVisible()
+  expect(await main.evaluate(el => {
+    el.scrollLeft = el.scrollWidth
+    return el.scrollLeft
+  })).toBeGreaterThan(0)
+  await page.getByTestId('search-input').locator('input').fill('no-matching-site-9876')
+  const clear = page.getByTestId('empty-clear')
+  await expect(clear).toBeInViewport({ ratio: 1 })
+  await expect.poll(() => main.evaluate(el => el.scrollWidth - el.clientWidth)).toBe(0)
+  const bounds = await main.boundingBox()
+  const button = await clear.boundingBox()
+  expect(Math.abs(button!.x + button!.width / 2 - bounds!.x - bounds!.width / 2)).toBeLessThan(6)
+  await clear.click()
+  await expect(main.locator('.site-table')).toBeVisible()
+})
+
+test('小窗口放大后网址和标签输入只有外层焦点，保存仍可见', async ({ page }) => {
+  await mock(page)
+  await page.setViewportSize({ width: 900, height: 600 })
+  await page.addInitScript(() => localStorage.setItem('mock-settings', JSON.stringify({ zoom: 150, palette: 'iris' })))
+  await page.goto('/')
+  await page.getByTestId('btn-add').click()
+  const modal = page.getByTestId('modal-add-edit')
+  for (const field of [modal.getByTestId('input-url'), modal.locator('.n-base-selection').filter({ hasText: '输入新建标签' })]) {
+    await field.click()
+    const input = modal.locator('input:focus')
+    await expect(input).toBeFocused()
+    await expect(input).toBeInViewport()
+    await expect(input).toHaveCSS('box-shadow', 'none')
+    await expect(input).toHaveCSS('outline-style', 'none')
+    await expect(modal.getByTestId('btn-save')).toBeInViewport({ ratio: 1 })
+  }
+})
 
 async function shot(page: Page, tag: string, name: string) {
   const dir = path.join(SHOT_ROOT, tag)

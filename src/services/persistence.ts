@@ -1,6 +1,11 @@
 import * as api from '../api'
 import type { AppData, DataStamp } from '../types'
 
+export function sameLibraryStamp(a: DataStamp, b: DataStamp) {
+  return a.path === b.path && a.mtimeMs === b.mtimeMs
+    && a.size === b.size && a.fingerprint === b.fingerprint
+}
+
 interface Library {
   data: AppData
   saving: boolean
@@ -25,12 +30,8 @@ export function writeLatest(store: Library) {
         if (store.libraryId !== generation) return
         revision = store.revision
         const hasStampApi = 'getDataStamp' in api
-        let stamp = store.libraryStamp
-        if (hasStampApi && !stamp) {
-          stamp = await api.getDataStamp().catch(() => null)
-          if (store.libraryId !== generation) return
-          store.libraryStamp = stamp
-        }
+        // 只能使用与内存数据一起读取或提交的版本，不能把磁盘新版本配给旧数据。
+        const stamp = store.libraryStamp
         if ('saveDataChecked' in api && stamp) {
           const result = await api.saveDataChecked(store.data, stamp)
           if (store.libraryId !== generation) return
@@ -39,7 +40,8 @@ export function writeLatest(store: Library) {
               ? '数据已被其他窗口修改，请重新加载后再保存'
               : (result.reason || '保存失败'))
           }
-          if (result.stamp) store.libraryStamp = result.stamp
+          if (!result.stamp) throw new Error('未收到保存回执，请重新加载')
+          store.libraryStamp = result.stamp
         } else if (!hasStampApi) {
           // 旧后端没有指纹接口：保留兼容写入；新后端取不到指纹时下面直接停写
           await api.saveData(store.data)

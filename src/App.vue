@@ -668,7 +668,6 @@ onUnmounted(() => {
             @settings="modal = 'settings'"
             @cancel-check="store.cancelCheck"
             @check-scope="(scope) => store.checkByScope(scope)"
-            @manage="openManage"
             @list-settings="listSettingsOpen = true"
             @palette="paletteOpen = true"
             @open-data-dir="openDataDir"
@@ -696,7 +695,7 @@ onUnmounted(() => {
             </div>
             <ManageView v-else-if="manage" @back="closeManage" @dead-cleanup="deadCleanup = true" @settings="modal = 'settings'" @open="(s) => void store.openSites([s])" @edit="openEdit" @add="openAdd" />
             <template v-else>
-              <Sidebar @manage="openManage" @cleanup="deadCleanup = true" />
+              <Sidebar @manage="openManage" />
               <main class="content">
                 <DataDirPanel
                   v-if="store.dataBlocked"

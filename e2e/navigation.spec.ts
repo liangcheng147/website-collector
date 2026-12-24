@@ -22,6 +22,10 @@ async function mockInvoke(page: Page) {
     ;(window as any).__TAURI_INTERNALS__ = {
       invoke: async (cmd: string, args: any) => {
         switch (cmd) {
+          case 'read_snapshot': {
+            const ipc = (window as unknown as { __TAURI_INTERNALS__: { invoke(cmd: string): Promise<unknown> } }).__TAURI_INTERNALS__
+            return { data: await ipc.invoke('load_data'), stamp: { path: 'fixture/websites.json', mtimeMs: 1, size: 1 } }
+          }
           case 'load_data':
             return { version: 1, categories, sites, recycleBin, tags: [...new Set(sites.flatMap((s: any) => s.tags))] }
           case 'get_data_stamp': return { path: 'fixture/websites.json', mtimeMs: 1, size: 1 }

@@ -195,7 +195,7 @@ describe('buildThemeOverrides', () => {
         expect(o.common?.primaryColorHover).toBe(mixHex(t.p, t.fg, 0.1))
         expect(o.Button?.colorHoverPrimary).toBe(mixHex(t.p, t.fg, 0.1))
         expect(o.Button?.colorFocusPrimary).toBe(mixHex(t.p, t.fg, 0.1))
-        expect(o.Input?.boxShadowFocus).toBe(`0 0 0 2px ${t.p}`)
+        expect(o.Input?.boxShadowFocus).toBe(`0 0 0 2px color-mix(in srgb, ${t.p} 12%, transparent)`)
         expect(o.Checkbox?.boxShadowFocus).toBe(`0 0 0 2px ${t.p}`)
       }
     }

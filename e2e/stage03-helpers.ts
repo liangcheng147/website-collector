@@ -70,6 +70,10 @@ export async function mockStage03(page: Page, opts: Stage03MockOptions = {}) {
       invoke: async (cmd: string, args: any) => {
         w.__calls.push(cmd)
         switch (cmd) {
+          case 'read_snapshot': {
+            const ipc = (window as unknown as { __TAURI_INTERNALS__: { invoke(cmd: string): Promise<unknown> } }).__TAURI_INTERNALS__
+            return { data: await ipc.invoke('load_data'), stamp: { path: 'fixture/websites.json', mtimeMs: 1, size: 1 } }
+          }
           case 'load_data':
             return { version: 1, categories, sites, recycleBin: [], tags: tagNames }
           case 'get_data_stamp': return { path: 'fixture/websites.json', mtimeMs: 1, size: 1 }

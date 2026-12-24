@@ -100,17 +100,20 @@ button {
 button:hover { background:var(--hover); }
 button:active:not(:disabled) { transform:scale(.97); }
 button:focus-visible { outline:none; box-shadow:var(--ring); }
-input, select, textarea {
+:where(input, select, textarea):where(:not(.n-input *, .n-base-selection *, .n-input-number *, .n-checkbox *, .n-radio *)) {
   font-family:var(--font); font-size:13px; border:1px solid var(--border-2);
   border-radius:var(--radius-control); padding:0 10px; height:34px;
   background:var(--panel); color:var(--text);
   transition:border-color .16s var(--ease), box-shadow .16s var(--ease);
 }
-input:focus, select:focus, textarea:focus,
-input:focus-visible, select:focus-visible, textarea:focus-visible {
-  outline:none; border-color:var(--primary); box-shadow:var(--ring);
+
+:where(input, select, textarea):not(.n-input *, .n-base-selection *, .n-input-number *, .n-checkbox *, .n-radio *):focus {
+  outline:none; border-color:var(--primary); box-shadow:0 0 0 2px color-mix(in srgb,var(--primary) 12%,transparent);
 }
-input[readonly] { background:var(--bg); color:var(--text-2); }
+.n-input .n-input__state-border, .n-base-selection .n-base-selection__state-border {
+  transition: border-color .12s, box-shadow .12s;
+}
+input[readonly]:where(:not(.n-input *, .n-base-selection *)) { background:var(--bg); color:var(--text-2); }
 
 .app {
   display:flex; flex-direction:column; height:100%; background:var(--bg);
@@ -178,7 +181,8 @@ html.win-maximized .app { border-radius:0; }
   border-right:1px solid color-mix(in srgb, var(--rail-text) 10%, transparent);
   display:flex; flex-direction:column; min-width:0; overflow:hidden;
 }
-.sidebar-head { display:flex; justify-content:flex-end; padding:6px 6px 0; flex:none; }
+.sidebar-top > .side-row:first-child { width:calc(100% - 30px); }
+.sidebar-head { position:absolute; right:6px; top:4px; display:flex; justify-content:flex-end; padding:6px 6px 0; flex:none; }
 .sidebar .side-fold-btn { width:28px; height:28px; padding:0; display:inline-flex; align-items:center; justify-content:center; }
 .sidebar .category-search {
   width:100%; height:30px; margin:4px 0 6px; padding:0 8px; font-size:12px;
@@ -675,5 +679,36 @@ html[data-theme="dark"] .tag-color-gray { --tag-fg: #c3ccd2; --tag-bg: #2a3034; 
 .history-row { display:flex; flex-wrap:wrap; gap:8px; color:var(--text-2); }
 .manage-table td.actions { overflow: visible; }
 .manage-table td.actions .icon { position: relative; z-index: 1; }
-.n-modal[role="dialog"] { max-height: 90vh; display: flex; flex-direction: column; }
-.n-modal[role="dialog"] .n-card__content { min-height: 0; overflow-y: auto; }
+
+/* Naive UI places role=dialog on a wrapper. Keep scrolling inside the card. */
+.n-card.n-modal {
+  display:flex; flex-direction:column; min-height:0;
+  max-height:calc(90vh / var(--overlay-scale, 1)); max-width:92%;
+  overflow:hidden;
+}
+.n-card.n-modal > .n-card-content { min-height:0; overflow:auto; overscroll-behavior:contain; }
+.n-card.n-modal > .n-card-header, .n-card.n-modal > .n-card__footer { flex:none; }
+.n-modal-container, .n-dialog-provider { zoom:var(--overlay-scale, 1); }
+.app { container: workspace / size; }
+@container workspace (max-height: 540px) {
+  .sidebar:not(.folded) { overflow-y:auto; }
+  .sidebar:not(.folded) .sidebar-top, .sidebar-foot { padding-block:4px; }
+  .sidebar .sidebar-scroll { min-height:122px; }
+  .sidebar-foot { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .sidebar-foot .side-row { font-size:12px; padding-inline:2px; gap:3px; }
+  .side-foot-actions { grid-column:1/-1; margin:0; }
+}
+@container workspace (max-width: 800px) {
+  .app .topbar { padding-inline:8px; gap:4px; }
+  .topbar .btn-label { display:none; }
+  .topbar .n-button { padding-inline:8px; }
+  .manage-toolbar, .manage-tabs { flex-wrap:wrap; }
+  .manage-toolbar .manage-search { min-width:120px; }
+}
+@container workspace (max-width: 560px) {
+  .topbar { flex-wrap:wrap; }
+  .topbar .search-wrap { flex-basis:calc(100% - 60px); }
+  .topbar .filter-btn { margin-right:auto; }
+  .topbar .settings-btn { margin-left:auto; }
+}
+.manage-table td.health-empty-cell .empty-state { background:transparent; border:0; padding-block:24px; }

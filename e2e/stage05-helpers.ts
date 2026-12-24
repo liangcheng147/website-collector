@@ -40,6 +40,10 @@ export async function mockStage05(page: Page) {
       invoke: async (cmd: string, args: any) => {
         w.__calls.push(cmd)
         switch (cmd) {
+          case 'read_snapshot': {
+            const ipc = (window as unknown as { __TAURI_INTERNALS__: { invoke(cmd: string): Promise<unknown> } }).__TAURI_INTERNALS__
+            return { data: await ipc.invoke('load_data'), stamp: { path: 'fixture/websites.json', mtimeMs: 1, size: 1 } }
+          }
           case 'load_data':
             return JSON.parse(localStorage.library ?? JSON.stringify(initial))
           case 'get_data_stamp': return { path: 'fixture/websites.json', mtimeMs: 1, size: 1 }
@@ -102,7 +106,7 @@ export async function bootStage05(page: Page) {
 }
 
 export async function openManageTab(page: Page, tab: 'duplicates' | 'health') {
-  await page.locator('[data-testid="btn-manage"]').click()
+  await page.locator('[data-testid="side-manage"]').click()
   await expect(page.locator('.manage')).toBeVisible()
   await page.locator(`[data-name="${tab}"]`).click()
 }

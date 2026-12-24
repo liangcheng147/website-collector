@@ -48,7 +48,8 @@ describe('AddEditModal', () => {
     fetchSiteTitleMock.mockReset().mockResolvedValue('Fetched Title')
     fetchFaviconMock.mockReset().mockResolvedValue({ faviconPath: 'C:/data/favicons/abc.png' })
     readFaviconMock.mockReset().mockResolvedValue('data:image/png;base64,AAAA')
-    saveDataMock.mockReset().mockResolvedValue({ ok: true })
+    useAppStore().libraryStamp = { path: 'fixture/websites.json', mtimeMs: 1, size: 1 }
+    saveDataMock.mockReset().mockResolvedValue({ ok: true, stamp: { path: 'fixture/websites.json', mtimeMs: 2, size: 2 } })
     setSettingsMock.mockReset().mockResolvedValue(undefined)
   })
 

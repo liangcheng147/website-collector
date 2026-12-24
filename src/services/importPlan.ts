@@ -1,5 +1,5 @@
 import type { AppData, Category, Site } from '../types'
-import { classifyUrlPair, urlKeys } from '../utils/url'
+import { urlKeys } from '../utils/url'
 
 export type ImportStrategy = 'skip' | 'smart' | 'incoming' | 'keep-both'
 export type ConflictKind = 'none' | 'exact' | 'suspect'
@@ -104,6 +104,14 @@ export function planCsvImport(
   let suspect = 0
   const now = new Date().toISOString()
 
+  const byExact = new Map<string, Site>()
+  const similar = new Set<string>()
+  function index(site: Site) {
+    const keys = urlKeys(site.url)
+    if (!byExact.has(keys.exact)) byExact.set(keys.exact, site)
+    similar.add(keys.suspect)
+  }
+  data.sites.forEach(index)
   for (const row of rows) {
     if (!selected.has(row.id)) {
       entries.push({ rowId: row.id, action: 'skip', conflict: 'none', reason: '未选择' })
@@ -114,8 +122,8 @@ export function planCsvImport(
       entries.push({ rowId: row.id, action: 'skip', conflict: 'none', reason: '无效网址' })
       continue
     }
-    const key = urlKeys(row.url).exact
-    const exact = data.sites.find(s => urlKeys(s.url).exact === key)
+    const key = urlKeys(row.url)
+    const exact = byExact.get(key.exact)
     if (exact) {
       if (strategy === 'skip') {
         skipped++
@@ -136,13 +144,14 @@ export function planCsvImport(
       entries.push({ rowId: row.id, action: 'update', conflict: 'exact', reason: strategy === 'smart' ? '智能补缺' : '采用导入记录' })
       continue
     }
-    const suspectSite = data.sites.find(s => classifyUrlPair(s.url, row.url) === 'suspect')
+    const suspectSite = similar.has(key.suspect)
     if (suspectSite && !confirmedSuspects.has(row.id)) {
       suspect++
       entries.push({ rowId: row.id, action: 'skip', conflict: 'suspect', reason: '疑似重复，需确认' })
       continue
     }
     data.sites.push(rowToSite(row, targetCategory ?? ensureCategoryPath(data, row.category, idGen), now, idGen))
+    index(data.sites[data.sites.length - 1])
     added++
     entries.push({ rowId: row.id, action: 'add', conflict: suspectSite ? 'suspect' : 'none', reason: suspectSite ? '已确认疑似重复' : '' })
   }

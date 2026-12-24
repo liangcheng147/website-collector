@@ -4,9 +4,10 @@ import { NAlert, NButton, NCheckbox, NGrid, NGi, NInput, NModal, NRadio, NRadioG
 import { useAppStore } from '../store/app'
 import { collectCategoryIds } from '../store/tree'
 import { planCsvImport, type ImportPlan, type ImportStrategy } from '../services/importPlan'
-import { classifyUrlPair, urlKeys } from '../utils/url'
+import { urlKeys } from '../utils/url'
 import { CANCEL_FOCUS_DIALOG } from '../utils/confirm'
 import * as api from '../api'
+import { sameLibraryStamp } from '../services/persistence'
 import type { AppData, DataStamp, Site } from '../types'
 
 const store = useAppStore()
@@ -88,13 +89,7 @@ const csvCounts = computed(() => ({
 const csvAllSelected = computed(() => csvFiltered.value.length > 0 && csvFiltered.value.every(r => csvSelected.value.has(r.id)))
 const csvSomeSelected = computed(() => csvSelected.value.size > 0 && !csvAllSelected.value)
 const csvSuspectIds = computed(() => {
-  const exact = new Set(store.data.sites.map(s => urlKeys(s.url).exact))
-  const out = new Set<string>()
-  for (const row of csvRows.value) {
-    if (!row.valid || exact.has(urlKeys(row.url).exact)) continue
-    if (store.data.sites.some(s => classifyUrlPair(s.url, row.url) === 'suspect')) out.add(row.id)
-  }
-  return out
+  return suspectIds(csvRows.value)
 })
 const csvMapping = computed(() => {
   if (!csvHeaders.value.length) return '未识别到表头，按“名称, 网址, 分类, 标签, 备注, 星标”默认列序'
@@ -140,32 +135,43 @@ const previewCounts = computed(() => ({
 const previewAllSelected = computed(() => previewFiltered.value.length > 0 && previewFiltered.value.every(r => previewSelected.value.has(r.id)))
 const previewSomeSelected = computed(() => previewSelected.value.size > 0 && !previewAllSelected.value)
 /** 疑似重复：与当前库同主机但协议/www/尾斜杠/跟踪参数不同，需人工确认。 */
-const previewSuspectIds = computed(() => {
+function suspectIds(rows: api.ImportRow[] | api.CsvRow[]) {
+  const exact = new Set<string>()
+  const similar = new Set<string>()
+  for (const site of store.data.sites) {
+    const key = urlKeys(site.url)
+    exact.add(key.exact)
+    similar.add(key.suspect)
+  }
   const ids = new Set<string>()
-  for (const row of previewRows.value) {
-    if (!row.valid || row.duplicate || row.conflict) continue
-    if (store.data.sites.some(site => classifyUrlPair(site.url, row.url) === 'suspect')) ids.add(row.id)
+  for (const row of rows) {
+    if (!row.valid) continue
+    const key = urlKeys(row.url)
+    if (!exact.has(key.exact) && similar.has(key.suspect)) ids.add(row.id)
+    similar.add(key.suspect)
+    exact.add(key.exact)
   }
   return ids
-})
+}
+const previewSuspectIds = computed(() => suspectIds(previewRows.value))
 /** 预览与写入共用同一份计划：按勾选、策略、目标分类与疑似确认重算。 */
 function buildImportPlan() {
-  if (!preview.value || replace.value) return null
+  if (!preview.value) return null
+  const base = replace.value
+    ? { version: store.data.version, categories: [], sites: [], tags: [], tagColors: {}, recycleBin: [], ignoredDuplicateKeys: [] }
+    : store.data
   return planCsvImport(
-    store.data,
+    base,
     preview.value.rows,
     previewSelected.value,
-    importStrategy.value,
-    importTargetCategory.value,
+    replace.value ? 'keep-both' : importStrategy.value,
+    replace.value ? null : importTargetCategory.value,
     () => store.id_gen(),
     importConfirmedSuspects.value,
   )
 }
 const previewAfterCount = computed(() => {
   if (!preview.value) return store.data.sites.length
-  if (replace.value) {
-    return previewRows.value.filter(r => previewSelected.value.has(r.id) && r.valid).length
-  }
   return buildImportPlan()?.data.sites.length ?? store.data.sites.length
 })
 const csvAfterCount = computed(() => csvRows.value.length ? buildCsvData().sites.length : store.data.sites.length)
@@ -219,8 +225,19 @@ function formatFromPath(path: string): 'json' | 'md' | 'html' | 'csv' | null {
 
 async function loadFile(path: string, format: 'json' | 'md' | 'html' | 'csv') {
   importStatus.value = { kind: 'idle', text: '' }
+  resetCsv()
+  preview.value = null
+  jsonPreview.value = null
+  jsonPath.value = ''
   revision.value = store.revision
-  previewStamp.value = await api.getDataStamp().catch(() => null)
+  previewStamp.value = await api.getDataStamp(path)
+  if (store.libraryStamp && !sameLibraryStamp(store.libraryStamp, previewStamp.value)) {
+    throw new Error('其他窗口已修改收藏，请重新加载后再导入')
+  }
+  if (format === 'json') {
+    await loadFullJson(path)
+    return
+  }
   if (format === 'csv') {
     const result = await api.previewCsvImport(path)
     csvRows.value = result.rows
@@ -231,7 +248,7 @@ async function loadFile(path: string, format: 'json' | 'md' | 'html' | 'csv') {
     preview.value = null
     return
   }
-  replace.value = format === 'json' || (format === 'md' && mode.value === 'overwrite')
+  replace.value = format === 'md' && mode.value === 'overwrite'
   overwriteConfirmed.value = false
   preview.value = await api.previewImport(path, format, replace.value)
   previewSelected.value = new Set(preview.value.rows
@@ -248,13 +265,21 @@ async function confirmStamp(): Promise<DataStamp | null> {
   const current = await api.getDataStamp().catch(() => null)
   const expected = previewStamp.value
   if (!current || !expected
-    || current.path !== expected.path
-    || current.mtimeMs !== expected.mtimeMs
-    || current.size !== expected.size) {
+    || !sameLibraryStamp(current, expected)
+    || (store.libraryStamp && !sameLibraryStamp(store.libraryStamp, expected))
+    || revision.value !== store.revision) {
     msg.value = '收藏已变化，请重新选择文件'
     return null
   }
-  return current
+  return expected
+}
+
+async function savePlan(data: AppData, stamp: DataStamp) {
+  const result = await api.saveData(data, stamp, true)
+  if (!result?.ok || !result.stamp) {
+    throw new Error(result?.reason === 'stale' ? '收藏已变化，请重新预览' : result?.reason || '未收到有效的保存回执，请重新加载')
+  }
+  store.replaceDataFromBackup(data, result.stamp)
 }
 
 async function pick(format: 'json' | 'md' | 'html' | 'csv') {
@@ -352,8 +377,7 @@ async function runCsvImport(plan: ReturnType<typeof planCsvImport>) {
   store.saving = true
   try {
     await api.createBackup()
-    await api.saveData(plan.data, stamp, true)
-    store.replaceDataFromBackup(plan.data)
+    await savePlan(plan.data, stamp)
     store.clearSelection()
     store.setView({ kind: 'all' })
     const suspectText = plan.suspect ? ` · 疑似跳过 ${plan.suspect}` : ''
@@ -370,12 +394,12 @@ async function runCsvImport(plan: ReturnType<typeof planCsvImport>) {
 async function runImport(planOverride?: ImportPlan) {
   const result = preview.value
   if (!result) return
-  const plan = replace.value ? null : (planOverride ?? buildImportPlan())
-  if (!replace.value && (!plan || plan.added + plan.updated + plan.keptBoth === 0)) {
+  const plan = planOverride ?? buildImportPlan()
+  if (!plan || plan.added + plan.updated + plan.keptBoth === 0) {
     msg.value = '没有可导入的站点'
     return
   }
-  const payload = plan ? plan.data : result.data
+  const payload = plan.data
   const stamp = await confirmStamp()
   if (!stamp) return
   importStatus.value = { kind: 'busy', text: '正在备份并写入…' }
@@ -386,13 +410,10 @@ async function runImport(planOverride?: ImportPlan) {
     const previous = new Set(store.data.sites.map(s => s.id))
     const now = new Date().toISOString()
     for (const site of payload.sites) if (!previous.has(site.id)) site.createdAt ??= now
-    await api.saveData(payload, stamp, true)
-    store.replaceDataFromBackup(payload)
+    await savePlan(payload, stamp)
     store.clearSelection()
     store.setView({ kind: 'all' })
-    const text = plan
-      ? `导入完成：新增 ${plan.added} · 合并 ${plan.updated} · 两者保留 ${plan.keptBoth} · 跳过 ${plan.skipped} · 无效 ${plan.invalid}${plan.suspect ? ` · 疑似跳过 ${plan.suspect}` : ''}`
-      : `导入完成：新增 ${result.added} · 合并 ${result.conflicts} · 跳过 ${result.duplicates} · 无效 ${result.invalid}`
+    const text = `导入完成：新增 ${plan.added} · 合并 ${plan.updated} · 两者保留 ${plan.keptBoth} · 跳过 ${plan.skipped} · 无效 ${plan.invalid}${plan.suspect ? ` · 疑似跳过 ${plan.suspect}` : ''}`
     importStatus.value = { kind: 'success', text }
     store.flash(text + '，当前共 ' + payload.sites.length + ' 条')
     emit('close')
@@ -413,13 +434,15 @@ async function applyImport() {
     return
   }
   if (replace.value) {
+    const plan = buildImportPlan()
+    if (!plan?.data.sites.length) { msg.value = '请至少选择一个有效站点'; return }
     dialog.warning({
       ...CANCEL_FOCUS_DIALOG,
       title: '确认覆盖导入',
       content: `将用导入文件替换当前 ${store.data.sites.length} 条站点和回收站中的 ${store.data.recycleBin.length} 条记录。保存前会自动备份。`,
       positiveText: '覆盖导入',
       negativeText: '取消',
-      onPositiveClick: () => { void runImport() },
+      onPositiveClick: () => { void runImport(plan) },
     })
     return
   }
@@ -442,6 +465,15 @@ async function applyImport() {
   await runImport(plan)
 }
 
+async function loadFullJson(path: string) {
+  jsonConfirmed.value = false
+  const result = await api.previewImport(path, 'json', true)
+  jsonPath.value = path
+  jsonPreview.value = result
+  const { sites, categories, recycleBin } = result.data
+  jsonStatus.value = { kind: 'success', text: '预览：' + sites.length + ' 条站点 · ' + categories.length + ' 个分类 · 回收站 ' + recycleBin.length + ' 条' }
+}
+
 async function pickFullJson() {
   if (!canUseDisk() || busy.value) return
   busy.value = true
@@ -451,14 +483,7 @@ async function pickFullJson() {
     const { open } = await import('@tauri-apps/plugin-dialog')
     const path = await open({ filters: [{ name: 'JSON 备份', extensions: ['json'] }] })
     if (!path || !canUseDisk()) return
-    jsonPath.value = String(path)
-    jsonConfirmed.value = false
-    previewStamp.value = await api.getDataStamp().catch(() => null)
-    jsonPreview.value = await api.previewImport(jsonPath.value, 'json', true)
-    jsonStatus.value = {
-      kind: 'success',
-      text: `预览：${jsonPreview.value.data.sites.length} 条站点 · ${jsonPreview.value.data.categories.length} 个分类 · 回收站 ${jsonPreview.value.data.recycleBin.length} 条`,
-    }
+    await loadFile(String(path), 'json')
   } catch (e) {
     jsonPreview.value = null
     jsonStatus.value = { kind: 'error', text: 'JSON 预览失败：' + e }
@@ -478,8 +503,8 @@ async function runRestoreFullJson() {
   try {
     const stamp = await confirmStamp()
     if (!stamp) return
-    const restored = await api.importJsonFromFile(jsonPath.value, stamp)
-    store.replaceDataFromBackup(restored)
+    const { data: restored, stamp: committed } = await api.importJsonFromFile(jsonPath.value, stamp)
+    store.replaceDataFromBackup(restored, committed)
     store.clearSelection()
     store.setView({ kind: 'all' })
     jsonStatus.value = { kind: 'success', text: `整库恢复完成：${restored.sites.length} 条站点` }

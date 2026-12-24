@@ -149,6 +149,7 @@ export const checkerActions = actionsFor({
       (scope === 'stale' || !this.settings.staleOnly || scope === 'selected' || !s.lastCheck || Date.parse(s.lastCheck) < cutoff))
     if (!sites.length) { if (!scheduled) this.flash('当前范围没有可检测的站点'); return }
     const library = this.data
+    this.lastCheckIds = sites.map(site => site.id)
     this.checkingConnection = true
     try { this.connectivityError = !(await api.checkConnectivity()) }
     catch { this.connectivityError = true }

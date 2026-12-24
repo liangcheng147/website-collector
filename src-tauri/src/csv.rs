@@ -181,6 +181,7 @@ pub fn parse_csv_with_headers(text: &str, existing: &AppData) -> (Vec<String>, V
     (display_headers, rows)
 }
 
+#[cfg(test)]
 pub fn parse_csv(text: &str, existing: &AppData) -> Vec<CsvRow> {
     parse_csv_with_headers(text, existing).1
 }

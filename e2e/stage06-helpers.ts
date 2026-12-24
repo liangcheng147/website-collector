@@ -22,10 +22,14 @@ export async function mockStage06(page: Page) {
       invoke: async (cmd: string, args: any) => {
         w.__calls.push(cmd)
         switch (cmd) {
+          case 'read_snapshot': {
+            const ipc = (window as unknown as { __TAURI_INTERNALS__: { invoke(cmd: string): Promise<unknown> } }).__TAURI_INTERNALS__
+            return { data: await ipc.invoke('load_data'), stamp: { path: 'fixture/websites.json', mtimeMs: 1, size: 1 } }
+          }
           case 'load_data': return JSON.parse(localStorage.library ?? JSON.stringify(initial))
           case 'get_data_stamp': return { path: 'fixture/websites.json', mtimeMs: 1, size: 1 }
           case 'save_data_checked': localStorage.library = JSON.stringify(args.data); return { ok: true, stamp: { path: 'fixture/websites.json', mtimeMs: 2, size: 2 } }
-          case 'save_data': localStorage.library = JSON.stringify(args.data); return { ok: true }
+          case 'save_data': localStorage.library = JSON.stringify(args.data); return { ok: true, stamp: { path: 'fixture/websites.json', mtimeMs: 2, size: 2 } }
           case 'create_backup': return { path: 'backup.json', fileName: 'backup.json', size: 1, createdAt: 1 }
           case 'preview_csv_import': return {
             rows: [
