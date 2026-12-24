@@ -258,7 +258,7 @@ git status --short
 |01A|标签原地展开与截图回归|已完成|Sidebar 22 项、全量 664 项单测通过；e2e 178 项通过（含 4 种缩放矩阵与长侧栏 24 标签）。截图 output/ui-simplify/01A-{before,expanded,collapsed}.png。下一步 01B|
 |01B|统一标签筛选、选择和检测范围|已完成|Sidebar/SiteTable/ManageTags 单测 213 项、全量 667 项通过；e2e 184 项通过（新增 tag-filter 6 项）。截图 output/ui-simplify/。下一步 02|
 |02|访问记录分组、窄栏与滚动|已完成|Sidebar 26 项、全量 670 项单测通过；e2e stage03-workspace 11 项、sidebar-resize 2 项通过（900×600 与 1200×800）。下一步 03A|
-|03A|管理页直达设置|待执行|保留四个业务页签|
+|03A|管理页直达设置|已完成|ManageView 9 项、SettingsModal/App 73 项单测通过；e2e stage04-manage 11 项通过（含标签/重复链接/链接健康页 Esc 返回）。下一步 03B|
 |03B|统一列表设置|待执行|核对所有旧入口|
 |04A|备份管理入口|待执行|保留预览与恢复能力|
 |04B|锁定与恢复保护|待执行|临时目录测试|

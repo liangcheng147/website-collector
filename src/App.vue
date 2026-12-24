@@ -106,7 +106,13 @@ const pickIds = ref<string[]>([])
 const tagIds = ref<string[]>([])
 const deadCleanup = ref(false)
 const manage = ref(false)
+const manageViewRef = ref<{ focusSettings: () => void } | null>(null)
 const homeScrollTop = ref(0)
+function closeSettings() {
+  modal.value = ''
+  // 设置关闭后回到刚才的管理页，焦点还给齿轮
+  void nextTick(() => manageViewRef.value?.focusSettings())
+}
 function openManage() {
   const el = document.querySelector<HTMLElement>('.content')
   homeScrollTop.value = el?.scrollTop ?? 0
@@ -693,7 +699,7 @@ onUnmounted(() => {
                 <button data-testid="btn-restore-backup" @click="modal = 'settings'">从设置恢复备份</button>
               </div>
             </div>
-            <ManageView v-else-if="manage" @back="closeManage" @dead-cleanup="deadCleanup = true" @settings="modal = 'settings'" @open="(s) => void store.openSites([s])" @edit="openEdit" @add="openAdd" />
+            <ManageView v-else-if="manage" ref="manageViewRef" @back="closeManage" @dead-cleanup="deadCleanup = true" @settings="modal = 'settings'" @open="(s) => void store.openSites([s])" @edit="openEdit" @add="openAdd" />
             <template v-else>
               <Sidebar @manage="openManage" />
               <main class="content">
@@ -739,7 +745,7 @@ onUnmounted(() => {
             @edit-existing="openEdit"
           />
           <ImportExportModal v-if="modal === 'import'" :initial-tab="importExportTab" @close="modal = ''" />
-          <SettingsModal v-if="modal === 'settings'" @close="modal = ''" />
+          <SettingsModal v-if="modal === 'settings'" @close="closeSettings" />
           <PickCategoryModal v-if="pickIds.length" :site-ids="pickIds" @close="pickIds = []" />
           <AddTagsModal v-if="tagIds.length" :site-ids="tagIds" @close="tagIds = []" />
           <DeadCleanupModal v-if="deadCleanup" @close="deadCleanup = false" />

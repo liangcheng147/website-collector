@@ -18,7 +18,8 @@ test('管理页隐藏主页工具栏和侧栏，显示全宽分类表', async ({
   await expect(page.locator('[data-category-id]')).toHaveCount(5)
   await expect(page.locator('[data-category-id="c1"]')).toContainText('开发')
   await expect(page.locator('[data-name="duplicates"] .tab-count')).toHaveCount(0)
-  await expect(page.locator('[data-name="settings"] .tab-count')).toHaveCount(0)
+  await expect(page.locator('[data-name="settings"]')).toHaveCount(0)
+  await expect(page.locator('[data-testid="manage-settings-open"]')).toHaveAttribute('title', '设置')
   await screenshotStage04(page, 'manage-categories')
 })
 
@@ -184,7 +185,7 @@ test('管理页记住模块、Ctrl+F、Esc 返回并恢复主页滚动', async (
   expect(top).toBeGreaterThan(100)
 })
 
-test('链接健康与设置页签可用', async ({ page }) => {
+test('链接健康页可用，齿轮直达全局设置并回到原页', async ({ page }) => {
   await page.setViewportSize({ width: 1200, height: 800 })
   await bootStage04(page)
   await openManage(page)
@@ -192,8 +193,47 @@ test('链接健康与设置页签可用', async ({ page }) => {
   await expect(page.locator('[data-testid="health-table"]')).toBeVisible()
   await expect(page.locator('[data-testid="health-table"] tbody tr[data-site-id]')).not.toHaveCount(0)
   await screenshotStage04(page, 'manage-health')
-  await page.locator('[data-name="settings"]').click()
-  await page.locator('[data-testid="settings-open"]').click()
-  await expect(page.locator('.n-modal')).toBeVisible()
+
+  await page.locator('[data-testid="manage-settings-open"]').click()
+  await expect(page.locator('[data-testid="modal-settings"]')).toBeVisible()
   await screenshotStage04(page, 'manage-settings')
+  await page.keyboard.press('Escape')
+  await expect(page.locator('[data-testid="modal-settings"]')).toHaveCount(0)
+  // 设置关闭后仍在链接健康页，结果保留，焦点回到齿轮
+  await expect(page.locator('[data-name="health"]')).toHaveAttribute('aria-selected', 'true')
+  await expect(page.locator('[data-testid="health-table"]')).toBeVisible()
+  await expect(page.locator('[data-testid="manage-settings-open"]')).toBeFocused()
+})
+
+test('标签/重复链接/链接健康页打开设置再 Esc 后保持页签、搜索与结果', async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 600 })
+  await bootStage04(page)
+  await openManage(page)
+
+  // 标签页：搜索 框架 → 设置 → Esc → 结果保留
+  await page.locator('[data-name="tags"]').click()
+  const tagSearch = page.locator('[data-testid="manage-search"] input')
+  await tagSearch.fill('框架')
+  await expect(page.locator('[data-tag-name]')).toHaveCount(1)
+  await page.locator('[data-testid="manage-settings-open"]').click()
+  await expect(page.locator('[data-testid="modal-settings"]')).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(page.locator('[data-tag-name="框架"]')).toBeVisible()
+  await expect(tagSearch).toHaveValue('框架')
+  await expect(page.locator('[data-testid="manage-settings-open"]')).toBeFocused()
+
+  // 重复链接页
+  await page.locator('[data-name="duplicates"]').click()
+  await expect(page.locator('[data-name="duplicates"]')).toHaveAttribute('aria-selected', 'true')
+  await page.locator('[data-testid="manage-settings-open"]').click()
+  await page.keyboard.press('Escape')
+  await expect(page.locator('[data-name="duplicates"]')).toHaveAttribute('aria-selected', 'true')
+
+  // 链接健康页
+  await page.locator('[data-name="health"]').click()
+  await expect(page.locator('[data-testid="health-table"]')).toBeVisible()
+  await page.locator('[data-testid="manage-settings-open"]').click()
+  await page.keyboard.press('Escape')
+  await expect(page.locator('[data-name="health"]')).toHaveAttribute('aria-selected', 'true')
+  await expect(page.locator('[data-testid="health-table"]')).toBeVisible()
 })
