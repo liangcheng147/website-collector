@@ -685,10 +685,10 @@ describe('ImportExportModal', () => {
   it('导入进行中重复点击只写一次', async () => {
     const store = useAppStore()
     const api = await import('../api')
-    let releaseStamp: (value: unknown) => void = () => {}
+    let releaseStamp: (value: import('../types').DataStamp) => void = () => {}
     vi.mocked(api.getDataStamp)
       .mockResolvedValueOnce({ path: 'fixture/websites.json', mtimeMs: 1, size: 1 })
-      .mockReturnValueOnce(new Promise(resolve => { releaseStamp = resolve }))
+      .mockReturnValueOnce(new Promise<import('../types').DataStamp>(resolve => { releaseStamp = resolve }))
     await mountModal()
     let release: (value: unknown) => void = () => {}
     saveDataMock.mockReturnValue(new Promise(resolve => { release = resolve }))
