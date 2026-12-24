@@ -277,7 +277,7 @@ test('侧栏展开折叠后管理入口与设置导航完整可用', async ({ pa
   await expect(page.getByTestId('btn-apply-appearance')).toBeInViewport({ ratio: 1 })
   await expect(page.getByTestId('btn-cancel-appearance')).toBeInViewport({ ratio: 1 })
   const themeNames = await settings.locator('.theme-card-name').allTextContents()
-  expect(themeNames).toHaveLength(4)
+  expect(themeNames).toHaveLength(8)
   for (const name of themeNames) expect(name.trim().length).toBeGreaterThan(0)
   await expect(settings.locator('.theme-check')).toHaveCount(1)
   for (const card of await settings.locator('[data-testid^="theme-card-"]').all()) {
@@ -285,7 +285,7 @@ test('侧栏展开折叠后管理入口与设置导航完整可用', async ({ pa
   }
   // 切换显示模式后主题名与色块仍完整
   await page.getByTestId('appearance-mode-dark').click()
-  await expect(settings.locator('.theme-card-name')).toHaveCount(4)
+  await expect(settings.locator('.theme-card-name')).toHaveCount(8)
   for (const card of await settings.locator('[data-testid^="theme-card-"]').all()) {
     expect(await card.locator('.theme-swatches i').count()).toBeGreaterThanOrEqual(2)
   }
@@ -334,7 +334,7 @@ test('健康页无异常时提示居中，首列无小虚线框', async ({ page 
   await shot(page, 'health-empty-1200x800')
 })
 
-for (const palette of ['graphite', 'harbor', 'paper', 'iris']) {
+for (const palette of ['graphite', 'harbor', 'paper', 'iris', 'ink', 'steel', 'moss', 'blueprint']) {
   for (const theme of ['light', 'dark'] as const) {
     test(`${palette}/${theme} 主界面与设置导航无裁剪`, async ({ page }) => {
       await mock(page, { sites: 5, palette, theme })

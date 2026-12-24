@@ -117,6 +117,23 @@ const THEMES: Record<ThemeId, { radius: number; chip: number; tokens: TokenMap }
   },
 }
 
+const MARK_RADIUS: Record<ThemeId, string> = {
+  graphite: '7px', harbor: '6px', paper: '5px', iris: '8px',
+  ink: '0px', steel: '0px', moss: '4px', blueprint: '2px',
+}
+
+const TITLEBAR_TOKEN: Record<ThemeId, 'side' | 'rail' | 'bg'> = {
+  graphite: 'side', harbor: 'rail', paper: 'side', iris: 'side',
+  ink: 'bg', steel: 'rail', moss: 'bg', blueprint: 'side',
+}
+
+const CHIP_RADIUS: Record<ThemeId, string> = {
+  graphite: '4px', harbor: '4px', paper: '3px', iris: '16px',
+  ink: '0px', steel: '0px', moss: '3px', blueprint: '2px',
+}
+
+const NEW_THEME_IDS: readonly ThemeId[] = ['ink', 'steel', 'moss', 'blueprint']
+
 const STATUS = {
   light: { ok: '#18805c', restricted: '#45629e', error: '#935c06', dead: '#b8313b', star: '#da9417' },
   dark: { ok: '#60c599', restricted: '#97baf9', error: '#efb748', dead: '#ff8585', star: '#efb748' },
@@ -315,7 +332,7 @@ async function closeRowMenu(page: Page) {
 }
 
 test.describe('Stage 01 themes', () => {
-  test('defaults are graphite + system + 100%, with 2×2 theme cards and mode controls', async ({ page }) => {
+  test('defaults are graphite + system + 100%, with 8 theme cards in 2 columns and mode controls', async ({ page }) => {
     await boot(page)
     await expect(page.locator('html')).toHaveAttribute('data-palette', 'graphite')
     await expect(page.locator('html')).toHaveAttribute('data-theme', 'light')
@@ -332,13 +349,17 @@ test.describe('Stage 01 themes', () => {
     const grid = pane.locator('.theme-grid')
     await expect(grid).toHaveCSS('grid-template-columns', /^\d+(\.\d+)?px \d+(\.\d+)?px$/)
     const cards = pane.locator('.theme-card')
-    await expect(cards).toHaveCount(4)
-    for (const id of ['graphite', 'harbor', 'paper', 'iris'] as ThemeId[]) {
+    await expect(cards).toHaveCount(8)
+    const names: Record<ThemeId, string> = {
+      graphite: '石墨青', harbor: '深港蓝', paper: '松墨纸', iris: '暮紫',
+      ink: '铅印', steel: '钢构', moss: '苔墨', blueprint: '蓝晒',
+    }
+    for (const id of ['graphite', 'harbor', 'paper', 'iris', 'ink', 'steel', 'moss', 'blueprint'] as ThemeId[]) {
       const card = page.locator(`[data-testid="theme-card-${id}"]`)
       await expect(card).toHaveAttribute('role', 'radio')
       await expect(card.locator('.theme-sketch.sketch i')).toHaveCount(4)
       await expect(card.locator('.theme-swatches i')).toHaveCount(5)
-      await expect(card).toContainText({ graphite: '石墨青', harbor: '深港蓝', paper: '松墨纸', iris: '暮紫' }[id])
+      await expect(card).toContainText(names[id])
       const box = await card.boundingBox()
       expect(box?.height).toBeGreaterThanOrEqual(76)
       expect(box?.height).toBeLessThanOrEqual(80)
@@ -351,11 +372,11 @@ test.describe('Stage 01 themes', () => {
     await expect(page.locator('[data-testid="appearance-mode-dark"]')).toHaveAttribute('role', 'radio')
   })
 
-  test('4 themes × light/dark render home, context menu, modals and manage page', async ({ page }) => {
-    test.setTimeout(180_000)
+  test('8 themes × light/dark render home, context menu, modals and manage page', async ({ page }) => {
+    test.setTimeout(360_000)
     await boot(page)
 
-    for (const palette of ['graphite', 'harbor', 'paper', 'iris'] as ThemeId[]) {
+    for (const palette of ['graphite', 'harbor', 'paper', 'iris', 'ink', 'steel', 'moss', 'blueprint'] as ThemeId[]) {
       for (const mode of ['light', 'dark'] as Mode[]) {
         const spec = THEMES[palette]
         const t = spec.tokens[mode]
@@ -378,6 +399,8 @@ test.describe('Stage 01 themes', () => {
             vars: {
               bg: cssVar('--bg'), side: cssVar('--side'), fg: cssVar('--fg'), p: cssVar('--p'),
               soft: cssVar('--soft'), rail: cssVar('--rail'), tag: cssVar('--tag'), tagInk: cssVar('--tag-ink'),
+              line: cssVar('--line'), railText: cssVar('--rail-text'), railMuted: cssVar('--rail-muted'),
+              railActive: cssVar('--rail-active'), railInk: cssVar('--rail-ink'), on: cssVar('--on'),
               statusOk: cssVar('--status-ok'),
               radiusControl: cssVar('--radius-control'), radiusOverlay: cssVar('--radius-overlay'), radiusChip: cssVar('--radius-chip'),
             },
@@ -417,18 +440,26 @@ test.describe('Stage 01 themes', () => {
         expect(root.vars.rail, label).toBe(t.rail)
         expect(root.vars.tag, label).toBe(t.tag)
         expect(root.vars.tagInk, label).toBe(t.tagInk)
+        if (NEW_THEME_IDS.includes(palette)) {
+          expect(root.vars.line, label).toBe(t.line)
+          expect(root.vars.railText, label).toBe(t.railText)
+          expect(root.vars.railMuted, label).toBe(t.railMuted)
+          expect(root.vars.railActive, label).toBe(t.railActive)
+          expect(root.vars.railInk, label).toBe(t.railInk)
+          expect(root.vars.on, label).toBe(t.on)
+        }
         expect(root.vars.statusOk, label).toBe(STATUS[mode].ok)
         expect(root.vars.radiusControl, label).toBe(`${spec.radius}px`)
         expect(root.vars.radiusOverlay, label).toBe(`${spec.radius + 4}px`)
         expect(root.vars.radiusChip, label).toBe(`${spec.chip}px`)
         expect(root.sidebarBg, label).toBe(hexToRgb(t.rail))
-        expect(root.titlebarBg, label).toBe(hexToRgb(palette === 'harbor' ? t.rail : t.side))
+        expect(root.titlebarBg, label).toBe(hexToRgb(t[TITLEBAR_TOKEN[palette]]))
         expect(root.contentBg, label).toBe(hexToRgb(t.bg))
         expect(root.bodySize, label).toBe('13px')
         expect(root.bodyFont, label).toContain('Microsoft YaHei UI')
         expect(root.nameSize, label).toBe('14px')
-        expect(root.nameWeight, label).toBe('500')
-        expect(root.markRadius, label).toBe(palette === 'iris' ? '8px' : `${spec.radius + 1}px`)
+        expect(root.nameWeight, label).toBe(palette === 'ink' ? '700' : '500')
+        expect(root.markRadius, label).toBe(MARK_RADIUS[palette])
 
         // 主题特有视觉
         if (palette === 'graphite') {
@@ -448,17 +479,13 @@ test.describe('Stage 01 themes', () => {
           expect(root.chipShadow, label).toContain('inset')
         }
         if (palette === 'iris') {
-          expect(root.chipRadius, label).toBe('16px')
           expect(root.addRadius, label).toBe('20px')
           expect(root.addPadding, label).toBe('15px')
           expect(root.searchRadius, label).toBe('20px')
           expect(root.firstOddTdBorder, label).toBe('rgba(0, 0, 0, 0)')
-        }
-        if (palette === 'graphite' || palette === 'harbor' || palette === 'paper') {
-          expect(root.chipRadius, label).toBe(`${spec.chip}px`)
-        } else {
           expect(root.sidebarActive?.boxShadow, label).not.toBe('none')
         }
+        expect(root.chipRadius, label).toBe(CHIP_RADIUS[palette])
 
         // 选中行：soft 底 + fg 字 + 3px p 左沿
         const row = page.locator('.site-table tbody tr:not([aria-hidden="true"])').first()
@@ -547,7 +574,7 @@ test.describe('Stage 01 themes', () => {
         await page.keyboard.press('Escape')
         await expect(addModal).toBeHidden()
 
-        // 管理页：无残留旧样式，四主题颜色一致
+        // 管理页：无残留旧样式，八主题颜色一致
         await page.click('[data-testid="side-manage"]')
         const manage = page.locator('.manage')
         await expect(manage).toBeVisible()

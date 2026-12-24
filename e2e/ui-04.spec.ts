@@ -179,18 +179,19 @@ test('短页不拉伸卡片、标题与说明字号符合规范', async ({ page 
   expect(Math.abs(heightAfter - heightBefore)).toBeLessThanOrEqual(1)
 })
 
-test('主题页四卡 2×2、名称与勾选完整、三种模式可操作', async ({ page }) => {
+test('主题页八卡 2 列、名称与勾选完整、三种模式可操作', async ({ page }) => {
   await mock(page)
   await page.setViewportSize({ width: 1200, height: 800 })
   await openSettings(page)
   await page.click('[data-testid="settings-tab-theme"]')
 
   const cards = page.locator('.theme-card')
-  await expect(cards).toHaveCount(4)
+  await expect(cards).toHaveCount(8)
   const grid = await page.locator('.theme-grid').evaluate(el => getComputedStyle(el).gridTemplateColumns)
   expect(grid.split(' ').length).toBe(2)
 
-  for (const id of ['graphite', 'harbor', 'paper', 'iris']) {
+  const themeIds = ['graphite', 'harbor', 'paper', 'iris', 'ink', 'steel', 'moss', 'blueprint']
+  for (const id of themeIds) {
     const card = page.locator(`[data-testid="theme-card-${id}"]`)
     await expect(card.locator('.theme-card-name')).toBeVisible()
     const clipped = await card.locator('.theme-card-name').evaluate(el => el.scrollWidth > el.clientWidth + 1)
@@ -199,6 +200,24 @@ test('主题页四卡 2×2、名称与勾选完整、三种模式可操作', asy
   // 当前选中卡有勾选图标
   await expect(page.locator('.theme-card.active .theme-check')).toHaveCount(1)
   await expect(page.locator('[data-testid="theme-caption"]')).not.toHaveText('')
+
+  // 8 卡下仍可操作末卡，且底栏的应用/取消始终留在视口内
+  const content = page.locator('[data-testid="settings-content"]')
+  const lastCard = page.locator('[data-testid="theme-card-blueprint"]')
+  await lastCard.click()
+  await expect(lastCard).toHaveAttribute('aria-checked', 'true')
+  await expect(lastCard.locator('.theme-check')).toHaveCount(1)
+  await content.evaluate(el => { el.scrollTop = el.scrollHeight })
+  await expect(lastCard.locator('.theme-card-name')).toBeVisible()
+  await expect(lastCard.locator('.theme-card-name')).toBeInViewport({ ratio: 1 })
+  const lastClipped = await lastCard.locator('.theme-card-name').evaluate(el => el.scrollWidth > el.clientWidth + 1)
+  expect(lastClipped).toBe(false)
+  const apply = page.locator('[data-testid="btn-apply-appearance"]')
+  const cancel = page.locator('[data-testid="btn-cancel-appearance"]')
+  await expect(apply).toBeInViewport({ ratio: 1 })
+  await expect(cancel).toBeInViewport({ ratio: 1 })
+  await expect(apply).toBeEnabled()
+  await expect(cancel).toBeEnabled()
 
   // 三种模式可切换并更新 aria-checked
   for (const mode of ['light', 'dark', 'system']) {
