@@ -442,7 +442,22 @@ fn copy_tree(src: &Path, dst: &Path, added: &mut AddedFiles) -> Result<(), Strin
     Ok(())
 }
 
-fn restore_json(dst: &Path, before: &Option<Vec<u8>>, errors: &mut Vec<String>) {
+/// 回退本次写入：仅当目标仍是本次写入的内容时才恢复；外部已修改则保留并报告具体路径。
+/// 原内容写不回时留下可辨认的恢复副本，避免把用户数据变成无法追溯的失败。
+fn restore_json(dst: &Path, before: &Option<Vec<u8>>, written: Option<&[u8]>, errors: &mut Vec<String>) {
+    let current = match original_bytes(dst) {
+        Ok(current) => current,
+        Err(e) => {
+            errors.push(e);
+            return;
+        }
+    };
+    if let (Some(expected), Some(now)) = (written, current.as_deref()) {
+        if now != expected {
+            errors.push(format!("{} 已在本次写入后被其他窗口修改，已保留", dst.display()));
+            return;
+        }
+    }
     let result = match before {
         Some(bytes) => replace_json(dst, bytes),
         None => match fs::remove_file(dst) {
@@ -450,7 +465,60 @@ fn restore_json(dst: &Path, before: &Option<Vec<u8>>, errors: &mut Vec<String>) 
             _ => Ok(()),
         },
     };
-    if let Err(e) = result { errors.push(e); }
+    if let Err(e) = result {
+        let Some(bytes) = before else {
+            errors.push(e);
+            return;
+        };
+        let recovery = recovery_path(dst);
+        match fs::write(&recovery, bytes) {
+            Ok(()) => errors.push(format!(
+                "{} 恢复失败（{e}），原内容已保留在 {}",
+                dst.display(),
+                recovery.display()
+            )),
+            Err(write_err) => {
+                errors.push(format!("{}：{e}；恢复副本写入失败：{write_err}", dst.display()))
+            }
+        }
+    }
+}
+
+/// 恢复副本路径：与目标同目录，文件名带 `.restore-<pid>-<seq>`，便于用户辨认。
+fn recovery_path(dst: &Path) -> PathBuf {
+    let seq = STAGE_SEQ.fetch_add(1, Ordering::Relaxed);
+    let stem = dst.file_stem().and_then(|s| s.to_str()).unwrap_or("restore");
+    let ext = dst.extension().and_then(|e| e.to_str()).unwrap_or("json");
+    dst.with_file_name(format!("{stem}.restore-{}-{seq}.{ext}", std::process::id()))
+}
+
+/// 还原活动目录偏好；失败时留下可辨认的恢复副本，并把失败返回给调用方。
+fn restore_preference(
+    app_data_dir: &Path,
+    previous: &Option<(crate::config::DataMode, Option<PathBuf>)>,
+) -> Result<(), String> {
+    let result = match previous {
+        Some((mode, dir)) => crate::config::write_data_preference(app_data_dir, *mode, dir.as_deref()),
+        None => crate::config::clear_data_override(app_data_dir),
+    };
+    if let Err(e) = result {
+        let recovery = recovery_path(&crate::config::preference_file_path(app_data_dir));
+        let text = serde_json::to_string(&serde_json::json!({
+            "mode": previous.as_ref().map(|(mode, _)| *mode),
+            "dir": previous
+                .as_ref()
+                .and_then(|(_, dir)| dir.as_ref())
+                .map(|p| p.to_string_lossy().to_string()),
+        }))
+        .ok();
+        if let Some(text) = text {
+            if fs::write(&recovery, text).is_ok() {
+                return Err(format!("{e}；原偏好已保留在 {}", recovery.display()));
+            }
+        }
+        return Err(e);
+    }
+    Ok(())
 }
 
 fn report_rollback(reason: String, errors: Vec<String>) -> String {
@@ -568,6 +636,18 @@ fn verify_library(
     Ok(())
 }
 
+/// 独占创建目标目录：并发窗口已创建时明确报错，绝不复用或覆盖。
+fn create_target_dir_exclusive(target_dir: &Path) -> Result<(), String> {
+    match fs::create_dir(target_dir) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Err(format!(
+            "目标目录 {} 已被其他窗口创建，已中止迁移",
+            target_dir.display()
+        )),
+        Err(e) => Err(format!("无法创建目标目录：{e}")),
+    }
+}
+
 /// 执行迁移：备份源库 → 暂存目录 → 校验 → 切换活动目录。
 /// 任何失败都保留源目录数据，活动目录不变。
 pub fn execute_migration(
@@ -662,6 +742,25 @@ pub fn execute_migration(
         return Err(e);
     }
 
+    #[cfg(test)]
+    tests::test_hooks::run(&target_dir);
+
+    // 6.5 正式替换前复查：预检后目标被其他窗口修改时中止，避免覆盖新数据
+    if target_library.exists() {
+        let now = original_bytes(&target_library)?;
+        if now != target_library_backup {
+            let _ = remove_dir_if_exists(&stage);
+            return Err("目标收藏库在迁移期间已被其他窗口修改，已中止".to_string());
+        }
+    }
+    if migrate_settings {
+        let now = original_bytes(&target_settings).map_err(|e| format!("目标设置读取失败：{e}"))?;
+        if now != settings_backup {
+            let _ = remove_dir_if_exists(&stage);
+            return Err("目标设置在迁移期间已被其他窗口修改，已中止".to_string());
+        }
+    }
+
     // 7. 目标已有库时先快照，再替换；失败回滚目标库与偏好
     if target_library.exists() {
         if let Err(e) = crate::data::create_snapshot_in(&target_dir, app_data_dir) {
@@ -669,33 +768,30 @@ pub fn execute_migration(
             return Err(format!("目标备份失败，已中止：{e}"));
         }
     }
-    let restore_preference = || {
-        match &previous_preference {
-            Some((mode, dir)) => {
-                let _ = crate::config::write_data_preference(app_data_dir, *mode, dir.as_deref());
-            }
-            None => {
-                let _ = crate::config::clear_data_override(app_data_dir);
-            }
-        }
-    };
+    let preference_changed = std::cell::Cell::new(false);
     let mut replaced = false;
     let mut settings_replaced = false;
     let mut created_dir = false;
+    let mut written_library: Option<Vec<u8>> = None;
+    let mut written_settings: Option<Vec<u8>> = None;
     let mut added = Vec::new();
     let replace_result = (|| -> Result<(), String> {
         if !target_exists {
-            fs::create_dir(&target_dir).map_err(|e| format!("无法独占创建目标目录：{e}"))?;
+            create_target_dir_exclusive(&target_dir)?;
             created_dir = true;
         }
         {
             // 合并结果必须落盘：始终替换目标库文件
             let from = stage.join("websites.json");
-            replace_json(&target_library, &fs::read(&from).map_err(|e| e.to_string())?)?;
+            let bytes = fs::read(&from).map_err(|e| e.to_string())?;
+            replace_json(&target_library, &bytes)?;
+            written_library = Some(bytes);
             replaced = true;
             let settings_from = stage.join("settings.json");
             if migrate_settings {
-                replace_json(&target_settings, &fs::read(&settings_from).map_err(|e| e.to_string())?)?;
+                let bytes = fs::read(&settings_from).map_err(|e| e.to_string())?;
+                replace_json(&target_settings, &bytes)?;
+                written_settings = Some(bytes);
                 settings_replaced = true;
             }
             for name in ["favicons", crate::data::BACKUP_DIR_NAME] {
@@ -709,8 +805,12 @@ pub fn execute_migration(
     })();
     let rollback = |reason| {
         let mut errors = Vec::new();
-        if replaced { restore_json(&target_library, &target_library_backup, &mut errors); }
-        if settings_replaced { restore_json(&target_settings, &settings_backup, &mut errors); }
+        if replaced {
+            restore_json(&target_library, &target_library_backup, written_library.as_deref(), &mut errors);
+        }
+        if settings_replaced {
+            restore_json(&target_settings, &settings_backup, written_settings.as_deref(), &mut errors);
+        }
         rollback_added(&added, &mut errors);
         if created_dir {
             // 只清理空目录，保留并发写入的文件。
@@ -718,6 +818,11 @@ pub fn execute_migration(
                 let _ = fs::remove_dir(target_dir.join(name));
             }
             let _ = fs::remove_dir(&target_dir);
+        }
+        if preference_changed.get() {
+            if let Err(e) = restore_preference(app_data_dir, &previous_preference) {
+                errors.push(e);
+            }
         }
         let _ = remove_dir_if_exists(&stage);
         report_rollback(reason, errors)
@@ -735,13 +840,13 @@ pub fn execute_migration(
     ) {
         return Err(rollback(format!("切换活动目录失败：{e}")));
     }
+    preference_changed.set(true);
     // 偏好必须真正指向目标；复读失败则还原
     let preference_ok = crate::config::read_data_preference(app_data_dir)
         .map(|(mode, dir)| mode == crate::config::DataMode::Custom && dir.as_deref() == Some(target_dir.as_path()))
         .unwrap_or(false);
     let recheck = crate::data::read_library(&target_dir);
     if !preference_ok || recheck.is_err() {
-        restore_preference();
         return Err(rollback("切换后校验失败".to_string()));
     }
     let _ = remove_dir_if_exists(&stage);
@@ -1069,9 +1174,12 @@ pub fn apply_migration_package(
     let mut added = Vec::new();
     let mut library_replaced = false;
     let mut settings_replaced = false;
+    let mut written_library: Option<Vec<u8>> = None;
+    let mut written_settings: Option<Vec<u8>> = None;
     let apply_result = (|| -> Result<data::AppData, String> {
         let bytes = fs::read(stage.join("websites.json")).map_err(|e| e.to_string())?;
         replace_json(&library_path, &bytes)?;
+        written_library = Some(bytes);
         library_replaced = true;
         let icons_stage = stage.join("favicons");
         if icons_stage.exists() {
@@ -1106,7 +1214,9 @@ pub fn apply_migration_package(
         }
         let settings_stage = stage.join("settings.json");
         if settings_stage.exists() {
-            replace_json(&settings_path, &fs::read(&settings_stage).map_err(|e| e.to_string())?)?;
+            let bytes = fs::read(&settings_stage).map_err(|e| e.to_string())?;
+            replace_json(&settings_path, &bytes)?;
+            written_settings = Some(bytes);
             settings_replaced = true;
         }
         let after = crate::data::read_library(data_dir)?;
@@ -1115,8 +1225,12 @@ pub fn apply_migration_package(
     })();
     let after = apply_result.map_err(|e| {
         let mut errors = Vec::new();
-        if library_replaced { restore_json(&library_path, &library_backup, &mut errors); }
-        if settings_replaced { restore_json(&settings_path, &settings_backup, &mut errors); }
+        if library_replaced {
+            restore_json(&library_path, &library_backup, written_library.as_deref(), &mut errors);
+        }
+        if settings_replaced {
+            restore_json(&settings_path, &settings_backup, written_settings.as_deref(), &mut errors);
+        }
         rollback_added(&added, &mut errors);
         report_rollback(e, errors)
     });
@@ -1154,6 +1268,37 @@ fn sanitize_settings(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// 仅测试用的注入点：目标预检之后、正式写入之前执行，用于模拟并发窗口。
+    pub(crate) mod test_hooks {
+        use crate::migrate::normalize_path;
+        use std::path::{Path, PathBuf};
+        use std::sync::Mutex;
+
+        static HOOKS: Mutex<Vec<(PathBuf, Box<dyn FnOnce() + Send>)>> = Mutex::new(Vec::new());
+
+        pub fn push(target: &Path, hook: impl FnOnce() + Send + 'static) {
+            if let Ok(mut hooks) = HOOKS.lock() {
+                // 与 execute_migration 内部一致：用规范化路径匹配，避免 `\\?\` 前缀差异。
+                hooks.push((normalize_path(target), Box::new(hook)));
+            }
+        }
+
+        pub(crate) fn run(target: &Path) {
+            let mut matched = match HOOKS.lock() {
+                Ok(mut hooks) => {
+                    let (matched, rest): (Vec<_>, Vec<_>) =
+                        hooks.drain(..).partition(|(path, _)| path == target);
+                    *hooks = rest;
+                    matched
+                }
+                Err(_) => return,
+            };
+            for (_, hook) in matched.drain(..) {
+                hook();
+            }
+        }
+    }
 
     fn tmp_dir(label: &str) -> PathBuf {
         let d = std::env::temp_dir().join(format!("migrate_test_{}_{}", std::process::id(), label));
@@ -1284,25 +1429,172 @@ mod tests {
         let source = tmp_dir("switch_a");
         let app = tmp_dir("switch_app");
         let target = tmp_dir("switch_b");
+        // 源：库、设置、同名图标、新增图标、新增备份
         fs::create_dir_all(source.join("favicons")).unwrap();
-        fs::write(source.join("favicons/new.png"), b"new").unwrap();
-        fs::write(source.join("settings.json"), b"{}").unwrap();
-        fs::write(target.join("settings.json"), b"{\"zoom\":125}").unwrap();
+        fs::write(source.join("favicons/new.png"), b"source-icon").unwrap();
+        fs::write(source.join("favicons/extra.png"), b"extra-icon").unwrap();
+        fs::write(source.join("settings.json"), b"{\"theme\":\"dark\"}").unwrap();
         write_library_prefixed(&source, "a", 1);
+        fs::create_dir_all(source.join(crate::data::BACKUP_DIR_NAME)).unwrap();
+        fs::write(
+            source.join(crate::data::BACKUP_DIR_NAME).join("backup-20260101-000000-001.json"),
+            b"source-backup",
+        )
+        .unwrap();
+        // 目标：库、不同设置、同名图标、锁定备份、无关文件
+        fs::create_dir_all(target.join("favicons")).unwrap();
+        let same_icon = target.join("favicons/new.png");
+        fs::write(&same_icon, b"target-icon").unwrap();
+        fs::write(target.join("settings.json"), b"{\"zoom\":125}").unwrap();
         write_library_prefixed(&target, "b", 1);
-        let before = fs::read(target.join("websites.json")).unwrap();
+        let unrelated = target.join("unrelated.txt");
+        fs::write(&unrelated, b"keep-me").unwrap();
+        let target_backups = target.join(crate::data::BACKUP_DIR_NAME);
+        fs::create_dir_all(&target_backups).unwrap();
+        let locked = target_backups.join("backup-20260202-000000-999.json");
+        fs::write(&locked, b"locked-backup").unwrap();
+        fs::write(locked.with_extension("json.lock"), b"").unwrap();
+
+        let library_before = fs::read(target.join("websites.json")).unwrap();
+        let settings_before = fs::read(target.join("settings.json")).unwrap();
+        let icon_before = fs::read(&same_icon).unwrap();
+        let locked_before = fs::read(&locked).unwrap();
+        let unrelated_before = fs::read(&unrelated).unwrap();
         // 让偏好文件写入失败：data-dir.json 是目录
         fs::create_dir_all(app.join("data-dir.json")).unwrap();
 
         let err = execute_migration(&source, &target, &app, "merge").unwrap_err();
         assert!(err.contains("切换"), "切换失败必须报错：{err}");
-        assert_eq!(fs::read(target.join("websites.json")).unwrap(), before, "切换失败必须还原目标库");
-        assert_eq!(fs::read(target.join("settings.json")).unwrap(), b"{\"zoom\":125}");
-        assert!(!target.join("favicons/new.png").exists());
+        assert_eq!(fs::read(target.join("websites.json")).unwrap(), library_before, "切换失败必须逐字节还原目标库");
+        assert_eq!(fs::read(target.join("settings.json")).unwrap(), settings_before, "设置必须逐字节还原");
+        assert_eq!(fs::read(&same_icon).unwrap(), icon_before, "同名图标不得被源覆盖");
+        assert_eq!(fs::read(&locked).unwrap(), locked_before, "锁定备份不得被覆盖");
+        assert_eq!(fs::read(&unrelated).unwrap(), unrelated_before, "无关文件不得被改动");
+        assert!(!target.join("favicons/extra.png").exists(), "本次新增图标必须撤回");
+        assert!(
+            !target_backups.join("backup-20260101-000000-001.json").exists(),
+            "本次新增备份必须撤回"
+        );
+        assert!(
+            crate::data::list_backups_in(&target, &app).iter().any(|b| b.kind == "snapshot"),
+            "程序主动创建的安全快照必须保留"
+        );
         assert!(crate::config::read_data_preference(&app).is_none(), "切换失败不得留下新偏好");
+        assert_eq!(crate::data::read_library(&source).unwrap().sites.len(), 1, "源 A 仍可读");
         let _ = fs::remove_dir_all(&source);
         let _ = fs::remove_dir_all(&app);
         let _ = fs::remove_dir_all(&target);
+    }
+
+    #[test]
+    fn execute_migration_aborts_when_target_appears_during_migration() {
+        let source = tmp_dir("race_source");
+        let app = tmp_dir("race_app");
+        let parent = tmp_dir("race_parent");
+        let target = parent.join("late-data");
+        write_library(&source, 1);
+        let created = target.clone();
+        test_hooks::push(&target, move || {
+            fs::create_dir_all(&created).unwrap();
+            fs::write(created.join("sentinel.txt"), b"other-window").unwrap();
+        });
+
+        let err = execute_migration(&source, &target, &app, "merge").unwrap_err();
+        assert!(err.contains("其他窗口") || err.contains("已中止"), "并发创建必须中止迁移：{err}");
+        assert_eq!(fs::read(target.join("sentinel.txt")).unwrap(), b"other-window", "并发创建的文件不得被改动");
+        assert!(!target.join("websites.json").exists(), "不得写入并发创建的目标目录");
+        assert!(crate::config::read_data_preference(&app).is_none(), "失败不得留下新偏好");
+        assert_eq!(crate::data::read_library(&source).unwrap().sites.len(), 1, "源 A 仍可读");
+        let _ = fs::remove_dir_all(&source);
+        let _ = fs::remove_dir_all(&app);
+        let _ = fs::remove_dir_all(&parent);
+    }
+
+    #[test]
+    fn execute_migration_aborts_if_target_library_changed_after_precheck() {
+        let source = tmp_dir("changed_source");
+        let app = tmp_dir("changed_app");
+        let target = tmp_dir("changed_target");
+        write_library_prefixed(&source, "a", 1);
+        write_library_prefixed(&target, "b", 1);
+        let other_window = br#"{"version":1,"categories":[],"sites":[{"id":"b0","name":"B","url":"https://b0.dev","note":"other-window"}],"recycleBin":[],"tags":[]}"#.to_vec();
+        let changed_target = target.clone();
+        let expected = other_window.clone();
+        test_hooks::push(&target, move || {
+            fs::write(changed_target.join("websites.json"), &expected).unwrap();
+        });
+
+        let err = execute_migration(&source, &target, &app, "merge").unwrap_err();
+        assert!(err.contains("其他窗口") || err.contains("已中止"), "目标被并发更新必须中止：{err}");
+        assert_eq!(fs::read(target.join("websites.json")).unwrap(), other_window, "并发写入的新内容不得被覆盖或回退");
+        assert!(crate::config::read_data_preference(&app).is_none(), "失败不得留下新偏好");
+        assert_eq!(crate::data::read_library(&source).unwrap().sites.len(), 1, "源 A 仍可读");
+        let _ = fs::remove_dir_all(&source);
+        let _ = fs::remove_dir_all(&app);
+        let _ = fs::remove_dir_all(&target);
+    }
+
+    #[test]
+    fn restore_json_keeps_file_changed_after_our_write() {
+        let dir = tmp_dir("restore_keep");
+        let dst = dir.join("websites.json");
+        fs::write(&dst, b"other-window").unwrap();
+        let mut errors = Vec::new();
+        restore_json(&dst, &Some(b"original".to_vec()), Some(b"ours"), &mut errors);
+        assert_eq!(fs::read(&dst).unwrap(), b"other-window", "外部修改不得被回退覆盖");
+        assert!(
+            errors.iter().any(|e| e.contains("已保留") && e.contains("websites.json")),
+            "必须报告具体路径：{errors:?}"
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn restore_failure_keeps_recovery_copy_and_reports_incomplete_rollback() {
+        let dir = tmp_dir("recover_copy");
+        let dst = dir.join("settings.json");
+        fs::write(&dst, b"ours").unwrap();
+        let mut perms = fs::metadata(&dst).unwrap().permissions();
+        perms.set_readonly(true);
+        fs::set_permissions(&dst, perms).unwrap();
+        let mut errors = Vec::new();
+        restore_json(&dst, &Some(b"{\"zoom\":125}".to_vec()), Some(b"ours"), &mut errors);
+        assert!(!errors.is_empty(), "恢复失败必须报错");
+        let copies: Vec<PathBuf> = fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.file_name().map(|n| n.to_string_lossy().contains(".restore-")).unwrap_or(false))
+            .collect();
+        assert_eq!(copies.len(), 1, "恢复失败必须留下可辨认的恢复副本");
+        assert_eq!(fs::read(&copies[0]).unwrap(), b"{\"zoom\":125}", "恢复副本必须是原内容");
+        let report = report_rollback("测试失败".to_string(), errors);
+        assert!(report.contains("回退未完成"), "必须标明回退未完成：{report}");
+        assert!(!report.contains("已还原"), "不能提示已还原：{report}");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn restore_preference_failure_is_reported_with_recovery_copy() {
+        let app = tmp_dir("pref_fail_app");
+        let dir = tmp_dir("pref_fail_dir");
+        // data-dir.json 是目录，恢复写入必然失败
+        fs::create_dir_all(app.join("data-dir.json")).unwrap();
+        let previous = Some((crate::config::DataMode::Custom, Some(dir.clone())));
+        let err = restore_preference(&app, &previous).unwrap_err();
+        assert!(err.contains("保存数据目录") || err.contains("data-dir.json"), "必须报告恢复失败：{err}");
+        let copies: Vec<PathBuf> = fs::read_dir(&app)
+            .unwrap()
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| p.file_name().map(|n| n.to_string_lossy().contains(".restore-")).unwrap_or(false))
+            .collect();
+        assert_eq!(copies.len(), 1, "原偏好无法写回时必须留下可辨认副本");
+        let report = report_rollback("切换后校验失败".to_string(), vec![err]);
+        assert!(report.contains("回退未完成"), "必须标明回退未完成：{report}");
+        let _ = fs::remove_dir_all(&app);
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

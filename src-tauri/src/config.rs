@@ -67,6 +67,11 @@ fn preference_file(app_data_dir: &Path) -> PathBuf {
     app_data_dir.join("data-dir.json")
 }
 
+/// 偏好文件路径（迁移回退需要保留可辨认的恢复副本）。
+pub(crate) fn preference_file_path(app_data_dir: &Path) -> PathBuf {
+    preference_file(app_data_dir)
+}
+
 /// 读取用户显式选择的数据目录模式；旧版只有 `dir` 的文件视为自定义模式。
 pub fn read_data_preference(app_data_dir: &Path) -> Option<(DataMode, Option<PathBuf>)> {
     let text = fs::read_to_string(preference_file(app_data_dir)).ok()?;
