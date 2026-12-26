@@ -247,27 +247,18 @@ pub fn tray_label(app: &tauri::AppHandle) -> Option<&'static str> {
     })
 }
 
-#[tauri::command]
-pub fn browser_settings(
-    window: tauri::WebviewWindow,
-    state: tauri::State<'_, State>,
-) -> Result<Value, String> {
-    if window.label() != "main" {
-        return Err("仅主窗口可访问".into());
-    }
+pub fn settings(state: &State) -> Result<Value, String> {
     Ok(state.lock().map_err(|_| "无法读取服务状态")?.info())
 }
 
-#[tauri::command]
-pub fn configure_browser(
-    window: tauri::WebviewWindow,
+pub fn configure(
     app: tauri::AppHandle,
-    state: tauri::State<'_, State>,
+    state: &State,
     enabled: bool,
     port: u16,
     rotate: bool,
 ) -> Result<Value, String> {
-    if window.label() != "main" || port < 1024 {
+    if port < 1024 {
         return Err("请检查端口，允许范围 1024–65535".into());
     }
     let mut service = state.lock().map_err(|_| "无法读取服务状态")?;

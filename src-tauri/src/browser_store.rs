@@ -161,16 +161,39 @@ pub(crate) fn transaction(dir: &Path, backup: &Path, route: &str, input: Value) 
         .unwrap_or_else(|| "missing".into());
     let stamp = stamp_for_file(&data::data_file_path(dir), hash);
     let scope = digest(&stamp.path);
-    let revision =
-        digest(&json!([scope, stamp.mtime_ms, stamp.size, stamp.fingerprint, url]).to_string());
+    // Accept the previous slot too so a lookup near the boundary remains usable.
+    let slot = now_millis() / 600_000;
+    let revision = |period: u64| {
+        digest(
+            &json!([
+                scope,
+                stamp.mtime_ms,
+                stamp.size,
+                stamp.fingerprint,
+                url,
+                period
+            ])
+            .to_string(),
+        )
+    };
     match route {
         "/v1/lookup" => {
             let lookup: Lookup = serde_json::from_value(input).map_err(|_| 422u16)?;
-            let matches:Vec<_>=library.sites.iter().filter(|s|exact(&s.url).as_deref()==Some(&url))
-                .map(|s|json!({"id":s.id,"name":s.name,"categoryId":s.category_id,"tags":s.tags,"note":s.note,"starred":s.activity.starred})).collect();
-            Ok(
-                json!({"url":lookup.url,"scope":scope,"revision":revision,"matches":matches,"categories":library.categories,"tags":library.tags}),
-            )
+            let matches: Vec<_> = library
+                .sites
+                .iter()
+                .filter(|s| exact(&s.url).as_deref() == Some(&url))
+                .map(|s| {
+                    json!({
+                        "id":s.id, "name":s.name, "categoryId":s.category_id,
+                        "tags":s.tags, "note":s.note, "starred":s.activity.starred
+                    })
+                })
+                .collect();
+            Ok(json!({
+                "url":lookup.url, "scope":scope, "revision":revision(slot),
+                "matches":matches, "categories":library.categories, "tags":library.tags
+            }))
         }
         "/v1/save" => {
             if input.get("categoryId").is_none()
@@ -182,7 +205,7 @@ pub(crate) fn transaction(dir: &Path, backup: &Path, route: &str, input: Value) 
                 return Err(422);
             }
             let req: Save = serde_json::from_value(input).map_err(|_| 422u16)?;
-            if revision != req.revision {
+            if revision(slot) != req.revision && revision(slot.saturating_sub(1)) != req.revision {
                 return Err(409);
             }
             let reply = update(&mut library, req, &url)?;

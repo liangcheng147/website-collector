@@ -1072,6 +1072,22 @@ pub fn refresh_tray_menu(app: tauri::AppHandle) -> Result<(), String> {
 }
 
 #[tauri::command]
+pub fn browser_settings(window: tauri::WebviewWindow, state: tauri::State<'_, crate::browser::State>) -> Result<serde_json::Value, String> {
+    if window.label() != "main" { return Err("仅主窗口可访问".into()); }
+    crate::browser::settings(&state)
+}
+
+#[tauri::command]
+pub fn configure_browser(
+    window: tauri::WebviewWindow, app: tauri::AppHandle,
+    state: tauri::State<'_, crate::browser::State>,
+    enabled: bool, port: u16, rotate: bool,
+) -> Result<serde_json::Value, String> {
+    if window.label() != "main" { return Err("仅主窗口可访问".into()); }
+    crate::browser::configure(app, &state, enabled, port, rotate)
+}
+
+#[tauri::command]
 pub fn is_tray_available(app: tauri::AppHandle) -> bool {
     app.state::<TrayState>().available.load(Ordering::SeqCst)
 }

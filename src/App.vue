@@ -534,8 +534,9 @@ function onTrayAction(payload: unknown) {
     return
   }
   if (action === 'quit') {
-    if (store.saveError || store.saving) void api.focusMainWindow().catch(() => {})
-    void requestExit()
+    if (store.saveError || store.saving) {
+      void api.focusMainWindow().then(() => requestExit()).catch(() => store.flash('请先打开主窗口处理保存状态'))
+    } else void requestExit()
     return
   }
   if (action === 'open-site') {
