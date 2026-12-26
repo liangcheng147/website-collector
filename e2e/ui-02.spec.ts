@@ -10,6 +10,7 @@ const SECTIONS = [
   ['display', '显示', 'display'],
   ['list', '列表与显示', 'list'],
   ['favorites', '收藏与行为', 'favorites'],
+  ['browser', '浏览器扩展', 'browser'],
   ['check', '检查', 'check'],
   ['storage', '数据存储', 'storage'],
   ['maintenance', '维护与修复', 'maintenance'],
@@ -52,6 +53,7 @@ async function mock(page: Page) {
           case 'save_data_checked': return { ok: true, stamp: { path: 'fixture/websites.json', mtimeMs: 2, size: 2 } }
           case 'save_data': return { ok: true }
           case 'get_settings': return loadSettings()
+          case 'browser_settings': return { enabled: false, running: false, port: 29120, key: '', locked: false, error: null }
           case 'set_settings':
             localStorage.setItem('mock-settings', JSON.stringify(args.settings))
             return undefined
@@ -90,7 +92,7 @@ for (const size of [{ width: 1200, height: 800 }, { width: 900, height: 600 }]) 
     expect(navBox).not.toBeNull()
     expect(Math.round(navBox!.width)).toBe(168)
 
-    // 十个分区顺序与图标
+    // 分区顺序与图标
     const tabs = page.locator('.settings-nav-btn')
     await expect(tabs).toHaveCount(SECTIONS.length)
     for (let i = 0; i < SECTIONS.length; i++) {

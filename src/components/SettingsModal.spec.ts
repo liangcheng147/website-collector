@@ -661,7 +661,8 @@ describe('SettingsModal', () => {
   it('renders the settings framework with a left nav and independent content area', async () => {
     await mountModal()
     expect(document.body.querySelector('.settings-shell')).not.toBeNull()
-    expect(document.body.querySelectorAll('.settings-nav .settings-nav-btn')).toHaveLength(10)
+    expect(document.body.querySelectorAll('.settings-nav .settings-nav-btn')).toHaveLength(11)
+    expect(byTestId('settings-tab-browser').textContent).toContain('浏览器扩展')
     expect(byTestId('settings-tab-general').textContent).toContain('常规')
     expect(byTestId('settings-tab-theme').textContent).toContain('外观与主题')
     expect(byTestId('settings-tab-display').textContent).toContain('显示')
@@ -696,7 +697,7 @@ describe('SettingsModal', () => {
     const closeSelect = wrapper.findAllComponents(NSelect).find(s => s.attributes('data-testid') === 'settings-close-action')
     expect(closeSelect).toBeTruthy()
     closeSelect!.vm.$emit('update:value', 'ask')
-    await nextTick()
+    await flushPromises()
     expect(store.settings.closeAction).toBe('ask')
     byTestId('settings-autostart').click()
     await nextTick()
@@ -706,6 +707,14 @@ describe('SettingsModal', () => {
     await flushPromises()
     expect(store.settings.trayEnabled).toBe(true)
     expect(refreshTrayMenuMock).toHaveBeenCalled()
+    closeSelect!.vm.$emit('update:value', 'minimize')
+    await flushPromises()
+    byTestId('settings-tray-enabled').click()
+    await flushPromises()
+    expect(store.settings).toMatchObject({trayEnabled:false, startHidden:false, closeAction:'exit'})
+    closeSelect!.vm.$emit('update:value', 'minimize')
+    await flushPromises()
+    expect(store.settings).toMatchObject({trayEnabled:true, closeAction:'minimize'})
   })
 
   it('opens directly on the requested section', async () => {
