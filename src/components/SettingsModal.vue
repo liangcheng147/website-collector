@@ -19,6 +19,8 @@ import { resetSidebarWidth } from '../composables/useSidebarResize'
 import MigrationModal from './MigrationModal.vue'
 import BackupManagerModal from './BackupManagerModal.vue'
 import MaintenancePanel from './MaintenancePanel.vue'
+import BrowserIntegration from './BrowserIntegration.vue'
+import { Puzzle } from 'lucide-vue-next'
 import { SEARCH_HISTORY_CLEARED_EVENT } from '../store/settings'
 import appIcon from '../../src-tauri/icons/128x128.png'
 import type { BackupInfo, CheckScope, Settings, DataUsage, MigrationPackagePreview } from '../types'
@@ -37,6 +39,7 @@ const SECTIONS = [
   { key: 'display', label: '显示', desc: '界面缩放与站点图标', icon: Eye },
   { key: 'list', label: '列表与显示', desc: '列表偏好、标签与布局', icon: List },
   { key: 'favorites', label: '收藏与行为', desc: '自动标题、剪贴板与保护', icon: Star },
+  { key: 'browser', label: '浏览器扩展', desc: '在 Chrome 和 Edge 中收藏网页，数据仅写入本机。', icon: Puzzle },
   { key: 'check', label: '检查', desc: '自动检查与检测策略', icon: RefreshCw },
   { key: 'storage', label: '数据存储', desc: '数据目录、备份与访问记录', icon: Database },
   { key: 'maintenance', label: '维护与修复', desc: '完整性检查、图标与历史清理', icon: Wrench },
@@ -1236,6 +1239,7 @@ async function makeBackup() {
       </div>
 
       <!-- 检查 -->
+      <BrowserIntegration v-if="section === 'browser'" />
       <div v-if="section === 'check'" class="settings-pane" data-testid="check-pane">
         <n-space vertical :size="16">
           <div class="settings-group">

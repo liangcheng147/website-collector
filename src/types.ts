@@ -312,3 +312,11 @@ export interface RepairReport {
   changed: number
   snapshot: boolean
 }
+export interface BrowserSettings {
+  enabled: boolean
+  port: number
+  running: boolean
+  key: string
+  error: string | null
+  locked: boolean
+}

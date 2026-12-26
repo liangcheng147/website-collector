@@ -1,6 +1,6 @@
 import { invoke } from '@tauri-apps/api/core'
 import { openUrl, revealItemInDir } from '@tauri-apps/plugin-opener'
-import type { AppData, BackupInfo, CheckResult, Settings, Site, SiteCheckResult, DataStamp, ActionRequest, ActionResult, DataLocation, DataMode, DataUsage, MigrationPlan, MigrationReport, MigrationPackagePreview, RestorePreview, IntegrityReport, RepairReport, DataSnapshot } from './types'
+import type { BrowserSettings, AppData, BackupInfo, CheckResult, Settings, Site, SiteCheckResult, DataStamp, ActionRequest, ActionResult, DataLocation, DataMode, DataUsage, MigrationPlan, MigrationReport, MigrationPackagePreview, RestorePreview, IntegrityReport, RepairReport, DataSnapshot } from './types'
 
 export const loadData = () => invoke<AppData>('load_data')
 export const readSnapshot = () => invoke<DataSnapshot>('read_snapshot')
@@ -49,6 +49,9 @@ export const focusMainWindow = () => invoke<void>('focus_main_window_cmd')
 export const restoreWindowState = () => invoke<void>('restore_window_state')
 export const refreshTrayMenu = () => invoke<void>('refresh_tray_menu')
 export const isTrayAvailable = () => invoke<boolean>('is_tray_available')
+export const browserSettings = () => invoke<BrowserSettings>('browser_settings')
+export const configureBrowser = (enabled: boolean, port: number, rotate = false) =>
+  invoke<BrowserSettings>('configure_browser', { enabled, port, rotate })
 export const hideMainWindow = () => invoke<void>('hide_main_window')
 export const setAutostart = (enabled: boolean) => invoke<void>('set_autostart', { enabled })
 export const isAutostartEnabled = () => invoke<boolean>('is_autostart_enabled')

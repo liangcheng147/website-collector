@@ -1,0 +1,105 @@
+<script setup lang="ts">
+import { onMounted, ref } from 'vue'
+import { NButton, NSwitch, NInput, NInputNumber } from 'naive-ui'
+import { Copy } from 'lucide-vue-next'
+import { browserSettings, configureBrowser } from '../api'
+import type { BrowserSettings } from '../types'
+
+const config = ref<BrowserSettings>()
+const port = ref<number | null>(null)
+const busy = ref(false)
+const error = ref('')
+const notice = ref('')
+const confirming = ref(false)
+
+async function apply(enabled?: boolean, rotate = false, useDraft = false) {
+  if (busy.value) return
+  busy.value = true
+  error.value = notice.value = ''
+  confirming.value = false
+  try {
+    const next = useDraft ? port.value : config.value?.port
+    if (enabled !== undefined && (!next || next < 1024 || next > 65535 || !Number.isInteger(next))) {
+      error.value = '端口范围为 1024–65535'
+      return
+    }
+    const result = enabled === undefined ? await browserSettings() : await configureBrowser(enabled, next!, rotate)
+    config.value = result
+    port.value = result.port
+    error.value = result.error || ''
+    if (rotate) notice.value = '密钥已更新，请在扩展中重新配置。'
+    if (useDraft) notice.value = '端口已应用，请在扩展中同步修改。'
+  } catch (e) { error.value = String(e) }
+  finally { busy.value = false }
+}
+async function copyKey() {
+  if (!config.value?.key) return
+  try {
+    await navigator.clipboard.writeText(config.value.key)
+    notice.value = '已复制通信密钥'
+  } catch { notice.value = '复制失败，请显示密钥后手动复制。' }
+}
+onMounted(() => apply())
+</script>
+
+<template>
+  <div class="settings-pane integration" data-testid="browser-pane">
+    <div v-if="error" role="alert">{{ error }}</div>
+    <template v-if="config">
+      <div class="feature">
+        <strong>启用浏览器集成</strong>
+        <n-switch :value="config.enabled" :disabled="busy || config.locked" aria-label="启用浏览器集成"
+          data-testid="browser-toggle" @update:value="v => apply(v)" />
+      </div>
+      <div class="feature">
+        <div><strong>服务状态</strong><p>仅监听本机 · 127.0.0.1</p></div>
+        <span :class="{ live: config.running }">{{ config.running ? '● 运行中' : config.enabled ? '● 已停止' : '○ 已关闭' }}</span>
+      </div>
+      <div class="feature">
+        <div><strong>监听端口</strong><p>修改后，请同步更新扩展中的端口。</p></div>
+        <div class="controls">
+          <n-input-number v-model:value="port" aria-label="监听端口" data-testid="browser-port" :show-button="false"
+            :disabled="busy || !config.enabled" style="width: 100px" />
+          <n-button :disabled="busy || !config.enabled" @click="apply(true, false, true)">应用</n-button>
+        </div>
+      </div>
+      <section>
+        <strong>通信密钥</strong>
+        <p>首次开启时自动生成。仅供本机扩展使用，请勿分享。</p>
+        <div class="controls">
+          <n-input :key="config.key.length + String(config.enabled)" :value="config.key" type="password" readonly
+            :disabled="!config.enabled" show-password-on="click" placeholder="开启后可复制" style="flex: 1; min-width: 90px" />
+          <n-button :disabled="busy || !config.enabled" @click="copyKey"><template #icon><Copy :size="16" /></template>复制</n-button>
+          <n-button :disabled="busy || !config.enabled" @click="confirming = true">重新生成</n-button>
+        </div>
+        <div v-if="confirming" class="controls">
+          <span>旧密钥将立即失效，所有扩展都需重新连接。</span>
+          <n-button @click="confirming = false">取消</n-button>
+          <n-button type="warning" @click="apply(true, true)">确认重新生成</n-button>
+        </div>
+        <p v-if="notice" role="status">{{ notice }}</p>
+      </section>
+    </template>
+    <section>
+      <strong>安装与连接</strong>
+      <ol>
+        <li>解压归集扩展 ZIP 并保留该目录。本地构建可直接选择 extension/dist。</li>
+        <li>打开 Chrome 或 Edge 的扩展管理页，开启开发者模式，加载已解压的扩展。</li>
+        <li>在扩展的连接设置中核对端口，粘贴密钥，测试连接后保存。</li>
+      </ol>
+    </section>
+  </div>
+</template>
+
+<style scoped>
+.integration { font-size: 14px; color: var(--fg); overflow-wrap: anywhere; }
+.feature, section { padding: 15px 0; border-bottom: 1px solid var(--line); }
+section:last-child { border: none; }
+.feature, .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.feature { justify-content: space-between; }
+section .controls { margin-top: 10px; }
+p, ol { font-size: 13px; line-height: 1.85; margin: 3px 0 0; color: var(--mut); }
+ol { padding-left: 20px; }
+.live { color: var(--status-ok); }
+[role=alert] { color: var(--status-dead); }
+</style>

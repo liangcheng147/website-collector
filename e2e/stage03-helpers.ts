@@ -73,10 +73,18 @@ export async function mockStage03(page: Page, opts: Stage03MockOptions = {}) {
         writeText: async (text: string) => { w.__clipboard = text },
       },
     })
+    const connection = { enabled: false, port: 29120, running: false, locked: false, error: null, key: '' }
     w.__TAURI_INTERNALS__ = {
       invoke: async (cmd: string, args: any) => {
         w.__calls.push(cmd)
         switch (cmd) {
+          case 'browser_settings': return { ...connection }
+          case 'configure_browser':
+            if (args.port === 29121) throw new Error('端口占用')
+            connection.port = args.port
+            connection.enabled = connection.running = args.enabled
+            if (args.rotate || !connection.key) connection.key += 'test-secret'
+            return { ...connection }
           case 'read_snapshot': {
             const ipc = (window as unknown as { __TAURI_INTERNALS__: { invoke(cmd: string): Promise<unknown> } }).__TAURI_INTERNALS__
             return { data: await ipc.invoke('load_data'), stamp: { path: 'fixture/websites.json', mtimeMs: 1, size: 1 } }
