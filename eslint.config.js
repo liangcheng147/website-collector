@@ -5,7 +5,7 @@ import vue from 'eslint-plugin-vue'
 
 export default tseslint.config(
   {
-    ignores: ['dist', 'test-results', 'playwright-report', 'node_modules', '.superpowers', 'src-tauri', 'e2e'],
+    ignores: ['dist', 'test-results', 'playwright-report', 'node_modules', '.superpowers', 'src-tauri', 'e2e', 'extension/**'],
   },
   js.configs.recommended,
   ...tseslint.configs.recommended,

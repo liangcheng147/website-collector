@@ -9,6 +9,6 @@ export default defineConfig({
     // specs plus their own node_modules. A root-anchored "node_modules/**"
     // does not match those, so `npm test` at the repo root collected them and
     // reported other worktrees' failures as its own.
-    exclude: [...configDefaults.exclude, "e2e/**", ".worktrees/**"],
+    exclude: [...configDefaults.exclude, "e2e/**", ".worktrees/**", "extension/**"],
   },
 });

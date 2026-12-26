@@ -1,0 +1,26 @@
+{
+  "name": "guiji-connect",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "check": "vue-tsc --noEmit",
+    "test": "node --experimental-strip-types --test tests/*.test.mjs",
+    "build": "npm run check && vite build && node tools/manifest.mjs",
+    "pack": "npm run build && node tools/zip.mjs",
+    "smoke": "node tests/smoke.mjs"
+  },
+  "dependencies": {
+    "lucide-vue-next": "0.577.0",
+    "vue": "3.5.41"
+  },
+  "devDependencies": {
+    "@types/chrome": "^0.0.320",
+    "@vitejs/plugin-vue": "^5.2.1",
+    "fflate": "^0.8.2",
+    "typescript": "~5.6.2",
+    "vite": "^6.4.3",
+    "vue-tsc": "^2.2.8",
+    "playwright": "1.63.0"
+  }
+}
