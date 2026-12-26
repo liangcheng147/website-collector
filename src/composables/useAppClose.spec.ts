@@ -71,6 +71,16 @@ describe('useAppClose', () => {
     expect(closeWindowMock).toHaveBeenCalledTimes(1)
   })
 
+  it('隐藏失败保留主窗和数据，并提示处理方法', async () => {
+    const store = useAppStore()
+    const flash = vi.spyOn(store, 'flash')
+    store.settings.closeAction = 'minimize'
+    hideMainWindowMock.mockRejectedValueOnce(new Error('unavailable'))
+    await useAppClose(() => null).requestClose()
+    expect(flash).toHaveBeenCalled()
+    expect(closeWindowMock).not.toHaveBeenCalled()
+  })
+
   it('托盘退出不受最小化偏好影响', async () => {
     const store = useAppStore()
     store.settings.closeAction = 'minimize'

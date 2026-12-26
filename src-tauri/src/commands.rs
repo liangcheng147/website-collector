@@ -4,7 +4,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::Mutex;
 use tauri::menu::{Menu, MenuItem, PredefinedMenuItem, Submenu};
-use tauri::tray::{TrayIconBuilder, TrayIconEvent};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::{Emitter, Manager, WebviewUrl, WebviewWindowBuilder};
 use tauri_plugin_autostart::ManagerExt as _;
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
@@ -969,8 +969,8 @@ fn tray_menu_item(app: &tauri::AppHandle, id: &str, text: &str) -> Result<MenuIt
 
 fn build_tray_menu(app: &tauri::AppHandle) -> Result<Menu<tauri::Wry>, String> {
     let menu = Menu::new(app).map_err(|e| e.to_string())?;
-    let open = tray_menu_item(app, "open", "打开主窗")?;
-    let quick_add = tray_menu_item(app, "quick-add", "快速添加")?;
+    let open = tray_menu_item(app, "open", "打开归集")?;
+    let quick_add = tray_menu_item(app, "quick-add", "快速收藏")?;
     let clipboard = tray_menu_item(app, "clipboard-add", "从剪贴板收藏")?;
     let sep1 = PredefinedMenuItem::separator(app).map_err(|e| e.to_string())?;
     let starred = Submenu::with_id(app, "starred", "星标收藏", true).map_err(|e| e.to_string())?;
@@ -1014,7 +1014,7 @@ pub fn setup_tray(app: &tauri::App) -> Result<(), String> {
     let menu = build_tray_menu(app.handle())?;
     let tray = TrayIconBuilder::with_id("main")
         .icon(icon)
-        .tooltip("SiteCollector")
+        .tooltip("归集")
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| {
@@ -1027,7 +1027,9 @@ pub fn setup_tray(app: &tauri::App) -> Result<(), String> {
             let _ = app.emit("tray-action", payload);
         })
         .on_tray_icon_event(|tray, event| {
-            if matches!(event, TrayIconEvent::Click { .. }) {
+            if matches!(event, TrayIconEvent::Click {
+                button: MouseButton::Left, button_state: MouseButtonState::Up, ..
+            }) {
                 let _ = focus_main_window(tray.app_handle());
             }
         })

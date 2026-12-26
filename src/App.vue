@@ -529,8 +529,15 @@ function onTrayAction(payload: unknown) {
   if (action === 'quick-add') { void api.openQuickAdd(false); return }
   if (action === 'clipboard-add') { void api.openQuickAdd(true); return }
   if (action === 'check-all') { void store.checkAll(); return }
-  if (action === 'settings') { openSettings(); return }
-  if (action === 'quit') { void requestExit(); return }
+  if (action === 'settings') {
+    void api.focusMainWindow().then(() => openSettings()).catch(() => store.flash('无法打开设置'))
+    return
+  }
+  if (action === 'quit') {
+    if (store.saveError || store.saving) void api.focusMainWindow().catch(() => {})
+    void requestExit()
+    return
+  }
   if (action === 'open-site') {
     const id = (payload as { id?: string }).id
     const site = id ? store.data.sites.find(s => s.id === id) : undefined

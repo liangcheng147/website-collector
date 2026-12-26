@@ -1,0 +1,4 @@
+# 浏览器集成实现记录
+
+开发分支 codex/browser-extension。任务说明见 [EXECUTION.md](./EXECUTION.md)。
+- 01 区分托盘左右键并联动关闭设置。关闭单测 8 项通过。Windows 托盘仍需实机操作。

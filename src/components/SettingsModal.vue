@@ -177,8 +177,7 @@ function resetAppearance() {
 }
 function applySectionDefaults(key: Exclude<SectionKey, 'theme'>) {
   if (key === 'general') {
-    void store.updateSettings({ autoCheckUpdate: true, restoreLastView: true, closeAction: 'exit', startHidden: false, trayEnabled: false })
-      .then(() => api.refreshTrayMenu()).catch(() => {})
+    void saveTray({ autoCheckUpdate: true, restoreLastView: true, closeAction: 'exit', startHidden: false, trayEnabled: false })
   } else if (key === 'display') {
     clearSliderDraft('zoom')
     store.clearZoomPreview()
@@ -302,8 +301,8 @@ function toggleRestoreLastView() {
   store.updateSettings({ restoreLastView: !restoreLastView.value })
 }
 function setCloseAction(value: string | number | null) {
-  if (value === null || value === undefined) return
-  void store.updateSettings({ closeAction: String(value) as 'exit' | 'ask' })
+  if (value === 'minimize' && trayAvailable.value) void saveTray({ closeAction: value, trayEnabled: true })
+  else if (value === 'exit' || value === 'ask') void saveTray({ closeAction: value })
 }
 function toggleAutoFetchFavicon() {
   store.updateSettings({ autoFetchFavicon: !store.settings.autoFetchFavicon })
@@ -341,10 +340,29 @@ async function applyQuickAddEnabled(enabled: boolean) {
 }
 const autoStart = ref(false)
 const trayAvailable = ref(false)
+const updatingTray = ref(false)
+async function saveTray(patch: Partial<Settings>) {
+  if (updatingTray.value) return
+  updatingTray.value = true
+  const previous = { ...store.settings }
+  try {
+    await api.setSettings({ ...previous, ...patch })
+    if (trayAvailable.value) await api.refreshTrayMenu()
+    Object.assign(store.settings, patch)
+    if (previous.closeAction === 'minimize' && patch.trayEnabled === false) store.flash('关闭行为已改为退出应用')
+  } catch (error) {
+    await api.setSettings(previous).then(() => api.refreshTrayMenu()).catch(() => {})
+    store.flash('更新托盘设置失败：' + error)
+  } finally { updatingTray.value = false }
+}
 const trayEnabled = computed({
   get: () => !!store.settings.trayEnabled,
   set: (v: boolean) => {
-    void store.updateSettings({ trayEnabled: v }).then(() => api.refreshTrayMenu()).catch(() => {})
+    if (!trayAvailable.value) return
+    void saveTray(v ? { trayEnabled: true } : {
+      trayEnabled: false, startHidden: false,
+      closeAction: store.settings.closeAction === 'minimize' ? 'exit' : store.settings.closeAction,
+    })
   },
 })
 async function setAutoStart(value: boolean) {
@@ -852,7 +870,7 @@ async function makeBackup() {
                 <div class="setting-control">
                   <div class="switch-row">
                     <n-switch :value="store.settings.startHidden === true" :disabled="!trayAvailable || !trayEnabled" data-testid="settings-start-hidden" @update:value="v => store.updateSettings({ startHidden: v })" />
-                    <span @click="store.updateSettings({ startHidden: store.settings.startHidden !== true })">启动隐藏</span>
+                    <span @click="trayAvailable && trayEnabled && store.updateSettings({ startHidden: store.settings.startHidden !== true })">启动隐藏</span>
                   </div>
                 </div>
               </div>
