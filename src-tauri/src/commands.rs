@@ -1010,9 +1010,17 @@ fn build_tray_menu(app: &tauri::AppHandle) -> Result<Menu<tauri::Wry>, String> {
         recent.append(&empty).map_err(|e| e.to_string())?;
     }
 
-    for item in [&open as &dyn tauri::menu::IsMenuItem<tauri::Wry>, &quick_add, &clipboard, &sep1, &starred, &recent, &sep2, &check_all, &settings_item, &quit] {
+    for item in [&open as &dyn tauri::menu::IsMenuItem<tauri::Wry>, &quick_add, &clipboard, &sep1, &starred, &recent, &sep2, &check_all] {
         menu.append(item).map_err(|e| e.to_string())?;
     }
+    if let Some(label) = crate::browser::tray_label(app) {
+        let status = MenuItem::with_id(app, "browser-state", label, false, None::<&str>).map_err(|e| e.to_string())?;
+        menu.append(&status).map_err(|e| e.to_string())?;
+    }
+    menu.append(&settings_item).map_err(|e| e.to_string())?;
+    let sep3 = PredefinedMenuItem::separator(app).map_err(|e| e.to_string())?;
+    menu.append(&sep3).map_err(|e| e.to_string())?;
+    menu.append(&quit).map_err(|e| e.to_string())?;
     Ok(menu)
 }
 

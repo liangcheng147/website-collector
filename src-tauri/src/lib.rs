@@ -1,5 +1,6 @@
 // Learn more about Tauri commands at https://tauri.app/develop/calling-rust/
 mod bookmarks_html;
+mod browser;
 mod check;
 mod commands;
 mod config;
@@ -36,6 +37,7 @@ pub fn run() {
         .manage(commands::BootState::default())
         .manage(commands::CloseState::default())
         .manage(commands::TrayState::default())
+        .manage(browser::State::default())
         .manage(commands::GlobalShortcutState::default())
         .setup(|app| {
             // 原生看门狗：前端脚本失败或卡住时，5 秒后仍要保证窗口可见，
@@ -59,6 +61,7 @@ pub fn run() {
                     _ => {}
                 });
             }
+            browser::initialize(app.handle());
             if let Err(e) = commands::setup_tray(app) {
                 eprintln!("tray setup failed: {e}");
             }
@@ -76,6 +79,8 @@ pub fn run() {
             greet,
             commands::get_data_dir,
             commands::read_snapshot,
+            browser::browser_settings,
+            browser::configure_browser,
             commands::get_data_location,
             commands::reconnect_data_dir,
             commands::resolve_data_dir,
