@@ -1,0 +1,39 @@
+name: Browser Extension
+
+# 仅手动触发扩展的独立检查和 ZIP 打包。不监听 v* 标签，也不创建 Release。
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: extension/package-lock.json
+
+      - name: Install extension dependencies
+        run: npm --prefix extension ci
+
+      - name: Check and test extension
+        run: |
+          npm --prefix extension run check
+          npm --prefix extension test
+
+      - name: Build extension ZIP
+        run: npm --prefix extension run pack
+
+      - name: Upload extension ZIP
+        uses: actions/upload-artifact@v4
+        with:
+          name: guiji-connect-extension
+          path: extension/guiji-connect-v*.zip
+          if-no-files-found: error
+          retention-days: 14
