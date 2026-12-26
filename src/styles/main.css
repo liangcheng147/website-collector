@@ -283,6 +283,7 @@ html.win-maximized .app { border-radius:0; }
 .sidebar .active,.sidebar .active:hover { color:var(--rail-ink); background:var(--rail-active); font-weight:600; }
 .sidebar .active :is(svg,.cnt) { color:var(--rail-ink); }
 .sidebar .tag-chip:hover { background:var(--rail-hover); color:var(--rail-text); }
+html[data-palette] .sidebar :is(.tag-chip,.tag-more,.flyout-tag):focus-visible { box-shadow:var(--ring); }
 .sidebar .tag-chip.active,.sidebar .tag-chip.active:hover {
   background:var(--rail-active); color:var(--rail-ink); box-shadow:inset 0 0 0 1px currentColor;
 }

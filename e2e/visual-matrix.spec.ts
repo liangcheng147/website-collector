@@ -119,10 +119,17 @@ async function shot(page: Page, tag: string, name: string) {
   await page.screenshot({ path: path.join(dir, name + '.png') })
 }
 
+/** 通过应用设置生效缩放（等价用户改设置），不额外给 body 加 zoom。 */
 async function applyZoom(page: Page, zoom: number) {
   if (zoom === 1) return
-  await page.evaluate(z => { document.body.style.zoom = String(z) }, zoom)
-  await page.waitForTimeout(120)
+  await page.evaluate(z => {
+    const raw = localStorage.getItem('mock-settings')
+    const settings = raw ? JSON.parse(raw) : {}
+    localStorage.setItem('mock-settings', JSON.stringify({ ...settings, zoom: Math.round(z * 100) }))
+  }, zoom)
+  await page.reload()
+  await page.waitForLoadState('networkidle')
+  await expect(page.locator('[data-testid="status-total"]')).toBeVisible()
 }
 
 /** 文字实际裁剪：内容宽于可视宽且没有换行空间 */
@@ -164,7 +171,7 @@ for (const size of MATRIX) {
     const menuBox = await menu.boundingBox()
     expect(menuBox).not.toBeNull()
     expect(menuBox!.width).toBeGreaterThanOrEqual(144)
-    expect(menuBox!.x + menuBox!.width).toBeLessThanOrEqual(size.width * size.zoom + 1)
+    expect(menuBox!.x + menuBox!.width).toBeLessThanOrEqual(size.width + 1)
     await shot(page, size.tag, '01-check-scope')
     await page.keyboard.press('Escape')
 
@@ -175,8 +182,10 @@ for (const size of MATRIX) {
     expect(navClipped, '设置导航文字被裁剪').toEqual([])
     const modalBox = await page.locator('[data-testid="modal-settings"]').boundingBox()
     expect(modalBox).not.toBeNull()
-    expect(modalBox!.width).toBeLessThanOrEqual(Math.min(860, size.width * 0.92) * size.zoom + 1)
-    expect(modalBox!.height).toBeLessThanOrEqual(Math.min(620, size.height * 0.9) * size.zoom + 1)
+    expect(modalBox!.width).toBeLessThanOrEqual(size.width + 1)
+    expect(modalBox!.x + modalBox!.width).toBeLessThanOrEqual(size.width + 1)
+    expect(modalBox!.height).toBeLessThanOrEqual(size.height + 1)
+    expect(modalBox!.y + modalBox!.height).toBeLessThanOrEqual(size.height + 1)
     await shot(page, size.tag, '02-settings')
     await page.keyboard.press('Escape')
     await expect(page.locator('[data-testid="modal-settings"]')).toBeHidden()

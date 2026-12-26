@@ -263,5 +263,5 @@ git status --short
 |04A|备份管理入口|已完成|SettingsModal 45 项、BackupManagerModal 14 项单测通过；e2e backup-settings 4 项、ui-05/ui-06 15 项通过。下一步 04B|
 |04B|锁定与恢复保护|已完成|Rust 216 项通过（新增完整恢复/仅补缺失/锁定拒绝/过期指纹用例）；BackupManagerModal 16 项、SettingsModal 45 项单测通过；e2e backup-settings 5 项通过。下一步 05|
 |05|筛选方案按需展开|已完成|Store 146 项、全量 676 项单测通过；e2e tag-filter 10 项、stage03-workspace 9 项、collection 5 项通过。下一步 06A|
-|06A|视觉、键盘与缩放矩阵|待执行|模拟数据|
+|06A|视觉、键盘与缩放矩阵|已完成|八主题×浅深×两尺寸 32 项、用户截图场景、缩放 6 项、键盘与缺陷回归共 42 项通过；theme 12 项、visual-matrix 6 项通过。修复标签焦点环被主题覆盖的问题。截图 output/ui-simplify/06A-*。下一步 06B|
 |06B|最终回归和交付|待执行|等待用户确认合并|
