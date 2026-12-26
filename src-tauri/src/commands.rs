@@ -10,6 +10,8 @@ use tauri_plugin_autostart::ManagerExt as _;
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, ShortcutState};
 
 static ACTION_LOCK: Mutex<()> = Mutex::new(());
+#[path = "browser_store.rs"]
+pub(crate) mod browser_store;
 
 static LAST_WINDOW_SAVE_MS: AtomicU64 = AtomicU64::new(0);
 
@@ -238,7 +240,12 @@ fn apply_action(data: &mut data::AppData, action: ActionRequest) -> Result<(), S
                 }
             }
             if let Some(value) = category_id { site.category_id = if value.is_empty() { None } else { Some(value) }; }
-            if let Some(value) = tags { site.tags = value; }
+            if let Some(value) = tags {
+                for tag in &value {
+                    if !data.tags.contains(tag) { data.tags.push(tag.clone()); }
+                }
+                site.tags = value;
+            }
             if let Some(value) = note { site.note = value; }
             if let Some(value) = starred { site.activity.starred = value; }
             if let Some(value) = favicon_path { site.favicon_path = if value.is_empty() { None } else { Some(value) }; }
