@@ -16,6 +16,7 @@
 - **检测** 可按分类、标签、所选或全部检测，区分访问受限、页面异常和失效。连续两轮连接失败并复核后才标记失效。定时检测默认关闭，仅在软件运行时执行，可限定为未检测或超过 30 天未检测的站点。
 - **导入导出** 支持浏览器书签 HTML、Markdown、JSON。导入前预览新增、冲突、重复和无效数量。HTML 合并，Markdown 可合并或覆盖，JSON 用于整库恢复。
 - **外观** 支持亮色、暗色、跟随系统、配色与界面缩放。
+- **浏览器扩展** 在「设置 → 浏览器扩展」开启本机服务并复制通信密钥。配套 Chrome / Edge 扩展支持工具栏弹窗，以及网页、链接、选中文字的右键收藏，可编辑分类、标签、星标和备注。扩展为独立本地测试版，安装与独立构建见 [extension/README.md](extension/README.md)。
 
 ## 技术栈
 
@@ -55,6 +56,15 @@ npx playwright test
 cargo test --locked --manifest-path src-tauri/Cargo.toml
 ```
 
+浏览器扩展有独立依赖、测试和版本号，安装与加载方式见 [extension/README.md](extension/README.md)：
+
+```bash
+npm --prefix extension ci
+npm --prefix extension run check
+npm --prefix extension test
+npm --prefix extension run pack
+```
+
 本地完整打包需要更新签名私钥。仅验证安装器时可跳过更新产物，详见 [开发说明](AGENTS.md)。
 
 ### 结构说明
@@ -78,11 +88,11 @@ src-tauri/            # Rust 后端
 
 ## 发布流程
 
-推送版本标签（如 `v0.4.0`）会自动触发 [GitHub Actions](.github/workflows/release.yml) 在云端构建安装包并创建 Release：
+推送版本标签（如 `v0.8.0`）会自动触发 [GitHub Actions](.github/workflows/release.yml) 在云端构建安装包并创建 Release：
 
 ```bash
-git tag v0.4.0
-git push origin v0.4.0
+git tag v0.8.0
+git push origin v0.8.0
 ```
 
 ## 许可证
