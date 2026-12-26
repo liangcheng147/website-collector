@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref, onMounted } from 'vue'
-import { ArrowLeft, Bookmark, Eye, EyeOff, Settings, Unplug } from 'lucide-vue-next'
+import { ArrowLeft, Bookmark, CircleAlert, Eye, EyeOff, Settings, Unplug } from 'lucide-vue-next'
 import { api, configuration, errors, target, type Config, type Entry, type Lookup } from './api'
 import Editor from './Editor.vue'
 
@@ -44,14 +44,15 @@ async function connect() {
       openSettings()
       return
     }
+    await api(config.value, 'status')
+    online.value = true
     if (!target(entry.value.url)) {
       error.value = '此页面无法收藏，请在普通 HTTP 或 HTTPS 网页中使用。'
       return
     }
-    await api(config.value, 'status')
-    online.value = true
     data.value = await api(config.value, 'lookup', { url: entry.value.url })
   } catch (e) {
+    if (typeof e === 'number' && [0, 401, 504].includes(e)) online.value = false
     error.value = typeof e === 'number' ? errors[e] || errors[0] : '读取页面失败，请重新打开扩展。'
   } finally {
     loading.value = false
@@ -146,9 +147,10 @@ onMounted(async () => {
   </template>
   <div v-else-if="loading" class="empty">正在连接归集…</div>
   <div v-else-if="error" class="empty">
-    <Unplug />
+    <Unplug v-if="!online" />
+    <CircleAlert v-else />
     <p role="alert">{{ error }}</p>
-    <button v-if="entry && target(entry.url)" class="primary" @click="connect">重新连接</button>
+    <button v-if="entry && (!online || target(entry.url))" class="primary" @click="connect">重新连接</button>
   </div>
   <div v-show="!settings" class="editor">
     <Editor

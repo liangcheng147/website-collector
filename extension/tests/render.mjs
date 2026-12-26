@@ -54,6 +54,88 @@ for (const channel of ['chrome','msedge']) {
       assert.equal(await p.locator('footer').evaluate(el=>el.getBoundingClientRect().bottom<=innerHeight+1),true)
       await ctx.close()
     }
+    async function restrictedPopup(reachable) {
+      const state = { reachable, status: 0, lookup: 0 }
+      const ctx = await browser.newContext({ viewport: { width: 380, height: 590 }, colorScheme: 'light' })
+      try {
+        const p = await ctx.newPage()
+        p.setDefaultTimeout(6000)
+        await ctx.route('**/*', async (route) => {
+          const u = new URL(route.request().url())
+          if (u.hostname === '127.0.0.1') {
+            if (route.request().method() === 'OPTIONS')
+              return route.fulfill({
+                status: 204,
+                headers: {
+                  'Access-Control-Allow-Origin': '*',
+                  'Access-Control-Allow-Headers': 'authorization, content-type',
+                  'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+                },
+              })
+            if (u.pathname === '/v1/status') {
+              state.status++
+              if (state.reachable)
+                return route.fulfill({
+                  json: { service: 'guiji', version: 1 },
+                  headers: { 'Access-Control-Allow-Origin': '*' },
+                })
+              return route.abort()
+            }
+            if (u.pathname === '/v1/lookup' && route.request().method() === 'GET') state.lookup++
+            return route.abort()
+          }
+          const name = u.pathname.slice(1)
+          if (u.hostname !== 'test.invalid' || !/^([a-zA-Z0-9_-]+\/)?[a-zA-Z0-9_-]+\.(html|css|js)$/.test(name)) return route.abort()
+          const type = name.endsWith('.css') ? 'text/css' : name.endsWith('.js') ? 'text/javascript' : 'text/html'
+          await route.fulfill({ body: readFileSync('dist/' + name), contentType: type + '; charset=utf-8' })
+        })
+        await p.addInitScript(() => {
+          Object.assign(window.chrome, {
+            tabs: { query: async () => [{ title: '扩展管理', url: 'chrome://extensions/' }] },
+            storage: { local: { get: async () => ({ connection: { port: 29120, key: 'fixture' } }) } },
+            runtime: { sendMessage: async () => ({ error: 500 }) },
+          })
+        })
+        await p.goto('https://test.invalid/index.html?window=preview')
+        return { p, state, ctx }
+      } catch (e) {
+        await ctx.close()
+        throw e
+      }
+    }
+    async function expectStatus(p, text) {
+      try {
+        await p.waitForFunction((value) => document.querySelector('header .status')?.textContent?.trim() === value, text)
+      } catch {
+        assert.equal((await p.locator('header .status').textContent()).trim(), text)
+      }
+    }
+
+    const online = await restrictedPopup(true)
+    try {
+      await expectStatus(online.p, '已连接')
+      await online.p.getByText('此页面无法收藏，请在普通 HTTP 或 HTTPS 网页中使用。').waitFor()
+      assert.equal(online.state.status, 1)
+      assert.equal(online.state.lookup, 0)
+    } finally {
+      await online.ctx.close()
+    }
+
+    const offline = await restrictedPopup(false)
+    try {
+      await expectStatus(offline.p, '未连接')
+      await offline.p.getByText('未连接到归集，请先启动客户端并开启浏览器集成。').waitFor()
+      const retry = offline.p.getByText('重新连接', { exact: true })
+      await retry.waitFor()
+      offline.state.reachable = true
+      await retry.click()
+      await expectStatus(offline.p, '已连接')
+      await offline.p.getByText('此页面无法收藏，请在普通 HTTP 或 HTTPS 网页中使用。').waitFor()
+      assert.equal(offline.state.status, 2)
+      assert.equal(offline.state.lookup, 0)
+    } finally {
+      await offline.ctx.close()
+    }
     console.log(channel,browser.version(),'UI passed (mocked extension APIs)')
   } finally {await browser.close()}
 }

@@ -59,14 +59,14 @@ try {
   const errors = []
   ctx.on('weberror', (e) => errors.push(e.error().message))
   const url = 'https://example.org/demo#one'
-  async function popup(selection = '') {
+  async function popup(selection = '', entryUrl = url, entryTitle = '测试网站') {
     const capture = 'capture-' + randomBytes(10).toString('hex')
     await worker.evaluate(
-      ({ capture, url, selection }) =>
+      ({ capture, url, selection, title }) =>
         chrome.storage.session.set({
-          [capture]: { entry: { url, title: '测试网站', selection }, expires: Date.now() + 60000 },
+          [capture]: { entry: { url, title, selection }, expires: Date.now() + 60000 },
         }),
-      { capture, url, selection },
+      { capture, url: entryUrl, selection, title: entryTitle },
     )
     const p = await ctx.newPage()
     await p.setViewportSize({ width: 380, height: 590 })
@@ -134,6 +134,15 @@ try {
     return view?.document.querySelector('#name')?.value==='Toolbar test'
   })
   await latest.close()
+  const restricted = await popup('', 'chrome://extensions/', '扩展管理')
+  try {
+    await restricted.locator('header .status', { hasText: '已连接' }).waitFor()
+    await restricted.getByText('此页面无法收藏，请在普通 HTTP 或 HTTPS 网页中使用。').waitFor()
+    assert.equal(await restricted.locator('#save').count(), 0)
+    assert.equal(await restricted.getByText('重新连接', { exact: true }).count(), 0)
+  } finally {
+    await restricted.close()
+  }
   assert.deepEqual(errors, [])
   console.log(channel, 'pairing, create, edit, conflicts passed', page.url())
 } finally {
