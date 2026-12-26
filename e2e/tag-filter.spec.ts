@@ -96,6 +96,8 @@ test('顶部多选按 OR 合并、角标计 1，行内标签替换为单选', as
   await menu.getByText('下载', { exact: true }).click()
   await expect(page.locator('[data-testid="filter-count"]')).toHaveText('1')
   await page.keyboard.press('Escape')
+  await page.keyboard.press('Escape')
+  await expect(page.locator('[data-testid="filter-panel"]')).toHaveCount(0)
   await expect(rows(page)).toHaveCount(3)
   await expect(page.locator('[data-site-id="s-a"]')).toHaveCount(1)
 
@@ -160,6 +162,92 @@ test('全局清除筛选恢复全部并清空关键词，与仅清除标签区�
   await expect(page.locator('[data-testid="search-input"] input')).toHaveValue('')
   await expect(page.locator('.sidebar .tag-chip.active')).toHaveCount(0)
   await expect(page.locator('[data-testid="filter-count"]')).toHaveCount(0)
+})
+
+test('组合筛选角标按四组计数：工作＋软件/下载＋正常为 3，结果 A、B', async ({ page }) => {
+  await page.locator('.tree-row[data-category-id="work"]').click()
+  await page.locator('[data-testid="filter-toggle"]').click()
+  await page.locator('[data-testid="tag-filter"] .n-base-selection').click()
+  const menu = page.locator('[data-testid="tag-filter-menu"]')
+  await menu.getByText('软件', { exact: true }).click()
+  await menu.getByText('下载', { exact: true }).click()
+  await page.keyboard.press('Escape')
+  await page.locator('[data-testid="filter-status"] .n-base-selection').click()
+  await page.locator('.n-base-select-option').filter({ hasText: /^正常$/ }).click()
+  await expect(page.locator('[data-testid="filter-status"]')).toContainText('正常')
+  await expect(page.locator('[data-testid="filter-count"]')).toHaveText('3')
+  await expect(page.locator('[data-testid="filter-active-count"]')).toContainText('已生效 3 项')
+  await expect(rows(page)).toHaveCount(2)
+  await expect(page.locator('[data-site-id="s-a"]')).toBeVisible()
+  await expect(page.locator('[data-site-id="s-b"]')).toBeVisible()
+})
+
+test('保存方案后重置、刷新、重新应用恢复结果与角标，删除方案不影响收藏', async ({ page }) => {
+  await page.locator('.tree-row[data-category-id="work"]').click()
+  await page.locator('[data-testid="filter-toggle"]').click()
+  await page.locator('[data-testid="tag-filter"] .n-base-selection').click()
+  const menu = page.locator('[data-testid="tag-filter-menu"]')
+  await menu.getByText('软件', { exact: true }).click()
+  await menu.getByText('下载', { exact: true }).click()
+  await page.keyboard.press('Escape')
+  await page.locator('[data-testid="filter-status"] .n-base-selection').click()
+  await page.locator('.n-base-select-option').filter({ hasText: /^正常$/ }).click()
+  await expect(page.locator('[data-testid="filter-count"]')).toHaveText('3')
+
+  await page.locator('[data-testid="filter-saved-toggle"]').click()
+  await page.locator('[data-testid="filter-name"] input').fill('工作常用')
+  await page.locator('[data-testid="filter-save"]').click()
+  await expect(page.locator('.saved-row')).toContainText('工作常用')
+
+  await page.locator('[data-testid="filter-reset"]').click()
+  await expect(page.locator('[data-testid="filter-count"]')).toHaveCount(0)
+  await expect(rows(page)).toHaveCount(5)
+
+  // 刷新后重新应用
+  await page.reload()
+  await page.waitForLoadState('networkidle')
+  await page.locator('[data-testid="filter-toggle"]').click()
+  await expect(page.locator('[data-testid="filter-saved-toggle"]')).toHaveText('保存与应用筛选方案（1）')
+  await page.locator('[data-testid="filter-saved-toggle"]').click()
+  await page.locator('[data-testid^="filter-apply-"]').click()
+  await expect(page.locator('[data-testid="filter-count"]')).toHaveText('3')
+  await expect(rows(page)).toHaveCount(2)
+
+  // 删除方案不影响收藏
+  await page.locator('[data-testid^="filter-delete-"]').click()
+  await expect(page.locator('.saved-row')).toHaveCount(0)
+  await page.keyboard.press('Escape')
+  await expect(rows(page)).toHaveCount(2)
+  await expect(page.locator('[data-testid="status-total"]')).toContainText('共 5 个')
+})
+
+test('0 个方案可展开创建第一个，长名称省略并保留可访问全名', async ({ page }) => {
+  await page.locator('[data-testid="filter-toggle"]').click()
+  await expect(page.locator('[data-testid="filter-saved-toggle"]')).toHaveText('保存与应用筛选方案（0）')
+  await page.locator('[data-testid="filter-saved-toggle"]').click()
+  await expect(page.locator('[data-testid="filter-name"]')).toBeVisible()
+  await expect(page.locator('.filter-saved-empty')).toContainText('还没有保存的筛选方案')
+
+  const longName = '工作分类下同时勾选软件和下载并且只要正常状态的常用组合'
+  await page.locator('[data-testid="filter-name"] input').fill(longName)
+  await page.locator('[data-testid="filter-save"]').click()
+  const name = page.locator('.saved-name')
+  await expect(name).toHaveAttribute('title', longName)
+  await expect(name).toHaveAttribute('aria-label', '筛选方案 ' + longName)
+  const overflow = await name.evaluate(el => el.scrollWidth > el.clientWidth)
+  expect(overflow).toBe(true)
+})
+
+test('Esc 先关下拉再关筛选层，焦点回筛选按钮', async ({ page }) => {
+  await page.locator('[data-testid="filter-toggle"]').click()
+  await page.locator('[data-testid="tag-filter"] .n-base-selection').click()
+  await expect(page.locator('[data-testid="tag-filter-menu"]')).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(page.locator('[data-testid="tag-filter-menu"]')).toBeHidden()
+  await expect(page.locator('[data-testid="filter-panel"]')).toBeVisible()
+  await page.keyboard.press('Escape')
+  await expect(page.locator('[data-testid="filter-panel"]')).toHaveCount(0)
+  await expect(page.locator('[data-testid="filter-toggle"]')).toBeFocused()
 })
 
 test('当前标签检测范围：单选 A、B，多选 A、B、C，无标签不检测全部', async ({ page }) => {

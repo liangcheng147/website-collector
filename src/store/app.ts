@@ -172,11 +172,12 @@ export const useAppStore = defineStore('app', {
       if (!sortKey && state.view.kind === 'all' && state.settings.starFirst !== false) list.sort((a, b) => Number(!!b.starred) - Number(!!a.starred))
       return list
     },
-    /** 非默认筛选维度数量，用于顶栏角标 */
+    /** 非默认筛选维度数量，用于顶栏角标：分类、标签、状态、时间四组；多标签算一组。 */
     activeFilterCount(): number {
       const f = this.filters
       let n = 0
-      if (f.categoryId !== null) n++
+      // 分类视图等同于分类筛选；全部/星标/最近访问等主导航范围不计入
+      if (f.categoryId !== null || (this.view.kind === 'category' && !!this.view.id)) n++
       if (f.tags.length) n++
       if (f.status !== 'all') n++
       if (f.timeRange !== 'all') n++
@@ -638,7 +639,12 @@ export const useAppStore = defineStore('app', {
     saveFilter(name: string): boolean {
       const trimmed = name.trim()
       if (!trimmed) return false
-      const entry: SavedFilter = { id: this.id_gen(), name: trimmed, search: this.search, filters: cloneFilters(this.filters) }
+      // 分类视图等同于分类筛选：保存时写入生效分类，重新应用后才能恢复同样结果
+      const effectiveCategory = this.filters.categoryId
+        ?? (this.view.kind === 'category' ? this.view.id ?? null : null)
+      const filters = cloneFilters(this.filters)
+      filters.categoryId = effectiveCategory
+      const entry: SavedFilter = { id: this.id_gen(), name: trimmed, search: this.search, filters }
       const idx = this.savedFilters.findIndex(f => f.name === trimmed)
       if (idx >= 0) this.savedFilters[idx] = entry
       else this.savedFilters.push(entry)

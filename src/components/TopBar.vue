@@ -1,10 +1,10 @@
 <script setup lang="ts">
-import { computed, ref, watch, onUnmounted, onMounted } from 'vue'
+import { computed, reactive, ref, watch, onUnmounted, onMounted } from 'vue'
 import type { HTMLAttributes } from 'vue'
 import { NInput, NSelect, NButton, NPopover, NDropdown } from 'naive-ui'
 import {
   Plus, Settings, Square, Activity, Search, SlidersHorizontal, Trash2,
-  ChevronDown,
+  ChevronDown, ChevronRight,
 } from 'lucide-vue-next'
 import { useAppStore, UNCATEGORIZED_ID } from '../store/app'
 import { SEARCH_HISTORY_CLEARED_EVENT } from '../store/settings'
@@ -91,16 +91,45 @@ watch(q, (v) => {
   timer = setTimeout(() => { store.search = v }, 95)
 })
 const filterOpen = ref(false)
+const filterBtnEl = ref<{ $el?: unknown } | null>(null)
+/** 弹层宽度按可用视口收敛，窄屏或高倍缩放时不超出窗口。 */
+const filterWidth = ref(330)
+function syncFilterWidth() {
+  filterWidth.value = Math.max(240, Math.min(330, window.innerWidth - 24))
+}
+/** 四个下拉菜单的展开态：Esc 先关菜单，再关筛选层。 */
+const menuOpen = reactive({ category: false, tags: false, status: false, time: false })
+function anyMenuOpen() {
+  return menuOpen.category || menuOpen.tags || menuOpen.status || menuOpen.time
+}
+function closeMenus() {
+  menuOpen.category = menuOpen.tags = menuOpen.status = menuOpen.time = false
+}
+/** 低频的保存/应用区默认折叠；每次打开筛选层都回到折叠，不清空已生效条件与已保存方案。 */
+const savedOpen = ref(false)
+watch(filterOpen, (open) => { if (open) savedOpen.value = false })
+function onSaveEnter(e: KeyboardEvent) {
+  // 输入法组词阶段不要误触发保存
+  if (e.isComposing) return
+  saveCurrentFilter()
+}
 function onEscape(e: KeyboardEvent) {
   if (e.key !== 'Escape' || !filterOpen.value) return
   e.preventDefault()
   e.stopPropagation()
+  if (anyMenuOpen()) {
+    closeMenus()
+    return
+  }
   filterOpen.value = false
+  const el = filterBtnEl.value?.$el
+  if (el instanceof HTMLElement) el.focus()
 }
 onUnmounted(() => {
   if (timer) clearTimeout(timer)
   if (blurTimer) clearTimeout(blurTimer)
   window.removeEventListener('keydown', onEscape, true)
+  window.removeEventListener('resize', syncFilterWidth)
   window.removeEventListener(SEARCH_HISTORY_CLEARED_EVENT, clearRecent)
 })
 // 输入法组合结束后再写入延迟检索，避免拼音组合期间结果闪烁
@@ -110,7 +139,9 @@ function onSearchInput(value: string) {
 }
 onMounted(() => {
   window.addEventListener('keydown', onEscape, true)
+  window.addEventListener('resize', syncFilterWidth)
   window.addEventListener(SEARCH_HISTORY_CLEARED_EVENT, clearRecent)
+  syncFilterWidth()
   // 供输入法组合态测试/事件监听保留
   void onSearchInput
 })
@@ -216,9 +247,10 @@ function onMoreMenu(key: string) {
       </div>
     </div>
 
-    <n-popover v-model:show="filterOpen" trigger="click" placement="bottom-start" :width="330">
+    <n-popover v-model:show="filterOpen" trigger="click" placement="bottom-start" :width="filterWidth">
       <template #trigger>
         <n-button
+          ref="filterBtnEl"
           class="topbar-btn filter-btn"
           quaternary
           data-testid="filter-toggle"
@@ -234,10 +266,11 @@ function onMoreMenu(key: string) {
           <n-button quaternary size="tiny" data-testid="filter-reset" @click="reset">重置</n-button>
         </div>
         <label class="filter-label" id="filter-label-category">分类</label>
-        <n-select v-model:value="categoryFilter" data-testid="filter-category" size="small" :options="categoryFilterOptions" aria-labelledby="filter-label-category" />
+        <n-select v-model:value="categoryFilter" v-model:show="menuOpen.category" data-testid="filter-category" size="small" :options="categoryFilterOptions" aria-labelledby="filter-label-category" />
         <label class="filter-label" id="filter-label-tags">标签（任一匹配）</label>
         <n-select
           v-model:value="tagFilter"
+          v-model:show="menuOpen.tags"
           multiple
           data-testid="tag-filter"
           :options="tagOptions"
@@ -247,24 +280,40 @@ function onMoreMenu(key: string) {
           placeholder="选择标签"
         />
         <label class="filter-label" id="filter-label-status">状态</label>
-        <n-select v-model:value="statusFilter" data-testid="filter-status" size="small" :options="statusOptions" aria-labelledby="filter-label-status" />
+        <n-select v-model:value="statusFilter" v-model:show="menuOpen.status" data-testid="filter-status" size="small" :options="statusOptions" aria-labelledby="filter-label-status" />
         <label class="filter-label" id="filter-label-time">时间</label>
-        <n-select v-model:value="timeFilter" data-testid="filter-time" size="small" :options="timeOptions" aria-labelledby="filter-label-time" />
-        <div class="filter-save">
-          <n-input
-            v-model:value="newFilterName"
-            data-testid="filter-name"
-            size="small"
-            placeholder="筛选名称"
-            @keyup.enter="saveCurrentFilter"
-          />
-          <n-button size="small" type="primary" data-testid="filter-save" @click="saveCurrentFilter">保存</n-button>
-        </div>
-        <div v-if="store.savedFilters.length" class="saved-list">
-          <div v-for="f in store.savedFilters" :key="f.id" class="saved-row">
-            <span class="saved-name" :title="f.name">{{ f.name }}</span>
-            <n-button quaternary size="tiny" :data-testid="'filter-apply-' + f.id" @click="store.applySavedFilter(f.id)">应用</n-button>
-            <n-button quaternary size="tiny" :data-testid="'filter-delete-' + f.id" @click="store.deleteSavedFilter(f.id)"><Trash2 :size="12" /></n-button>
+        <n-select v-model:value="timeFilter" v-model:show="menuOpen.time" data-testid="filter-time" size="small" :options="timeOptions" aria-labelledby="filter-label-time" />
+        <div class="filter-saved">
+          <button
+            type="button"
+            class="filter-saved-toggle"
+            data-testid="filter-saved-toggle"
+            :aria-expanded="savedOpen"
+            aria-controls="filter-saved-body"
+            @click="savedOpen = !savedOpen"
+          >
+            <ChevronRight v-if="!savedOpen" :size="13" /><ChevronDown v-else :size="13" />
+            保存与应用筛选方案（{{ store.savedFilters.length }}）
+          </button>
+          <div v-if="savedOpen" id="filter-saved-body" class="filter-saved-body">
+            <div class="filter-save">
+              <n-input
+                v-model:value="newFilterName"
+                data-testid="filter-name"
+                size="small"
+                placeholder="筛选名称"
+                @keyup.enter="onSaveEnter"
+              />
+              <n-button size="small" type="primary" data-testid="filter-save" @click="saveCurrentFilter">保存</n-button>
+            </div>
+            <div v-if="store.savedFilters.length" class="saved-list">
+              <div v-for="f in store.savedFilters" :key="f.id" class="saved-row">
+                <span class="saved-name" :title="f.name" :aria-label="'筛选方案 ' + f.name">{{ f.name }}</span>
+                <n-button quaternary size="tiny" :data-testid="'filter-apply-' + f.id" @click="store.applySavedFilter(f.id)">应用</n-button>
+                <n-button quaternary size="tiny" :data-testid="'filter-delete-' + f.id" @click="store.deleteSavedFilter(f.id)"><Trash2 :size="12" /></n-button>
+              </div>
+            </div>
+            <p v-else class="filter-saved-empty">还没有保存的筛选方案</p>
           </div>
         </div>
       </div>
