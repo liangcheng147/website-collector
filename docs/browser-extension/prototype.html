@@ -1,0 +1,531 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; img-src data:">
+<title>归集 · 浏览器扩展交互原型</title>
+<style>
+*{box-sizing:border-box}
+:root{--bg:#fff;--fg:#20292b;--mut:#58696c;--line:#e1e7e7;--bd:#b9c7c7;--side:#f6f8f8;--hover:#eef3f2;--p:#006f66;--on:#fff;--soft:#dcf2ed;--desk:#eff3f3;--ok:#19865d;--err:#b23e36;--shadow:0 12px 40px #112e3024,0 2px 7px #112e3014}
+:root.dark{color-scheme:dark;--bg:#1b2023;--fg:#e6edef;--mut:#a3b0b6;--line:#343d40;--bd:#526064;--side:#20272a;--hover:#283233;--p:#56d5c3;--on:#0c2a29;--soft:#193f3d;--desk:#111719;--ok:#66d8a5;--err:#ffaaa1;--shadow:0 12px 40px #0006}
+body{margin:0;color:var(--fg);font:14px/1.55 "Segoe UI","Microsoft YaHei UI",system-ui,sans-serif;background:var(--desk)}
+svg.i{height:17px;width:17px;flex:none;stroke:currentColor;stroke-width:1.8;fill:none;stroke-linecap:round;stroke-linejoin:round}
+button,input,textarea,select{font:inherit;color:inherit;min-width:0}
+button,.row,.logo{display:flex;align-items:center;gap:8px}
+button{justify-content:center;border-radius:6px;cursor:pointer;padding:7px 12px;border:1px solid transparent;background:none;transition:background .12s}
+button:hover:not(:disabled){background:var(--hover)}
+button:disabled,fieldset:disabled button{cursor:default;opacity:.55}
+button:focus-visible{outline:2px solid var(--p);outline-offset:-2px}
+input,textarea,select,.field{width:100%;background:var(--bg);border:1px solid var(--bd);padding:7px 10px;border-radius:6px;outline:none;display:block}
+input:focus,textarea:focus,select:focus,.field:focus-within,.field[aria-expanded=true]{border-color:var(--p);box-shadow:inset 0 0 0 .5px var(--p)}
+input::placeholder,textarea::placeholder{color:var(--mut);opacity:.86}
+textarea{resize:vertical;min-height:66px;max-height:142px;line-height:1.5}
+fieldset{border:0;margin:0;padding:0;min-width:0}
+small,.muted,.desc{color:var(--mut);font-size:13px}
+.split{justify-content:space-between}
+.icon{padding:6px;color:var(--mut);flex:none}
+.primary,.mark{background:var(--p);color:var(--on);font-weight:600}
+.primary:hover:not(:disabled){background:var(--p);filter:brightness(1.1)}
+.mark{display:grid;place-items:center;width:29px;height:29px;border-radius:7px}
+.ghost{border-color:var(--bd);background:var(--bg)}
+.link{color:var(--p);padding:6px}
+.logo{font-weight:650;font-size:17px}
+header{border-bottom:1px solid var(--line);background:var(--bg)}
+header>div,main{max-width:1150px;margin:auto;padding:0 22px}
+header>div{height:74px;display:grid;align-items:center;grid-template-columns:1fr auto 1fr;gap:16px}
+header .row:last-child{justify-content:flex-end}
+header small{border-left:1px solid var(--line);padding-left:12px;margin-left:4px;font-weight:400}
+nav{display:flex;gap:4px;border-radius:9px;padding:4px;background:var(--desk)}
+nav button{padding:7px 17px;color:var(--mut)}
+nav button.active{background:var(--bg);color:var(--p);font-weight:600;box-shadow:0 1px 4px #18363218}
+main{padding-top:32px;padding-bottom:24px}
+.demo{display:grid;grid-template-columns:165px minmax(0,1fr);gap:30px;align-items:start}
+aside{display:grid;gap:4px}
+aside button,.settingsNav div{justify-content:flex-start;gap:10px;padding:9px 12px}
+aside button.active,.settingsNav .active{background:var(--soft);color:var(--p);font-weight:600}
+aside button:not(.active):hover{background:var(--bg)}
+.kicker{font-size:12px;color:var(--mut);font-weight:600;margin:6px 12px 9px;letter-spacing:.08em}
+.rule{background:var(--line);height:1px;margin:10px 0}
+.hint{margin:17px 0;color:var(--mut);font-size:13px;display:flex;gap:7px;align-items:flex-start}
+.hint svg{margin-top:2px}
+.window,.desktop{border:1px solid var(--bd);background:var(--bg);border-radius:13px;box-shadow:0 6px 22px #1929250b;overflow:hidden;position:relative}
+.bar{background:var(--side);border-bottom:1px solid var(--line);height:54px;padding:0 16px;gap:14px;color:var(--mut)}
+.address{background:var(--bg);border:1px solid var(--line);padding:5px 14px;border-radius:24px;flex:1;min-width:0;font-size:13px;overflow:hidden;white-space:nowrap}
+.address svg.i{width:14px}
+#pin{color:var(--p);padding:7px;background:var(--soft)}
+#pin svg{fill:var(--p);width:18px;height:18px}
+.stage{position:relative;min-height:548px;background:var(--bg);display:flex;align-items:flex-start;justify-content:flex-end}
+.article{position:absolute;inset:0;overflow:hidden;user-select:none;background:var(--bg)}
+.paper{padding:28px 36px 18px;max-width:448px;color:var(--fg)}
+.paper>div:first-child{font:600 16px Georgia,serif;letter-spacing:.02em}
+.paper h1{font:700 30px/1.4 "Noto Serif SC",serif;margin:14px 0 9px}
+.paper p{font:15px/2 "Noto Serif SC",serif;letter-spacing:.035em;margin:12px 0;color:var(--mut)}
+.paper small{font-size:12px;letter-spacing:.06em}
+.landscape{width:100%;display:block;height:204px;background:#c9ded6}
+.dark .landscape{filter:brightness(.69)}
+.form{width:380px;max-width:calc(100% - 24px);background:var(--bg);box-shadow:var(--shadow);position:relative;border:1px solid var(--line);border-radius:10px;margin:10px 38px 20px 0;overflow:hidden}
+.formTop,.formFoot{padding:11px 16px;background:var(--side);border-bottom:1px solid var(--line)}
+.formTop .logo{font-size:15px}
+.formTop .mark{width:25px;height:25px;border-radius:6px}
+.formFoot{padding:12px 16px;border-top:1px solid var(--line);border-bottom:none}
+.formFoot .primary{min-width:110px}
+.status{font-size:12px;color:var(--mut);white-space:nowrap;gap:6px}
+.dot{width:7px;height:7px;border-radius:50%;background:var(--mut)}
+.dot.live{background:var(--ok)}
+.inside{padding:14px 18px 18px;max-height:465px;overflow:auto;scrollbar-width:thin}
+.titlebar{font-weight:600}
+.source{gap:9px;overflow:hidden;min-width:0}
+.source>span:last-child{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.favicon{width:24px;height:24px;background:#285949;color:#eaffee;border-radius:6px;display:grid;place-items:center;flex:none}
+.star svg.i{width:20px;height:20px}
+.star[aria-pressed=true] svg{color:#b76a00;fill:#ffcc50}
+label,.caption{display:block;font-size:13px;font-weight:550;margin:12px 0 5px}
+label.row small{font-weight:400;font-size:12px}
+.field{display:flex;align-items:center;justify-content:space-between;gap:5px;text-align:left;flex-wrap:wrap}
+.field>span:first-child{flex:1;overflow-wrap:anywhere}
+.field input{border:none;padding:0;outline:none;box-shadow:none;flex:1;min-width:85px}
+.field>.i{color:var(--mut)}
+.tag{font-size:13px;padding:2px 6px;background:var(--soft);color:var(--p);border-radius:4px;gap:4px;overflow-wrap:anywhere}
+.tag .i{height:13px;width:13px}
+.choice{margin-top:6px;border:1px solid var(--line);border-radius:6px;background:var(--side);padding:8px}
+.choice button{font-size:13px;padding:5px 8px;overflow-wrap:anywhere}
+.choice .list{max-height:137px;overflow:auto;scrollbar-width:thin}
+.list button{justify-content:flex-start;width:100%;text-align:left}
+.list .active,.chipset button.active{background:var(--soft);color:var(--p)}
+.choice small{display:block;padding:5px 4px;font-size:12px}
+.chipset{display:flex;gap:5px;flex-wrap:wrap}
+.chipset button{padding:4px 8px;background:var(--bg);border-color:var(--line)}
+.info,.error{font-size:13px;padding:8px 10px;background:var(--soft);color:var(--p);border-radius:6px;margin:8px 0 0;overflow-wrap:anywhere}
+.error{color:var(--err);background:color-mix(in srgb,var(--err) 8%,var(--bg))}
+.empty{text-align:center;padding:38px 20px}
+.empty>svg.i{width:32px;height:32px;color:var(--mut)}
+.empty h3{font-size:16px;margin:12px 0 6px}
+.empty p{color:var(--mut);margin:0 0 20px}
+.empty button{margin:auto}
+.closed{z-index:1;width:380px;max-width:100%;padding:42px 16px;margin-right:38px;background:var(--bg);border:1px solid var(--line);border-radius:10px;margin-top:12px}
+.desktop{max-width:1010px;margin:auto}
+.desktop h2,.desktop h3{margin:0;font-size:18px}
+.desktop h3{font-size:15px}
+.dhead{padding:16px 22px;border-bottom:1px solid var(--line)}
+.dbody{display:grid;grid-template-columns:186px minmax(0,1fr)}
+.settingsNav{padding:12px;background:var(--side);border-right:1px solid var(--line);height:min(590px,75vh);overflow:auto;scrollbar-width:thin}
+.settingsNav div{display:flex;align-items:center;color:var(--mut);margin:2px 0;border-radius:6px}
+.panel{padding:8px 26px 22px;max-height:min(590px,75vh);overflow:auto;scrollbar-width:thin}
+.setting{padding:18px 0;border-bottom:1px solid var(--line);gap:16px}
+.setting p,.panel ol,.desc{margin:4px 0 0;line-height:1.75;color:var(--mut);font-size:13px}
+.setting input{width:112px}
+.toggle{background:var(--bd);width:42px;height:24px;border-radius:20px;padding:3px;justify-content:flex-start;flex:none}
+.toggle[aria-checked=true]{background:var(--p)}
+.toggle:before{content:"";background:var(--bg);width:16px;height:16px;border-radius:50%}
+.toggle[aria-checked=true]:before{margin-left:auto}
+button.toggle:hover:not(:disabled){background:var(--mut)}
+.keys{margin:10px 0 0;flex-wrap:wrap}
+.keys input{flex:1;width:auto;min-width:84px}
+.panel ol{padding-left:22px;line-height:2}
+.panel .primary,.panel .ghost{white-space:nowrap}
+.trayArea{min-height:538px;background:linear-gradient(155deg,var(--side),var(--soft));display:flex;flex-direction:column;justify-content:flex-end;align-items:flex-end}
+.trayMenu{width:226px;background:var(--bg);padding:6px;border-radius:8px;box-shadow:var(--shadow);margin:22px 25px 10px 0}
+.trayMenu button{justify-content:flex-start;width:100%;padding:6px 12px}
+.trayMenu .rule{margin:3px}
+.taskbar{background:var(--side);padding:7px 22px;width:100%;justify-content:flex-end}
+.taskbar button{background:var(--soft)}
+.toast{position:fixed;bottom:22px;left:50%;transform:translateX(-50%);background:var(--fg);color:var(--bg);font-size:13px;border-radius:8px;box-shadow:var(--shadow);padding:10px 18px;z-index:5;max-width:96vw}
+[hidden]{display:none!important}
+@media(max-width:1020px){.demo{grid-template-columns:1fr;gap:14px}aside{display:flex;overflow:auto;gap:5px;padding-bottom:4px}aside button{white-space:nowrap;padding:7px}aside .kicker,aside .rule{display:none}header small{display:none}main{padding-top:16px}.paper{width:calc(100% - 395px);padding:20px}.paper h1{font-size:24px}}
+@media(max-width:800px){header>div{height:auto;grid-template-columns:1fr auto;padding:12px;gap:10px}nav{grid-row:2;grid-column:1/3}nav button{flex:1;padding:7px 3px;white-space:nowrap}.settingsNav{display:none}.dbody{display:block}.panel{padding:8px 16px 16px;max-height:none}main{padding:12px}.setting{flex-wrap:wrap}.paper{opacity:.24;width:auto}.stage{justify-content:center;min-height:470px}.form,.closed{margin:12px auto;max-width:calc(100% - 12px)}.bar{gap:8px;padding:0 10px}.bar>.i{display:none}.article{opacity:.55}.keys{gap:4px}.keys .ghost{padding:6px}}
+@media(max-width:420px){main{padding:10px 5px}nav button .i{display:none}.inside{padding:12px}.formFoot,.formTop{padding:10px}.formFoot button{padding:7px}.keys input{width:100%;flex-basis:85%}}
+.demo>*{min-width:0}
+.pageMenu{position:absolute;z-index:2;box-shadow:var(--shadow);background:var(--bg);border-radius:8px;padding:4px;max-width:95%;border:1px solid var(--line)}
+.article{user-select:text}
+</style>
+</head>
+<body>
+<!--
+ISC License
+
+Copyright (c) for portions of Lucide are held by Cole Bemis 2013-2026 as part of Feather (MIT). All other copyright (c) for Lucide are held by Lucide Contributors 2026.
+
+Permission to use, copy, modify, and/or distribute this software for any
+purpose with or without fee is hereby granted, provided that the above
+copyright notice and this permission notice appear in all copies.
+
+THE SOFTWARE IS PROVIDED "AS IS" AND THE AUTHOR DISCLAIMS ALL WARRANTIES
+WITH REGARD TO THIS SOFTWARE INCLUDING ALL IMPLIED WARRANTIES OF
+MERCHANTABILITY AND FITNESS. IN NO EVENT SHALL THE AUTHOR BE LIABLE FOR
+ANY SPECIAL, DIRECT, INDIRECT, OR CONSEQUENTIAL DAMAGES OR ANY DAMAGES
+WHATSOEVER RESULTING FROM LOSS OF USE, DATA OR PROFITS, WHETHER IN AN
+ACTION OF CONTRACT, NEGLIGENCE OR OTHER TORTIOUS ACTION, ARISING OUT OF
+OR IN CONNECTION WITH THE USE OR PERFORMANCE OF THIS SOFTWARE.
+
+- --
+
+The MIT License (MIT) (for portions derived from Feather)
+
+Copyright (c) 2013-2026 Cole Bemis
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+
+-->
+<svg xmlns="http://www.w3.org/2000/svg" width="0" height="0" style="position:absolute"><defs>
+<symbol id="i-Bookmark" viewBox="0 0 24 24"><path d="M17 3a2 2 0 0 1 2 2v15a1 1 0 0 1-1.496.868l-4.512-2.578a2 2 0 0 0-1.984 0l-4.512 2.578A1 1 0 0 1 5 20V5a2 2 0 0 1 2-2z"></path></symbol>
+<symbol id="i-RotateCcw" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"></path><path d="M3 3v5h5"></path></symbol>
+<symbol id="i-Sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"></circle><path d="M12 2v2"></path><path d="M12 20v2"></path><path d="m4.93 4.93 1.41 1.41"></path><path d="m17.66 17.66 1.41 1.41"></path><path d="M2 12h2"></path><path d="M20 12h2"></path><path d="m6.34 17.66-1.41 1.41"></path><path d="m19.07 4.93-1.41 1.41"></path></symbol>
+<symbol id="i-Moon" viewBox="0 0 24 24"><path d="M20.985 12.486a9 9 0 1 1-9.473-9.472c.405-.022.617.46.402.803a6 6 0 0 0 8.268 8.268c.344-.215.825-.004.803.401"></path></symbol>
+<symbol id="i-Puzzle" viewBox="0 0 24 24"><path d="M15.39 4.39a1 1 0 0 0 1.68-.474 2.5 2.5 0 1 1 3.014 3.015 1 1 0 0 0-.474 1.68l1.683 1.682a2.414 2.414 0 0 1 0 3.414L19.61 15.39a1 1 0 0 1-1.68-.474 2.5 2.5 0 1 0-3.014 3.015 1 1 0 0 1 .474 1.68l-1.683 1.682a2.414 2.414 0 0 1-3.414 0L8.61 19.61a1 1 0 0 0-1.68.474 2.5 2.5 0 1 1-3.014-3.015 1 1 0 0 0 .474-1.68l-1.683-1.682a2.414 2.414 0 0 1 0-3.414L4.39 8.61a1 1 0 0 1 1.68.474 2.5 2.5 0 1 0 3.014-3.015 1 1 0 0 1-.474-1.68l1.683-1.682a2.414 2.414 0 0 1 3.414 0z"></path></symbol>
+<symbol id="i-Monitor" viewBox="0 0 24 24"><rect width="20" height="14" x="2" y="3" rx="2"></rect><line x1="8" x2="16" y1="21" y2="21"></line><line x1="12" x2="12" y1="17" y2="21"></line></symbol>
+<symbol id="i-PanelsTopLeft" viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="3" rx="2"></rect><path d="M3 9h18"></path><path d="M9 21V9"></path></symbol>
+<symbol id="i-BookmarkPlus" viewBox="0 0 24 24"><path d="M12 7v6"></path><path d="M15 10H9"></path><path d="M17 3a2 2 0 0 1 2 2v15a1 1 0 0 1-1.496.868l-4.512-2.578a2 2 0 0 0-1.984 0l-4.512 2.578A1 1 0 0 1 5 20V5a2 2 0 0 1 2-2z"></path></symbol>
+<symbol id="i-BookmarkCheck" viewBox="0 0 24 24"><path d="M17 3a2 2 0 0 1 2 2v15a1 1 0 0 1-1.496.868l-4.512-2.578a2 2 0 0 0-1.984 0l-4.512 2.578A1 1 0 0 1 5 20V5a2 2 0 0 1 2-2z"></path><path d="m9 10 2 2 4-4"></path></symbol>
+<symbol id="i-Copy" viewBox="0 0 24 24"><rect width="14" height="14" x="8" y="8" rx="2" ry="2"></rect><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"></path></symbol>
+<symbol id="i-MousePointer2" viewBox="0 0 24 24"><path d="M4.037 4.688a.495.495 0 0 1 .651-.651l16 6.5a.5.5 0 0 1-.063.947l-6.124 1.58a2 2 0 0 0-1.438 1.435l-1.579 6.126a.5.5 0 0 1-.947.063z"></path></symbol>
+<symbol id="i-TextSelect" viewBox="0 0 24 24"><path d="M14 21h1"></path><path d="M14 3h1"></path><path d="M19 3a2 2 0 0 1 2 2"></path><path d="M21 14v1"></path><path d="M21 19a2 2 0 0 1-2 2"></path><path d="M21 9v1"></path><path d="M3 14v1"></path><path d="M3 9v1"></path><path d="M5 21a2 2 0 0 1-2-2"></path><path d="M5 3a2 2 0 0 0-2 2"></path><path d="M7 12h10"></path><path d="M7 16h6"></path><path d="M7 8h8"></path><path d="M9 21h1"></path><path d="M9 3h1"></path></symbol>
+<symbol id="i-CircleAlert" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"></circle><line x1="12" x2="12" y1="8" y2="12"></line><line x1="12" x2="12.01" y1="16" y2="16"></line></symbol>
+<symbol id="i-Unplug" viewBox="0 0 24 24"><path d="m19 5 3-3"></path><path d="m2 22 3-3"></path><path d="M6.3 20.3a2.4 2.4 0 0 0 3.4 0L12 18l-6-6-2.3 2.3a2.4 2.4 0 0 0 0 3.4Z"></path><path d="M7.5 13.5 10 11"></path><path d="M10.5 16.5 13 14"></path><path d="m12 6 6 6 2.3-2.3a2.4 2.4 0 0 0 0-3.4l-2.6-2.6a2.4 2.4 0 0 0-3.4 0Z"></path></symbol>
+<symbol id="i-KeyRound" viewBox="0 0 24 24"><path d="M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z"></path><circle cx="16.5" cy="7.5" r=".5" fill="currentColor"></circle></symbol>
+<symbol id="i-Settings" viewBox="0 0 24 24"><path d="M9.671 4.136a2.34 2.34 0 0 1 4.659 0 2.34 2.34 0 0 0 3.319 1.915 2.34 2.34 0 0 1 2.33 4.033 2.34 2.34 0 0 0 0 3.831 2.34 2.34 0 0 1-2.33 4.033 2.34 2.34 0 0 0-3.319 1.915 2.34 2.34 0 0 1-4.659 0 2.34 2.34 0 0 0-3.32-1.915 2.34 2.34 0 0 1-2.33-4.033 2.34 2.34 0 0 0 0-3.831A2.34 2.34 0 0 1 6.35 6.051a2.34 2.34 0 0 0 3.319-1.915"></path><circle cx="12" cy="12" r="3"></circle></symbol>
+<symbol id="i-Info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"></circle><path d="M12 16v-4"></path><path d="M12 8h.01"></path></symbol>
+<symbol id="i-ArrowLeft" viewBox="0 0 24 24"><path d="m12 19-7-7 7-7"></path><path d="M19 12H5"></path></symbol>
+<symbol id="i-ArrowRight" viewBox="0 0 24 24"><path d="M5 12h14"></path><path d="m12 5 7 7-7 7"></path></symbol>
+<symbol id="i-RotateCw" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"></path><path d="M21 3v5h-5"></path></symbol>
+<symbol id="i-SlidersHorizontal" viewBox="0 0 24 24"><path d="M10 5H3"></path><path d="M12 19H3"></path><path d="M14 3v4"></path><path d="M16 17v4"></path><path d="M21 12h-9"></path><path d="M21 19h-5"></path><path d="M21 5h-7"></path><path d="M8 10v4"></path><path d="M8 12H3"></path></symbol>
+<symbol id="i-Mountain" viewBox="0 0 24 24"><path d="m8 3 4 8 5-5 5 15H2L8 3z"></path></symbol>
+<symbol id="i-Star" viewBox="0 0 24 24"><path d="M11.525 2.295a.53.53 0 0 1 .95 0l2.31 4.679a2.123 2.123 0 0 0 1.595 1.16l5.166.756a.53.53 0 0 1 .294.904l-3.736 3.638a2.123 2.123 0 0 0-.611 1.878l.882 5.14a.53.53 0 0 1-.771.56l-4.618-2.428a2.122 2.122 0 0 0-1.973 0L6.396 21.01a.53.53 0 0 1-.77-.56l.881-5.139a2.122 2.122 0 0 0-.611-1.879L2.16 9.795a.53.53 0 0 1 .294-.906l5.165-.755a2.122 2.122 0 0 0 1.597-1.16z"></path></symbol>
+<symbol id="i-ChevronDown" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"></path></symbol>
+<symbol id="i-ExternalLink" viewBox="0 0 24 24"><path d="M15 3h6v6"></path><path d="M10 14 21 3"></path><path d="M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"></path></symbol>
+<symbol id="i-Check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"></path></symbol>
+<symbol id="i-Plus" viewBox="0 0 24 24"><path d="M5 12h14"></path><path d="M12 5v14"></path></symbol>
+<symbol id="i-Folder" viewBox="0 0 24 24"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"></path></symbol>
+<symbol id="i-Eye" viewBox="0 0 24 24"><path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"></path><circle cx="12" cy="12" r="3"></circle></symbol>
+<symbol id="i-Settings2" viewBox="0 0 24 24"><path d="M14 17H5"></path><path d="M19 7h-9"></path><circle cx="17" cy="17" r="3"></circle><circle cx="7" cy="7" r="3"></circle></symbol>
+<symbol id="i-Palette" viewBox="0 0 24 24"><path d="M12 22a1 1 0 0 1 0-20 10 9 0 0 1 10 9 5 5 0 0 1-5 5h-2.25a1.75 1.75 0 0 0-1.4 2.8l.3.4a1.75 1.75 0 0 1-1.4 2.8z"></path><circle cx="13.5" cy="6.5" r=".5" fill="currentColor"></circle><circle cx="17.5" cy="10.5" r=".5" fill="currentColor"></circle><circle cx="6.5" cy="12.5" r=".5" fill="currentColor"></circle><circle cx="8.5" cy="7.5" r=".5" fill="currentColor"></circle></symbol>
+<symbol id="i-List" viewBox="0 0 24 24"><path d="M3 5h.01"></path><path d="M3 12h.01"></path><path d="M3 19h.01"></path><path d="M8 5h13"></path><path d="M8 12h13"></path><path d="M8 19h13"></path></symbol>
+<symbol id="i-RefreshCw" viewBox="0 0 24 24"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"></path><path d="M21 3v5h-5"></path><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"></path><path d="M8 16H3v5"></path></symbol>
+<symbol id="i-Database" viewBox="0 0 24 24"><ellipse cx="12" cy="5" rx="9" ry="3"></ellipse><path d="M3 5V19A9 3 0 0 0 21 19V5"></path><path d="M3 12A9 3 0 0 0 21 12"></path></symbol>
+<symbol id="i-Wrench" viewBox="0 0 24 24"><path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.106-3.105c.32-.322.863-.22.983.218a6 6 0 0 1-8.259 7.057l-7.91 7.91a1 1 0 0 1-2.999-3l7.91-7.91a6 6 0 0 1 7.057-8.259c.438.12.54.662.219.984z"></path></symbol>
+<symbol id="i-Keyboard" viewBox="0 0 24 24"><path d="M10 8h.01"></path><path d="M12 12h.01"></path><path d="M14 8h.01"></path><path d="M16 12h.01"></path><path d="M18 8h.01"></path><path d="M6 8h.01"></path><path d="M7 16h10"></path><path d="M8 12h.01"></path><rect width="20" height="16" x="2" y="4" rx="2"></rect></symbol>
+<symbol id="i-Download" viewBox="0 0 24 24"><path d="M12 15V3"></path><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><path d="m7 10 5 5 5-5"></path></symbol>
+<symbol id="i-Clipboard" viewBox="0 0 24 24"><rect width="8" height="4" x="8" y="2" rx="1" ry="1"></rect><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"></path></symbol>
+<symbol id="i-ChevronRight" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"></path></symbol>
+<symbol id="i-History" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"></path><path d="M3 3v5h5"></path><path d="M12 7v5l4 2"></path></symbol>
+<symbol id="i-Power" viewBox="0 0 24 24"><path d="M12 2v10"></path><path d="M18.4 6.6a9 9 0 1 1-12.77.04"></path></symbol>
+<symbol id="i-Wifi" viewBox="0 0 24 24"><path d="M12 20h.01"></path><path d="M2 8.82a15 15 0 0 1 20 0"></path><path d="M5 12.859a10 10 0 0 1 14 0"></path><path d="M8.5 16.429a5 5 0 0 1 7 0"></path></symbol>
+<symbol id="i-Volume2" viewBox="0 0 24 24"><path d="M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z"></path><path d="M16 9a5 5 0 0 1 0 6"></path><path d="M19.364 18.364a9 9 0 0 0 0-12.728"></path></symbol>
+<symbol id="i-Box" viewBox="0 0 24 24"><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"></path><path d="m3.3 7 8.7 5 8.7-5"></path><path d="M12 22V12"></path></symbol>
+<symbol id="i-EyeOff" viewBox="0 0 24 24"><path d="M10.733 5.076a10.744 10.744 0 0 1 11.205 6.575 1 1 0 0 1 0 .696 10.747 10.747 0 0 1-1.444 2.49"></path><path d="M14.084 14.158a3 3 0 0 1-4.242-4.242"></path><path d="M17.479 17.499a10.75 10.75 0 0 1-15.417-5.151 1 1 0 0 1 0-.696 10.75 10.75 0 0 1 4.446-5.143"></path><path d="m2 2 20 20"></path></symbol>
+</defs></svg>
+<header><div>
+<div class="logo"><span class="mark" data-icon="Bookmark"></span>归集<small>扩展交互原型</small></div>
+<nav id="tabs" aria-label="预览页面"></nav>
+<div class="row"><button id="theme" class="icon"></button><button id="reset" class="icon" title="重置示例" aria-label="重置示例" data-icon="RotateCcw"></button></div>
+</div></header>
+<main id="app"></main>
+<div class="toast" role="status" id="toast" hidden></div>
+<script>
+const $=s=>document.querySelector(s)
+const icon=n=>`<svg class="i" aria-hidden="true"><use href="#i-${n}"/></svg>`
+const esc=v=>String(v).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;').replaceAll('"','&quot;')
+const btn=(act,text,cls='',attr='')=>`<button type="button" class="${cls}" data-a="${act}" ${attr}>${text}</button>`
+const ib=(act,n,title)=>btn(act,icon(n),'icon',`aria-label="${title}" title="${title}"`)
+document.querySelectorAll('[data-icon]').forEach(b=>b.innerHTML=icon(b.dataset.icon))
+const media=matchMedia('(prefers-color-scheme: dark)')
+function mode(d){document.documentElement.classList.toggle('dark',d);$('#theme').innerHTML=d?icon('Sun')+' 浅色预览':icon('Moon')+' 深色预览'}
+mode(media.matches)
+media.onchange=e=>mode(e.matches)
+$('#theme').onclick=()=>mode(!document.documentElement.classList.contains('dark'))
+$('#reset').onclick=()=>location.reload()
+let notice
+function say(s){clearTimeout(notice);$('#toast').hidden=false;$('#toast').textContent=s;notice=setTimeout(()=>$('#toast').hidden=true,2700)}
+const tabs=[['Puzzle','扩展弹窗'],['Monitor','桌面设置'],['PanelsTopLeft','托盘菜单']]
+const scenes=[['BookmarkPlus','新增收藏'],['BookmarkCheck','已收藏'],['Copy','多条重复'],['MousePointer2','右键收藏链接'],['TextSelect','选中文字'],['CircleAlert','保存失败'],['Unplug','未连接'],['KeyRound','密钥失效'],['Settings','连接设置']]
+const folders=['开发工具 / 前端','设计灵感','自然与旅行','学习资料','稍后阅读','开发工具 / 代码托管','生活 / 摄影','技术博客']
+const labels=['旅行','摄影','自然','教程','灵感','前端','项目','摄影器材','自然地理','Vue','开发工具']
+const sample='山野手记 · 走进清晨的雾林'
+const quote='雾气沿着山脊缓缓升起，远处的树冠先于山谷醒来。'
+const site='fieldnotes.example', demoKey='demo-guiji-local-29120'
+let port='29120', key=demoKey, extPort=port, extKey=key, enabled=true, running=true
+let tab=0, scene=0, view='edit', records=[], draft, picked=0, busy=false, fail=false, saved=false, menu=true, rev=0, newFolder='', tagSearch='', openBox='', prev='edit'
+const connected=()=>running&&enabled&&extPort===port&&key===extKey
+function setup(n){
+  scene=n;rev++;busy=false;saved=false;openBox='';newFolder='';tagSearch='';fail=n===5
+  if(n!==8){running=n!==6;enabled=true;extPort=port;extKey=n===7?'old-demo-key':key}
+  const seed={name:sample,cat:'未分类',tags:[],note:n===4?quote:'',star:false}
+  if(n===3)seed.name='林间徒步路线与地图'
+  if(n===1||n===2)Object.assign(seed,{cat:'自然与旅行',tags:['旅行','摄影'],note:'秋天适合去这里徒步。',star:true})
+  records=[seed]
+  if(n===2)records.push({...seed,name:'晨雾摄影参考',cat:'生活 / 摄影',tags:['摄影'],note:'留意逆光。'})
+  picked=0;draft=structuredClone(seed)
+  view=n===8?'settings':'edit';prev='edit';render()
+}
+function change(t){
+  rev++;busy=false;openBox='';tab=t
+  if(t===0&&view==='closed')view='edit'
+  if(t===2)menu=true
+  if(t===1&&!running){running=true;say('已模拟手动启动客户端，返回扩展即可连接。')}
+  render()
+}
+function render(){
+  $('#tabs').innerHTML=tabs.map(([i,t],n)=>btn('tab'+n,icon(i)+t,n===tab?'active':'',`aria-pressed="${n===tab}"`)).join('')
+  $('#app').innerHTML=tab===0?browser():tab===1?desktop():tray()
+  if(tab===0)popup()
+  if(tab===1){const nav=$('.settingsNav');if(nav.clientHeight<350)nav.scrollTop=140}
+}
+function note(s){return `<div class="hint">${icon('Info')}<span>${s}</span></div>`}
+function status(ok,on='已连接',off='未连接'){return `<span class="row status"><span class="dot ${ok?'live':''}"></span>${ok?on:off}</span>`}
+function landscape(){
+  let trees='',v=28
+  const rand=()=>{v=(v*16807)%2147483647;return v/2147483647}
+  for(let i=0;i<155;i++){
+    const x=rand()*925,y=192-74*Math.cos(x*.008)+rand()*39,h=11+rand()*(x<260?54:26)
+    trees+=`<path fill="${i%3?'#22524d':'#204943'}" d="M${x} ${y}l-${h*.19} 0 ${h*.19} -${h} ${h*.19} ${h}Z"/>`
+  }
+  return `<svg class="landscape" preserveAspectRatio="xMinYMid slice" viewBox="0 0 920 220" aria-hidden="true">
+  <defs><linearGradient id="sky" x2="0" y2="1"><stop stop-color="#e7e5cf"/><stop offset="1" stop-color="#c6d5bd"/></linearGradient>
+  <linearGradient id="ridge" x2="0" y2="1"><stop stop-color="#619288"/><stop offset=".7" stop-color="#cedacb"/></linearGradient>
+  <filter id="mist"><feTurbulence baseFrequency=".54" numOctaves="3" stitchTiles="stitch"/></filter></defs>
+  <path fill="url(#sky)" d="M0 0H920V220H0z"/><circle fill="#fff5d6" cx="300" cy="62" r="32"/>
+  <path fill="#96b3a6" d="M0 70L45 55 112 72 175 40 231 72 245 67 288 90 432 43 610 88 920 12V220H0Z"/>
+  <path fill="url(#ridge)" d="M0 117L109 68 146 80 181 76 229 101 268 115 390 78 435 88 558 40 696 64 920 31V220H0Z"/>
+  <path fill="#76a096" d="M0 131L110 110 170 123 222 142 300 122 368 78 383 85 454 76 605 145 730 95 920 71V220H0Z"/>
+  <path fill="#42756e" d="M0 150L77 120 220 179 344 135 425 111 490 120 920 188V220H0Z"/>
+  <path fill="#22524d" d="M0 112Q70 117 138 159T274 205L394 231 560 180 920 129V270H0Z"/>
+  ${trees}<path filter="url(#mist)" opacity=".19" d="M0 0H920V220H0Z"/></svg>`
+}
+function browser(){
+  return `<div class="demo"><aside><div class="kicker">预览场景</div>${scenes.map(([i,n],k)=>([3,5].includes(k)?'<div class="rule"></div>':'')+btn('s'+k,icon(i)+n,scene===k?'active':'',`aria-pressed="${scene===k}"`)).join('')}</aside>
+  <div><div class="window"><div class="bar row">${icon('ArrowLeft')+icon('ArrowRight')+icon('RotateCw')}<div class="row address">${icon('SlidersHorizontal')}${site}/journal/misty-forest</div>${btn('pin',icon('Bookmark'),'','id="pin" title="归集" aria-label="归集扩展图标"')}${icon('Puzzle')}</div>
+  <div class="stage"><div class="article" data-a="dismiss"><div class="paper"><div class="row">${icon('Mountain')} 山野手记　<small>FIELD NOTES</small></div>
+  <h1>走进清晨的雾林</h1><small>林间观察　 /　十月　 /　阅读约 4 分钟</small></div>${landscape()}
+  <div class="paper" style="padding-top:6px"><p>${scene===4?'<mark>'+quote+'</mark>':quote} 光从枝叶的缝隙里落下来，照亮山路上细小的水珠。</p>
+  <p style="color:var(--p);text-decoration:underline">林间徒步路线与地图</p></div></div><div id="popup" class="form"></div></div></div>
+  ${note('这是离线演示。切换场景可重置示例，点击网页空白处可关闭弹窗。所有操作仅影响本页。')}</div></div>`
+}
+function popup(){
+  const el=$('#popup'), ok=connected()
+  if(!el)return
+  if(view==='closed'){el.hidden=true;return}
+  el.hidden=false
+  if(view==='settings'){el.innerHTML=settings();return}
+  const head=`<div class="formTop row split"><div class="logo"><span class="mark">${icon('Bookmark')}</span>归集</div><div class="row">${status(ok)}${ib('settings','Settings','连接设置')}</div></div>`
+  if(!ok){
+    const wrong=running&&enabled&&extPort===port
+    el.innerHTML=head+`<div class="empty">${icon(wrong?'KeyRound':'Unplug')}<h3>${wrong?'通信密钥无效':'未连接到归集'}</h3><p>${wrong?'请从客户端复制当前密钥，更新连接设置。':'请先启动归集客户端并开启浏览器集成。'}</p>${btn(wrong?'settings':'retry',wrong?'更新密钥':'重新连接','primary')}</div>`;return
+  }
+  const existing=scene===1||scene===2||saved
+  el.innerHTML=head+`<fieldset id="editor"><div class="inside">
+  <div class="row split"><div class="source row"><span class="favicon">${icon('Mountain')}</span><span title="https://${site}/${scene===3?'guide':'journal/misty-forest'}">${site}</span></div>${btn('star',icon('Star'),'icon star',`aria-label="星标收藏" aria-pressed="${draft.star}"`)}</div>
+  ${existing?`<div class="info row">${icon('BookmarkCheck')}${records.length>1?'找到 2 条记录，请选择要修改的收藏':'已收藏，保存后将更新这条记录'}</div>`:''}
+  ${records.length>1?`<select aria-label="选择已有收藏" id="record" style="margin-top:8px">${records.map((r,i)=>`<option value="${i}" ${picked===i?'selected':''}>${esc(r.cat+' · '+r.name)}</option>`).join('')}</select>`:''}
+  <label for="name">网站名称</label><input id="name" value="${esc(draft.name)}" autocomplete="off">
+  <label for="cat">分类</label><div id="catBox">${btn('cat',`<span id="catText">${esc(draft.cat)}</span>${icon('ChevronDown')}`,'field','id="cat" aria-expanded="false"')}<div id="categories" class="choice" hidden></div></div>
+  <label for="tag">标签</label><div id="tagBox"><div class="field" id="tagField"><input id="tag" placeholder="添加标签…" autocomplete="off">${icon('ChevronDown')}</div><div class="choice" id="choices" hidden></div></div>
+  <label for="note" class="row split">备注<small id="count">${draft.note.length} / 200</small></label>
+  <textarea id="note" rows="2" placeholder="添加备注（可选）" maxlength="200">${esc(draft.note)}</textarea>
+  <div id="saveError" role="alert" class="error" ${fail?'':'hidden'}>本场景模拟首次保存失败，请点击保存。</div></div>
+  <div class="formFoot row split">${btn('launch',icon('ExternalLink')+'打开归集','link')}${btn('save',icon(existing?'Check':'BookmarkPlus')+(existing?'保存修改':'保存收藏'),'primary','id="save"')}</div></fieldset>`
+  chips()
+}
+function closeBox(){
+  openBox='';tagSearch=''
+  if(!$('#tag'))return
+  $('#tag').value='';$('#choices').hidden=true;$('#categories').hidden=true;$('#cat').setAttribute('aria-expanded','false')
+}
+function catBox(){
+  if(openBox==='cat')return closeBox()
+  closeBox();openBox='cat';$('#cat').setAttribute('aria-expanded','true')
+  const c=$('#categories');c.hidden=false
+  c.innerHTML=`<input id="catQ" aria-label="搜索分类" placeholder="搜索分类…"><div class="list"></div><div id="new">${btn('new',icon('Plus')+'新建分类','link')}</div>`
+  options();$('#catQ').focus({preventScroll:true});reveal(c)
+}
+function reveal(el){
+  const pane=el.closest('.inside')
+  if(pane){const d=el.getBoundingClientRect().bottom-pane.getBoundingClientRect().bottom;if(d>0)pane.scrollTop+=d+8}
+}
+function options(){
+  const q=$('#catQ').value.trim().toLowerCase()
+  const row=c=>btn('choose',icon(draft.cat===c?'Check':'Folder')+esc(c),draft.cat===c?'active':'',`data-value="${esc(c)}"`)
+  const all=[...new Set([...folders,...(newFolder?[newFolder]:[])])]
+  $('.choice .list').innerHTML=q?(['未分类',...all].filter(c=>c.toLowerCase().includes(q)).map(row).join('')||'<small>没有匹配分类</small>'):row('未分类')+'<small>最近使用</small>'+all.slice(0,5).map(row).join('')+'<small>全部分类</small>'+all.map(row).join('')
+  $('.choice .list').scrollTop=0
+}
+function chips(){
+  document.querySelectorAll('#tagField button').forEach(b=>b.remove())
+  $('#tag').insertAdjacentHTML('beforebegin',draft.tags.map(t=>btn('remove',esc(t)+icon('X'),'tag',`data-value="${esc(t)}" aria-label="移除 ${esc(t)}"`)).join(''))
+}
+function choices(){
+  openBox='tag'
+  const box=$('#choices'),q=tagSearch.trim(),all=Array.from(new Set([...labels,...draft.tags]))
+  const pool=q?all.filter(t=>t.toLowerCase().includes(q.toLowerCase())).slice(0,8):labels.slice(0,5)
+  const add=q&&!pool.length
+  box.hidden=false
+  box.innerHTML=`<small>${q?'匹配标签':'最近使用'}</small><div class="chipset">${pool.map(t=>btn('pick',esc(t),draft.tags.includes(t)?'active':'',`data-value="${esc(t)}" aria-pressed="${draft.tags.includes(t)}"`)).join('')}${add?btn('pick','＋ 创建“'+esc(q)+'”','link',`data-value="${esc(q)}"`):''}</div>`
+  reveal(box)
+}
+function toggleTag(t){draft.tags=draft.tags.includes(t)?draft.tags.filter(s=>s!==t):[...draft.tags,t];tagSearch='';$('#tag').value='';chips();$('#tag').focus({preventScroll:true});choices()}
+function settings(){
+  return `<div class="formTop row split"><div class="row titlebar">${ib('back','ArrowLeft','返回')}连接设置</div>${status(connected())}</div>
+  <div class="inside"><p class="desc">在归集客户端的「设置 → 浏览器扩展」中开启集成，复制通信密钥。</p>
+  <label for="ePort">端口</label><input inputmode="numeric" id="ePort" value="${esc(extPort)}">
+  <label for="eKey">通信密钥</label><div class="row"><input id="eKey" type="password" autocomplete="off" placeholder="粘贴通信密钥" value="${esc(extKey)}">${ib('eye','Eye','显示或隐藏密钥')}</div>
+  <div id="testResult" role="status" hidden></div>
+  <p class="desc" style="margin-top:16px">演示时可用「桌面设置」里的复制按钮，再点下面的按钮填入示例密钥。</p>${btn('paste','填入已复制的示例密钥','link')}</div>
+  <div class="formFoot row split">${btn('test','测试连接','ghost')}${btn('pair','保存设置','primary')}</div>`
+}
+const sections=[['Settings2','常规'],['Palette','外观与主题'],['Eye','显示'],['List','列表与显示'],['Star','收藏与行为'],['Puzzle','浏览器扩展'],['RefreshCw','检查'],['Database','数据存储'],['Wrench','维护与修复'],['Keyboard','快捷键'],['Info','关于']]
+function desktop(){
+  const off=enabled?'':'disabled'
+  return `<div class="desktop"><div class="row split dhead"><h2>设置</h2>${ib('tab0','X','返回扩展')}</div><div class="dbody">
+  <div class="settingsNav">${sections.map(([i,s],k)=>`<div class="${k===5?'active':''}">${icon(i)}${s}</div>`).join('')}</div>
+  <div class="panel"><div class="row split setting"><div><h3>启用浏览器集成</h3><p>允许本机的 Chrome 和 Edge 扩展连接归集。</p></div>${btn('enable','','toggle',`role="switch" aria-label="启用浏览器集成" aria-checked="${enabled}"`)}</div>
+  <div class="row split setting"><div><h3>服务状态</h3><p>仅监听本机 · 127.0.0.1</p></div>${status(enabled&&running,'运行中',!enabled?'已关闭':'客户端未运行')}</div>
+  <div class="row split setting"><div><h3>监听端口</h3><p>修改后，请同步更新扩展中的端口。</p></div><div class="row"><input id="port" aria-label="监听端口" inputmode="numeric" value="${port}" ${off}>${btn('port','应用','ghost',off)}</div></div>
+  <div class="setting"><h3>通信密钥</h3><p>仅用于此设备的扩展连接，请勿分享。</p>
+  <div class="row keys"><input type="password" readonly id="key" aria-label="通信密钥" value="${key}">${ib('eye','Eye','显示或隐藏密钥')}${btn('copy',icon('Copy')+'复制','ghost',off)}${btn('rotate','重新生成','ghost',off)}</div>
+  <div class="error" id="confirm" hidden>旧密钥将立即失效，已配对的扩展都需要重新配置。<div class="row">${btn('abort','取消')+btn('confirm','确认重新生成','ghost')}</div></div></div>
+  <div class="setting" style="border:none"><div class="row split"><h3>安装与连接</h3>${btn('zip',icon('Download')+'下载扩展 ZIP','link')}</div>
+  <ol><li>下载并解压扩展，保留解压后的文件夹。</li><li>打开 Chrome 或 Edge 扩展管理页，开启开发者模式，加载已解压的扩展。</li><li>打开扩展的连接设置，核对端口，粘贴密钥，测试后保存。</li></ol></div></div></div></div>
+  ${note('此处仅演示浏览器扩展页。初始场景模拟已配对，实际首次安装默认关闭。复制仅写入演示页，下载与服务状态均为模拟。')}`
+}
+function tray(){
+  const row=(id,t,i)=>btn(id,icon(i)+t)
+  const hr='<div class="rule"></div>'
+  return `<div class="desktop"><div class="trayArea"><div class="trayMenu" ${menu?'':'hidden'}>
+  ${row('launch','打开归集','PanelsTopLeft')+hr+row('quick','快速收藏','BookmarkPlus')+row('clip','从剪贴板收藏','Clipboard')+hr+row('subStar','星标收藏　　'+icon('ChevronRight'),'Star')+row('subRecent','最近访问　　'+icon('ChevronRight'),'History')}<div id="nested" hidden></div>${hr+row('check','检测全部','RefreshCw')}
+  ${enabled?'<div style="padding:8px 15px">'+status(running,'浏览器服务运行中','浏览器服务已停止')+'</div>':''}
+  ${row('tab1','设置','Settings')+hr+row('exit','彻底退出','Power')}</div>
+  <div class="row taskbar">${btn('launch','<span class="mark">'+icon('Bookmark')+'</span>','','id="tray" aria-label="归集托盘图标" title="归集"')}${icon('Wifi')+icon('Volume2')} 10:26</div></div></div>
+  ${note('在归集图标上右键打开菜单，左键模拟打开主窗。原型展示菜单结构，正式版使用 Windows 原生菜单。')}`
+}
+let copied='',serial=0
+function valid(v){return /^[0-9]{1,5}$/.test(v)&&+v>=1024&&+v<=65535}
+function testPair(save){
+  let p=$('#ePort').value.trim(),k=$('#eKey').value.trim()
+  const err=!valid(p)?'请输入 1024 至 65535 的端口。':!k?'请填写通信密钥。':!running||!enabled||port!==p?'无法连接，请确认客户端已启动、服务已开启且端口一致。':k!==key?'密钥无效，请重新复制。':''
+  const el=$('#testResult');el.hidden=false;el.className=err?'error':'info';el.textContent=err||'测试成功，可以连接到归集。'
+  if(save&&!err){extPort=p;extKey=k;view='edit';popup();say('连接设置已保存')}
+}
+function save(){
+  if(!draft.name.trim()){$('#name').focus();$('#saveError').hidden=false;$('#saveError').textContent='请填写网站名称。';return}
+  const ver=++rev,edit=scene===1||scene===2||saved
+  busy=true;$('#editor').disabled=true;$('#saveError').hidden=true;$('#save').textContent='正在保存…'
+  setTimeout(()=>{
+    if(ver!==rev)return
+    if(fail){busy=false;fail=false;$('#editor').disabled=false;$('#save').textContent='重试保存';$('#saveError').hidden=false;$('#saveError').textContent='未能保存，输入已保留。请重试。';return}
+    records[picked]=structuredClone(draft);saved=true
+    $('#save').innerHTML=icon('Check')+(edit?'已更新':'已收藏')
+    setTimeout(()=>{if(ver!==rev)return;busy=false;view='closed';popup();say('演示完成。点击工具栏的书签图标可重新查看。')},800)
+  },360)
+}
+function dismiss(){
+  if(busy)return
+  closeBox();view='closed';draft=structuredClone(records[picked]);newFolder='';popup()
+}
+let pointerActive=false
+document.addEventListener('focusin',e=>{
+  if(!pointerActive&&openBox&&!e.target.closest('#'+openBox+'Box'))closeBox()
+  if(e.target.id==='tag'){if(openBox==='cat')closeBox();choices()}
+})
+document.addEventListener('pointerup',()=>{pointerActive=false})
+document.addEventListener('pointercancel',()=>{pointerActive=false})
+document.addEventListener('pointerdown',e=>{
+  pointerActive=true
+  if(tab===2&&!e.target.closest('.trayMenu,#tray,header')&&menu){menu=false;render()}
+})
+document.addEventListener('input',e=>{
+  const {id,value}=e.target
+  if(id==='name')draft.name=value
+  if(id==='note'){draft.note=value;$('#count').textContent=value.length+' / 200'}
+  if(id==='tag'){tagSearch=value;choices()}
+  if(id==='catQ')options()
+})
+document.addEventListener('change',e=>{
+  if(e.target.id==='record'){picked=Number(e.target.value);draft=structuredClone(records[picked]);popup()}
+})
+document.addEventListener('keydown',e=>{
+  if(e.isComposing)return
+  if(e.key==='Escape'){if(tab===2){menu=false;render()}else if(tab===0){if(openBox){e.target.blur();closeBox()}else dismiss()}}
+  if(e.key==='Enter'&&e.target.id==='tag'&&tagSearch.trim())$('#choices button')?.click()
+  if(e.key==='Enter'&&e.target.id==='newCat')$('[data-a="create"]').click()
+})
+document.addEventListener('pointerdown',e=>{if(!e.target.closest('.pageMenu'))$('.pageMenu')?.remove()})
+document.addEventListener('contextmenu',e=>{
+  if(e.target.closest('#tray')){e.preventDefault();menu=true;render();return}
+  if(!e.target.closest('.article'))return
+  e.preventDefault()
+  const quote=String(getSelection()).trim(),link=e.target.closest('.paper p:last-child')?.textContent.includes('地图')
+  const box=document.createElement('div')
+  box.className='pageMenu'
+  box.innerHTML=btn('context',icon('Bookmark')+(quote?'收藏网页并将选中文字作为备注':link?'收藏此链接到归集':'收藏当前网页到归集'))
+  box.querySelector('button').onclick=()=>{
+    const state=[enabled,running,extPort,extKey]
+    setup(quote?4:link?3:0)
+    ;[enabled,running,extPort,extKey]=state
+    if(quote)draft.note=quote.slice(0,200)
+    popup()
+  }
+  $('.stage').append(box)
+  const r=$('.stage').getBoundingClientRect()
+  box.style.left=Math.max(0,Math.min(e.clientX-r.left,r.width-box.offsetWidth-4))+'px'
+  box.style.top=Math.max(0,Math.min(e.clientY-r.top,r.height-box.offsetHeight-4))+'px'
+})
+document.addEventListener('click',e=>{
+  const b=e.target.closest('[data-a]'),a=b?.dataset.a,v=b?.dataset.value
+  if(openBox&&!e.target.closest('#'+openBox+'Box'))closeBox()
+  if(!a){if(e.target.closest('#tagField'))$('#tag').focus();return}
+  if(a.startsWith('tab'))return change(+a.slice(3))
+  if(/^s[0-9]$/.test(a))return setup(+a[1])
+  if(busy)return
+  switch(a){
+    case 'dismiss':dismiss();break
+    case 'pin':if(view==='closed'){view='edit';popup()}else dismiss();break
+    case 'settings':prev=view;view='settings';popup();break
+    case 'back':view=prev;popup();break
+    case 'test':testPair(false);break
+    case 'pair':testPair(true);break
+    case 'paste':if(copied)$('#eKey').value=copied;else say('请先到桌面设置复制示例密钥。');break
+    case 'retry':b.disabled=true;b.textContent='正在连接…';setTimeout(()=>{if(!b.isConnected)return;popup();if(!connected())say('未连接。可在桌面设置模拟启动客户端。')},520);break
+    case 'star':draft.star=!draft.star;b.setAttribute('aria-pressed',draft.star);break
+    case 'cat':catBox();break
+    case 'new':$('#new').innerHTML=`<div class="row"><input id="newCat" placeholder="新分类名称" aria-label="新分类名称" value="${esc($('#catQ').value)}">${btn('create','确定','link','style="flex:none"')}</div>`;$('#newCat').focus();break
+    case 'choose':case 'create':{
+      let name=v||$('#newCat').value.trim()
+      if(!name)return say('请填写分类名称')
+      if(a==='create')newFolder=name
+      draft.cat=name;$('#catText').textContent=name;closeBox();$('#cat').focus();break}
+    case 'pick':toggleTag(v);break
+    case 'remove':draft.tags=draft.tags.filter(t=>t!==v);chips();$('#tag').focus();choices();break
+    case 'save':save();break
+    case 'launch':say(running?'模拟显示归集主窗口。':'客户端已关闭。');break
+    case 'enable':enabled=!enabled;render();break
+    case 'port':{const p=$('#port').value.trim();if(!valid(p))return say('请输入 1024 至 65535 的端口');port=String(+p);render();say('演示端口已更新');break}
+    case 'eye':{let input=$('#key')||$('#eKey');input.type=input.type==='password'?'text':'password';b.innerHTML=icon(input.type==='text'?'EyeOff':'Eye');break}
+    case 'copy':copied=key;say('已复制到演示页，可在连接设置中填入');break
+    case 'rotate':$('#confirm').hidden=false;break
+    case 'abort':$('#confirm').hidden=true;break
+    case 'confirm':key='demo-rotated-'+(++serial);render();say('原密钥已失效');break
+    case 'zip':say('这是下载入口示例，尚未发布扩展。');break
+    case 'subStar':case 'subRecent':$('#nested').hidden=false;$('#nested').innerHTML=btn('website',a==='subStar'?sample:'林间徒步路线与地图','link');break
+    case 'exit':running=false;menu=false;render();say('已模拟退出，扩展将显示未连接');break
+    default:say('模拟操作 · '+b.textContent.trim())
+  }
+})
+setup(0)
+</script>
+</body>
+</html>
