@@ -24,11 +24,13 @@ export interface Stage03MockOptions {
   categoryCount?: number
   /** 把 set_settings 写回 localStorage，用于验证重启后的设置记忆。 */
   persistSettings?: boolean
+  /** 模拟被占用而无法监听的浏览器扩展端口。 */
+  browserOccupiedPorts?: number[]
 }
 
 export async function mockStage03(page: Page, opts: Stage03MockOptions = {}) {
-  const { siteCount = 10000, zoom = 100, tagCount = 9, categoryCount = 16, persistSettings = false } = opts
-  await page.addInitScript(({ siteCount, zoom, tagCount, categoryCount, persistSettings }) => {
+  const { siteCount = 10000, zoom = 100, tagCount = 9, categoryCount = 16, persistSettings = false, browserOccupiedPorts = [29121] } = opts
+  await page.addInitScript(({ siteCount, zoom, tagCount, categoryCount, persistSettings, browserOccupiedPorts }) => {
     const tagNames = ['前端', '后端', '工具', '文档', '设计', '框架', '数据库', '运维', '测试']
     const tags = Array.from({ length: tagCount }, (_, i) => i < tagNames.length ? tagNames[i] : `标签${i}`)
     const categories = Array.from({ length: categoryCount }, (_, i) => ({
@@ -80,7 +82,7 @@ export async function mockStage03(page: Page, opts: Stage03MockOptions = {}) {
         switch (cmd) {
           case 'browser_settings': return { ...connection }
           case 'configure_browser':
-            if (args.port === 29121) throw new Error('端口占用')
+            if (browserOccupiedPorts.includes(args.port)) throw new Error('端口占用')
             connection.port = args.port
             connection.enabled = connection.running = args.enabled
             if (args.rotate || !connection.key) connection.key += 'test-secret'
@@ -145,7 +147,7 @@ export async function mockStage03(page: Page, opts: Stage03MockOptions = {}) {
         }
       },
     }
-  }, { siteCount, zoom, tagCount, categoryCount, persistSettings })
+  }, { siteCount, zoom, tagCount, categoryCount, persistSettings, browserOccupiedPorts })
 }
 
 export async function bootStage03(page: Page, opts: Stage03MockOptions = {}) {

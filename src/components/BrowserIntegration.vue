@@ -18,17 +18,20 @@ async function apply(enabled?: boolean, rotate = false, useDraft = false) {
   error.value = notice.value = ''
   confirming.value = false
   try {
-    const next = useDraft ? port.value : config.value?.port
-    if (enabled !== undefined && (!next || next < 1024 || next > 65535 || !Number.isInteger(next))) {
+    const targetEnabled = enabled ?? config.value?.enabled ?? false
+    const next = useDraft || (enabled === true && !config.value?.enabled) ? port.value : config.value?.port
+    if ((enabled !== undefined || useDraft) && (!next || next < 1024 || next > 65535 || !Number.isInteger(next))) {
       error.value = '端口范围为 1024–65535'
       return
     }
-    const result = enabled === undefined ? await browserSettings() : await configureBrowser(enabled, next!, rotate)
+    const result = enabled === undefined && !useDraft
+      ? await browserSettings()
+      : await configureBrowser(targetEnabled, next!, rotate)
     config.value = result
     port.value = result.port
     error.value = result.error || ''
     if (rotate) notice.value = '密钥已更新，请在扩展中重新配置。'
-    if (useDraft) notice.value = '端口已应用，请在扩展中同步修改。'
+    if (useDraft) notice.value = result.enabled ? '端口已应用，请在扩展中同步修改。' : '端口已保存，开启服务后生效。'
   } catch (e) { error.value = String(e) }
   finally { busy.value = false }
 }
@@ -59,8 +62,8 @@ onMounted(() => apply())
         <div><strong>监听端口</strong><p>修改后，请同步更新扩展中的端口。</p></div>
         <div class="controls">
           <n-input-number v-model:value="port" aria-label="监听端口" data-testid="browser-port" :show-button="false"
-            :disabled="busy || !config.enabled" style="width: 100px" />
-          <n-button :disabled="busy || !config.enabled" @click="apply(true, false, true)">应用</n-button>
+            :disabled="busy || config.locked" style="width: 100px" />
+          <n-button :disabled="busy || config.locked" @click="apply(config.enabled, false, true)">应用</n-button>
         </div>
       </div>
       <section>
@@ -83,8 +86,8 @@ onMounted(() => apply())
     <section>
       <strong>安装与连接</strong>
       <ol>
-        <li>解压归集扩展 ZIP 并保留该目录。本地构建可直接选择 extension/dist。</li>
-        <li>打开 Chrome 或 Edge 的扩展管理页，开启开发者模式，加载已解压的扩展。</li>
+        <li>解压归集扩展 ZIP，选择包含 manifest.json 的解压文件夹（不要直接选择 ZIP）。本地构建可选择 extension/dist。</li>
+        <li>打开 Chrome 或 Edge 扩展管理页，开启“开发者模式”，点击“加载已解压的扩展程序”选择该文件夹。</li>
         <li>在扩展的连接设置中核对端口，粘贴密钥，测试连接后保存。</li>
       </ol>
     </section>
