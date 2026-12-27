@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { ref, onMounted } from 'vue'
-import { ArrowLeft, Bookmark, CircleAlert, Eye, EyeOff, Settings, Unplug } from 'lucide-vue-next'
+import { ref, onMounted, onUnmounted } from 'vue'
+import { ArrowLeft, Bookmark, CircleAlert, Eye, EyeOff, Settings, Unplug, X } from 'lucide-vue-next'
 import { api, configuration, errors, target, type Config, type Entry, type Lookup } from './api'
+import { ask, captured, embedded, finish } from './panel'
 import Editor from './Editor.vue'
 
 const config = ref<Config>({ port: 29120, key: '' })
@@ -18,7 +19,7 @@ const error = ref('')
 const message = ref('')
 
 async function page(): Promise<Entry> {
-  const key = new URLSearchParams(location.search).get('capture')
+  const key = captured
   if (key) {
     const item = (await chrome.storage.session.get(key))[key]
     await chrome.storage.session.remove(key)
@@ -78,9 +79,9 @@ async function pair(save: boolean) {
     if (data.value && entry.value && editor.value) {
       current = await api<Lookup>(next, 'lookup', { url: entry.value.url })
       if (current.scope === data.value.scope) {
-        refresh = editor.value.prepareRefresh(current)
+        refresh = await editor.value.prepareRefresh(current)
         if (!refresh) return
-      } else if (!confirm('新连接使用不同的收藏库。切换会放弃当前输入并载入新库的记录，是否继续？')) {
+      } else if (!await ask('新连接使用不同的收藏库。切换会放弃当前输入并载入新库的记录，是否继续？')) {
         return
       }
     }
@@ -89,7 +90,7 @@ async function pair(save: boolean) {
       next.connectionId = stored.connectionId
     } else {
       if (stored.connectionId !== config.value.connectionId &&
-          !confirm('其他窗口已修改连接设置，是否用这里的设置覆盖？')) return
+          !await ask('其他窗口已修改连接设置，是否用这里的设置覆盖？')) return
       next.connectionId = crypto.randomUUID()
       await chrome.storage.local.set({ connection: next })
     }
@@ -108,7 +109,37 @@ async function pair(save: boolean) {
     loading.value = false
   }
 }
+async function canClose() {
+  if (saving.value || document.querySelector('dialog[open]')) return false
+  const dirtySettings = settings.value && (input.value.key !== config.value.key || input.value.port !== config.value.port)
+  return !(editor.value?.changed || dirtySettings) || await ask('有未保存的输入，确定放弃吗？', '放弃修改')
+}
+async function closePanel() {
+  if (await canClose()) finish()
+}
+function escape(event: KeyboardEvent) {
+  if (event.key !== 'Escape' || event.isComposing || document.querySelector('dialog[open]')) return
+  if (settings.value && config.value.key && !loading.value) settings.value = false
+  else void closePanel()
+}
+function replacePanel(msg: { previous?: string; next?: string }, sender: chrome.runtime.MessageSender, reply: (ok: boolean) => void) {
+  if (sender.id !== chrome.runtime.id || sender.tab || msg.previous !== captured || !msg.next) return
+  void canClose().then(ok => {
+    reply(ok)
+    if (ok) location.replace('index.html?capture=' + msg.next)
+  })
+  return true
+}
+onUnmounted(() => {
+  if (!embedded) return
+  document.removeEventListener('keydown', escape)
+  chrome.runtime.onMessage.removeListener(replacePanel)
+})
 onMounted(async () => {
+  if (embedded) {
+    document.addEventListener('keydown', escape)
+    chrome.runtime.onMessage.addListener(replacePanel)
+  }
   try {
     config.value = await configuration()
     await connect()
@@ -142,6 +173,7 @@ onMounted(async () => {
       >
         <Settings />
       </button>
+      <button v-if="embedded" aria-label="关闭收藏面板" :disabled="saving" @click="closePanel"><X /></button>
     </div>
   </header>
   <template v-if="settings">

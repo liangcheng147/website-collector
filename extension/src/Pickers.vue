@@ -59,13 +59,35 @@ const duplicate = computed(() => props.library.categories.some((c) => c.name ===
 function close() {
   section.value = null
   query.value = ''
-  text.value = ''
   creating.value = false
 }
-defineExpose({ close })
-function reveal() {
-  nextTick(() => choices.value?.scrollIntoView({ block: 'nearest' }))
+const exactTag = computed(() => props.library.tags.find(t => t.toLowerCase() === text.value.trim().toLowerCase()))
+function commitTag() {
+  const value = exactTag.value || text.value.trim()
+  if (value && !tags.value.some(t => t.toLowerCase() === value.toLowerCase())) {
+    tags.value = [...tags.value, value]
+  }
+  text.value = ''
 }
+defineExpose({ close, commitTag, pending: computed(() => !!text.value.trim() || (creating.value && !!name.value.trim())) })
+
+// The menu floats inside the extension viewport and never changes the form height.
+function positionMenu() {
+  const menu = choices.value
+  const anchor = menu?.parentElement?.querySelector('.field')
+  if (!menu || !anchor) return
+  const box = anchor.getBoundingClientRect()
+  const above = box.top - 8
+  const below = innerHeight - box.bottom - 8
+  const up = below < 235 && above > below
+  Object.assign(menu.style, {
+    left: box.left + 'px', width: box.width + 'px',
+    top: up ? 'auto' : box.bottom + 4 + 'px',
+    bottom: up ? innerHeight - box.top + 4 + 'px' : 'auto',
+    maxHeight: Math.max(80, up ? above : below) + 'px',
+  })
+}
+function reveal() { void nextTick(positionMenu) }
 function open(which: 'tag' | 'cat') {
   if (section.value === which) return
   close()
@@ -96,9 +118,9 @@ function toggle(t: string) {
 }
 function enter(e: KeyboardEvent) {
   if (e.isComposing || !text.value.trim()) return
-  const t = text.value.trim()
-  const hit = searchTags.value.find((x) => x.toLowerCase() === t.toLowerCase()) || searchTags.value[0]
-  toggle(hit || t)
+  e.preventDefault()
+  commitTag()
+  reveal()
 }
 // Wait for click to finish before shrinking the form. Otherwise the save button
 // can move away between pointerdown and pointerup.
@@ -115,6 +137,8 @@ function outside(e: Event) {
   if (!container || !e.composedPath().includes(container)) close()
 }
 onMounted(() => {
+  window.addEventListener('resize', positionMenu)
+  document.addEventListener('scroll', positionMenu, true)
   document.addEventListener('pointerdown', down)
   document.addEventListener('pointerup', up)
   document.addEventListener('pointercancel', up)
@@ -122,6 +146,8 @@ onMounted(() => {
   document.addEventListener('focusin', outside)
 })
 onUnmounted(() => {
+  window.removeEventListener('resize', positionMenu)
+  document.removeEventListener('scroll', positionMenu, true)
   document.removeEventListener('pointerdown', down)
   document.removeEventListener('pointerup', up)
   document.removeEventListener('pointercancel', up)
@@ -130,7 +156,7 @@ onUnmounted(() => {
 })
 </script>
 <template>
-  <div ref="area" @keydown.esc="close">
+  <div ref="area" @keydown.esc="section && ($event.stopPropagation(), close())">
     <div data-group="cat">
       <label for="category">分类</label>
       <button
@@ -200,7 +226,7 @@ onUnmounted(() => {
           v-model="text"
           id="tag"
           autocomplete="off"
-          placeholder="添加标签…"
+          placeholder="输入标签，回车添加"
           @focus="open('tag')"
           @click="open('tag')"
           @keydown.enter="enter"
@@ -224,7 +250,7 @@ onUnmounted(() => {
           >
             {{ t }}
           </button>
-          <button class="chip" v-if="text.trim() && !searchTags.length" @click="toggle(text.trim())">
+          <button class="chip" v-if="text.trim() && !exactTag" @click="commitTag">
             <Plus />创建“{{ text.trim() }}”
           </button>
         </div>
