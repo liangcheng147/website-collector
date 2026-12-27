@@ -53,6 +53,35 @@ describe('AddEditModal', () => {
     setSettingsMock.mockReset().mockResolvedValue(undefined)
   })
 
+  it.each(['other', 'same', 'removed', 'long'])('编辑时保留并发更新和旧备注 %s', async mode => {
+    const store = useAppStore()
+    store.settings.autoFetchFavicon = false
+    const row = { id: 'a', name: '原名称', url: 'https://a.test', categoryId: null, tags: [],
+      status: 'unknown' as const, lastCheck: null, note: mode === 'long' ? 'a'.repeat(301) : '原备注' }
+    store.data.sites = [row]
+    const w = mount(AddEditModal, { props: { editing: store.data.sites[0] } })
+    await nextTick()
+    setValue('input-name', '新名称')
+    if (mode !== 'long') {
+      store.data = { ...store.data, sites: mode === 'removed' ? [] :
+        [{ ...row, name: mode === 'same' ? '扩展名称' : row.name, note: '扩展备注' }] }
+      store.libraryId++
+    }
+    await nextTick()
+    saveBtn().click()
+    await flushPromises()
+    if (mode === 'same' || mode === 'removed') {
+      expect(w.emitted('close')).toBeUndefined()
+      expect(saveDataMock).not.toHaveBeenCalled()
+      expect(input('input-name').value).toBe('新名称')
+      expect(document.body.textContent).toContain('复制草稿')
+    } else {
+      expect(w.emitted('close')).toBeTruthy()
+      expect(store.data.sites[0]).toMatchObject({ name: '新名称', note: mode === 'long' ? row.note : '扩展备注' })
+    }
+    w.unmount()
+  })
+
   it('shows validation error for empty name', async () => {
     const store = useAppStore()
     store.data = { version: 1, categories: [], sites: [], recycleBin: [], tags: [] }

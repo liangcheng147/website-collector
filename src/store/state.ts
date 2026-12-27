@@ -27,9 +27,10 @@ export const initialState = () => ({
   /** 启动期间设置/目录读取的隔离警告，不进入致命错误态。 */
   bootWarnings: [] as string[],
   saveError: '',
+  saveConflict: false,
   saving: false,
   revision: 0,
-  undo: null as null | { kind: 'delete'; ids: string[] } | { kind: 'move'; items: [string, string | null][] } | { kind: 'merge'; sites: Site[]; recycleBin: import('../types').TrashedSite[] } | { kind: 'tag'; items: [string, string[]][] } | { kind: 'star'; items: [string, boolean][] },
+  undo: null as null | { kind: 'delete'; ids: string[] } | { kind: 'move'; items: [string, string | null][] } | { kind: 'merge'; sites: Site[]; after: string } | { kind: 'tag'; items: [string, string[]][] } | { kind: 'star'; items: [string, boolean][] },
   /** 撤销栈对应的库对象；切换数据目录/恢复备份后失效，避免跨库撤销。 */
   undoData: null as AppData | null,
   summary: '',
@@ -97,6 +98,7 @@ interface Shared {
   resumeToast(id: number): void
   tickToasts(deltaMs: number): void
   persist(): Promise<void>
+  applyExternalChange(): Promise<void>
   refreshTags(): Promise<void>
   deleteSites(ids: string[]): void
   clearSelection(): void

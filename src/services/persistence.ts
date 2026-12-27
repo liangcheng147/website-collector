@@ -10,24 +10,26 @@ interface Library {
   data: AppData
   saving: boolean
   saveError: string
+  saveConflict?: boolean
   revision: number
   libraryStamp: DataStamp | null
   libraryId: number
 }
 
 // One in-flight write per store. Consecutive changes collapse into the latest revision.
-const writes = new WeakMap<Library, Promise<void>>()
+const writes = new WeakMap<Library, { generation: number; task: Promise<void> }>()
 export function writeLatest(store: Library) {
   const current = writes.get(store)
-  if (current) return current
+  if (current?.generation === store.libraryId) return current.task
   // 捕获本次写入所属的库代次；替换数据后旧回执一律丢弃
   const generation = store.libraryId
   store.saving = true
-  const task = Promise.resolve().then(async () => {
+  const task = (current?.task ?? Promise.resolve()).then(async () => {
     try {
       let revision: number
       do {
         if (store.libraryId !== generation) return
+        store.saveConflict = false
         revision = store.revision
         const hasStampApi = 'getDataStamp' in api
         // 只能使用与内存数据一起读取或提交的版本，不能把磁盘新版本配给旧数据。
@@ -36,6 +38,7 @@ export function writeLatest(store: Library) {
           const result = await api.saveDataChecked(store.data, stamp)
           if (store.libraryId !== generation) return
           if (!result.ok) {
+            store.saveConflict = result.reason === 'stale'
             throw new Error(result.reason === 'stale'
               ? '数据已被其他窗口修改，请重新加载后再保存'
               : (result.reason || '保存失败'))
@@ -53,12 +56,14 @@ export function writeLatest(store: Library) {
       } while (revision !== store.revision)
       store.saveError = ''
     } catch (e) {
-      store.saveError = String(e)
+      if (store.libraryId === generation) store.saveError = String(e)
     } finally {
-      store.saving = false
-      writes.delete(store)
+      if (writes.get(store)?.generation === generation) {
+        store.saving = false
+        writes.delete(store)
+      }
     }
   })
-  writes.set(store, task)
+  writes.set(store, { generation, task })
   return task
 }

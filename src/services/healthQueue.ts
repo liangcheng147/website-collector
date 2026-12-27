@@ -3,13 +3,20 @@ import type { CheckResult, Site } from '../types'
 import { homepage, httpCode, isConnectionFailure, needsReview, type Observations } from './health'
 
 export type Target = ReturnType<typeof snapshotTarget>
+export function checkVersion(site: Site) {
+  const facts = site.checkEvidence
+  return JSON.stringify([site.status, site.lastCheck, !!site.checkIgnored, site.consecutiveFailures ?? 0,
+    facts?.kind, facts?.reachable, facts?.firstFailureAt, facts?.lastFailureAt, site.checkHistory?.length ?? 0])
+}
 export function snapshotTarget(site: Site) {
-  return { site, url: site.url, id: site.id, lastCheck: site.lastCheck, evidence: site.checkEvidence }
+  return { site, url: site.url, id: site.id, lastCheck: site.lastCheck, evidence: site.checkEvidence,
+    version: checkVersion(site), applied: undefined as Site['checkEvidence'] }
 }
 
 interface Controls {
   retryCount: number
   concurrency: number
+  active(target: Target): boolean
   stopped(): boolean
   paused(): boolean
   offline(): void
@@ -52,9 +59,9 @@ export async function runHealthQueue(targets: Target[], control: Controls) {
     if (!ok) control.offline()
     return ok
   }
-  async function request(key: string, url: string) {
+  async function request(key: string, url: string, active: () => boolean) {
     while (control.paused() && !control.stopped()) await delay(100)
-    if (control.stopped()) throw new Error('检测已停止')
+    if (control.stopped() || !active()) throw new Error('检测已停止')
     const hit = cache.get(key)
     if (hit) return hit
     let result = await api.checkSiteOnce(url)
@@ -62,7 +69,7 @@ export async function runHealthQueue(targets: Target[], control: Controls) {
       if (control.stopped()) break
       if (result.kind) await delay(Math.min(2000, 400 * (n + 1)))
       while (control.paused() && !control.stopped()) await delay(100)
-      if (control.stopped()) break
+      if (control.stopped() || !active()) throw new Error('检测目标已变化')
       result = await api.checkSiteOnce(url)
     }
     cache.set(key, result)
@@ -76,6 +83,7 @@ export async function runHealthQueue(targets: Target[], control: Controls) {
     let limited = false
     for (const [key, group] of requests) {
       if (control.stopped()) return
+      const active = () => group.some(control.active)
       const url = group[0].url
       if (slots > 0) slots--
       else await new Promise<void>(resolve => waiting.push(resolve))
@@ -83,11 +91,11 @@ export async function runHealthQueue(targets: Target[], control: Controls) {
       let home: CheckResult | undefined
       try {
         if (limited && !cache.has(key)) continue
-        page = await request(key, url)
+        page = await request(key, url, active)
         limited ||= httpCode(page) === 429
         const root = homepage(url)
         if (root && !control.stopped() && (isConnectionFailure(page) || page.status === 'error')) {
-          home = await request(root, root)
+          home = await request(root, root, active)
           limited ||= httpCode(home) === 429
         }
       } catch {
@@ -99,13 +107,16 @@ export async function runHealthQueue(targets: Target[], control: Controls) {
         else slots++
       }
       let browser: CheckResult | undefined
-      if (needsReview(page) && !control.stopped() && !limited) {
+      if (needsReview(page) && active() && !control.stopped() && !limited) {
         control.pending(group.length)
         verification = verification.then(async () => {
           while (control.paused() && !control.stopped()) await delay(100)
           if (control.stopped()) return
           if (isConnectionFailure(page) && !(await connected())) return
-          if (!control.stopped()) browser = await api.verifySiteWebview(url)
+          if (!control.stopped() && active()) {
+            browser = await api.verifySiteWebview(url)
+            limited ||= httpCode(browser) === 429
+          }
         }).catch(() => { /* the verdict will remain uncertain */ })
         await verification
         control.pending(-group.length)

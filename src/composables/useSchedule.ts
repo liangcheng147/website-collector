@@ -17,7 +17,7 @@ export function useSchedule() {
         store.saving || store.saveError || store.migrating || store.dirty || document.querySelector('.n-modal')) return
     if (Date.now() - last < checkInterval * 60_000) return
     rememberTime()
-    void store.checkByScope('stale', undefined, true)
+    void store.checkByScope(store.settings.staleOnly ? 'stale' : 'all', undefined, true)
   }
   watch(() => [store.settings.autoCheck, store.settings.checkInterval] as const, ([enabled, minutes]) => {
     if (enabled && minutes > 0 && (!last || last > Date.now())) rememberTime()

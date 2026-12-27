@@ -1,11 +1,16 @@
 import * as api from '../api'
 import { actionsFor } from './state'
-import type { DuplicateGroup, DuplicateMergePreview, Site, TrashedSite } from '../types'
+import type { DuplicateGroup, DuplicateMergePreview, Site, AppData } from '../types'
 import { normalizeUrl, urlKeys } from '../utils/url'
 export const DUPLICATE_TAG = '重复'
 
 function cloneSite(s: Site): Site { return { ...s, tags: [...s.tags] } }
-function cloneTrashed(t: TrashedSite): TrashedSite { return { site: cloneSite(t.site), deletedAt: t.deletedAt } }
+type MergePatch = { name?: string; categoryId?: string | null; note?: string }
+
+// Compare only records involved in this operation, including their current location.
+export function mergeSnapshot(data: AppData, ids: Set<string>) {
+  return JSON.stringify([data.sites.filter(s => ids.has(s.id)), data.recycleBin.filter(t => ids.has(t.site.id))])
+}
 
 export const sitesActions = actionsFor({
   toggleStar(site: Site) {
@@ -138,21 +143,7 @@ export const sitesActions = actionsFor({
   },
 
   async resolveDuplicateGroupAsync(key: string, keepId: string) {
-    const group = this.duplicateGroups.find(g => g.key === key)
-    const keeper = group?.sites.find(s => s.id === keepId)
-    if (!group || !keeper) return
-    try { await api.createBackup() }
-    catch (e) { this.flash('备份失败，已取消处理：' + e); return }
-    const snapshotSites = group.sites.map(cloneSite)
-    const snapshotRecycle = this.data.recycleBin.map(cloneTrashed)
-    const rest = group.sites.filter(s => s.id !== keepId)
-    const restIds = new Set(rest.map(s => s.id))
-    this.data.sites = this.data.sites.filter(s => !restIds.has(s.id))
-    const now = new Date().toISOString()
-    for (const s of rest) this.data.recycleBin.push({ site: s, deletedAt: now })
-    this.undo = { kind: 'merge', sites: snapshotSites, recycleBin: snapshotRecycle }
-    this.undoData = this.data
-    await this.refreshTags()
+    return this.mergeDuplicateGroups([{ key, keepId }], true)
   },
 
   previewDuplicateMerge(key: string, keepId: string): DuplicateMergePreview | null {
@@ -191,53 +182,52 @@ export const sitesActions = actionsFor({
     return { keeper, merged, recycleCount: group.sites.length - 1, skipped: [] }
   },
 
-  async mergeDuplicateGroup(key: string, keepId: string, patch: { name?: string; categoryId?: string | null } = {}) {
-    const preview = this.previewDuplicateMerge(key, keepId)
-    if (!preview) return
-    try { await api.createBackup() }
-    catch (e) { this.flash('备份失败，已取消合并：' + e); return }
-    const group = this.duplicateGroups.find(g => g.key === key)!
-    const snapshotSites = group.sites.map(cloneSite)
-    const snapshotRecycle = this.data.recycleBin.map(cloneTrashed)
-    const keeper = this.data.sites.find(s => s.id === keepId)
-    if (!keeper) return
-    Object.assign(keeper, preview.merged, patch, { updatedAt: new Date().toISOString() })
-    const rest = group.sites.filter(s => s.id !== keepId)
-    const restIds = new Set(rest.map(s => s.id))
-    this.data.sites = this.data.sites.filter(s => !restIds.has(s.id))
-    const now = new Date().toISOString()
-    for (const s of rest) this.data.recycleBin.push({ site: s, deletedAt: now })
-    this.undo = { kind: 'merge', sites: snapshotSites, recycleBin: snapshotRecycle }
-    this.undoData = this.data
-    await this.refreshTags()
+  async mergeDuplicateGroup(key: string, keepId: string, patch: MergePatch = {}) {
+    return this.mergeDuplicateGroups([{ key, keepId, patch }])
   },
 
-  async mergeDuplicateGroups(entries: { key: string; keepId: string; patch?: { name?: string; categoryId?: string | null } }[]) {
-    if (!entries.length) return
-    const plans = entries.flatMap((entry) => {
+  async mergeDuplicateGroups(entries: { key: string; keepId: string; patch?: MergePatch }[], keepOnly = false) {
+    if (!entries.length || new Set(entries.map(e => e.key)).size !== entries.length) return false
+    const library = this.data
+    const plans = entries.flatMap(entry => {
       const group = this.duplicateGroups.find(g => g.key === entry.key)
       const preview = this.previewDuplicateMerge(entry.key, entry.keepId)
-      return group && preview ? [{ group, preview, patch: entry.patch ?? {} }] : []
+      if (!group || !preview) return []
+      return [{ group, preview, patch: entry.patch, before: JSON.stringify(group.sites) }]
     })
-    if (!plans.length) return
-    try { await api.createBackup() }
-    catch (e) { this.flash('备份失败，已取消合并：' + e); return }
-    const snapshotMap = new Map<string, Site>()
-    for (const plan of plans) for (const s of plan.group.sites) snapshotMap.set(s.id, cloneSite(s))
-    const snapshotRecycle = this.data.recycleBin.map(cloneTrashed)
-    const now = new Date().toISOString()
-    for (const plan of plans) {
-      const keeper = this.data.sites.find(s => s.id === plan.preview.keeper.id)
-      if (!keeper) continue
-      Object.assign(keeper, plan.preview.merged, plan.patch, { updatedAt: now })
-      const rest = plan.group.sites.filter(s => s.id !== keeper.id)
-      const restIds = new Set(rest.map(s => s.id))
-      this.data.sites = this.data.sites.filter(s => !restIds.has(s.id))
-      for (const s of rest) this.data.recycleBin.push({ site: s, deletedAt: now })
+    if (plans.length !== entries.length) return false
+    if (!keepOnly && plans.some(p => (p.patch?.note ?? p.preview.merged.note).length > 200)) {
+      this.flash('合并后备注超过 200 字，请逐组编辑备注后再合并', 6000, 'warning')
+      return false
     }
-    this.undo = { kind: 'merge', sites: [...snapshotMap.values()], recycleBin: snapshotRecycle }
-    this.undoData = this.data
+    try { await api.createBackup() }
+    catch (e) { this.flash('备份失败，已取消处理：' + e); return false }
+    const groups = new Map(this.duplicateGroups.map(g => [g.key, g]))
+    if (library !== this.data || plans.some(({ group, before, preview }) => {
+      const live = groups.get(group.key)
+      return !live || !live.sites.includes(preview.keeper) || live.ignored !== group.ignored ||
+        JSON.stringify(live.sites) !== before
+    })) {
+      this.flash('收藏已变化，请重新核对重复组', 5000, 'warning')
+      return false
+    }
+    const sites = plans.flatMap(p => p.group.sites.map(cloneSite))
+    const removed = new Set<string>()
+    const now = new Date().toISOString()
+    for (const { group, preview, patch } of plans) {
+      if (!keepOnly) Object.assign(preview.keeper, preview.merged, patch, { updatedAt: now })
+      for (const site of group.sites) {
+        if (site.id === preview.keeper.id) continue
+        removed.add(site.id)
+        library.recycleBin.push({ site, deletedAt: now })
+      }
+    }
+    library.sites = library.sites.filter(s => !removed.has(s.id))
+    const ids = new Set(sites.map(s => s.id))
+    this.undo = { kind: 'merge', sites, after: mergeSnapshot(library, ids) }
+    this.undoData = library
     await this.refreshTags()
+    return !this.saveError
   },
 
   recommendedKeepId(group: DuplicateGroup): string {

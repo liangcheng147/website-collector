@@ -22,6 +22,10 @@ const props = defineProps<{
 const emit = defineEmits(['close', 'edit-existing'])
 
 const initialClipboard = (props.initialClipboard ?? '').trim()
+// Keep an immutable baseline even when an extension reloads the same library.
+const original = props.editing && { ...props.editing, tags: [...props.editing.tags] }
+const originalLibrary = store.data
+const originalPath = store.libraryStamp?.path
 const name = ref(props.editing?.name ?? '')
 const url = ref(props.editing?.url ?? (!props.editing && initialClipboard && !props.initialBatch ? initialClipboard : ''))
 const tags = ref<string[]>((props.editing?.tags ?? []).slice())
@@ -486,7 +490,8 @@ async function save() {
     return
   }
   const normalized = normalizeInput(url.value) || url.value.trim()
-  const err = store.validateSite(name.value, normalized, note.value)
+  const changedNote = original?.note === note.value ? undefined : note.value
+  const err = store.validateSite(name.value, normalized, changedNote)
   if (err) { validationMsg.value = err; return }
   // Preserve the stored spelling (notably a trailing slash) and its check history.
   url.value = props.editing && matchesOriginalUrl(normalized) ? props.editing.url : normalized
@@ -507,13 +512,32 @@ async function save() {
   let savedId: string | null = props.editing?.id ?? null
   try {
     if (closed || batch.value || url.value !== target) return
-    const updatedError = store.validateSite(name.value, url.value, note.value)
+    const updatedError = store.validateSite(name.value, url.value, changedNote)
     if (updatedError) { validationMsg.value = updatedError; return }
     if (props.editing) {
-      await store.updateSite(props.editing.id, {
-        name: name.value.trim(), url: url.value.trim(), categoryId: categoryId.value,
-        tags: tags.value, note: note.value, starred: starred.value, faviconPath: faviconPath.value,
-      })
+      const live = store.data.sites.find(s => s.id === original?.id)
+      if (!original || original.id !== props.editing.id || !live || live.url !== original.url ||
+          (originalLibrary !== store.data && (!originalPath || originalPath !== store.libraryStamp?.path))) {
+        validationMsg.value = '收藏已删除、网址已变化或已切换收藏库，请复制草稿后重新打开'
+        return
+      }
+      const draft = {
+        name: name.value.trim(), url: target, categoryId: categoryId.value,
+        tags: [...tags.value], note: note.value, starred: starred.value, faviconPath: faviconPath.value,
+      }
+      const patch: Partial<Site> = {}
+      for (const key of Object.keys(draft) as (keyof typeof draft)[]) {
+        const read = (site: Site) => JSON.stringify(site[key] ?? (key === 'starred' ? false : null))
+        const next = JSON.stringify(draft[key])
+        if (next === read(original)) continue
+        if (read(live) !== read(original) && read(live) !== next) {
+          validationMsg.value = '同一字段已在其他窗口修改，请复制草稿后重新打开核对'
+          return
+        }
+        Object.assign(patch, { [key]: draft[key] })
+      }
+      if (patch.url && !patch.faviconPath) patch.faviconPath = null
+      await store.updateSite(live.id, patch)
     } else {
       const created = await store.addSite({
         name: name.value.trim(), url: url.value.trim(), categoryId: categoryId.value,
@@ -635,7 +659,7 @@ function editDuplicate() { if (duplicate.value) emit('edit-existing', duplicate.
         </n-form-item>
         <n-form-item class="note-item">
           <template #label>备注<span class="char-count">{{ note.length }}/200</span></template>
-          <n-input v-model:value="note" type="textarea" :rows="2" data-testid="textarea-note" maxlength="200" placeholder="网站简介" />
+          <n-input v-model:value="note" type="textarea" :rows="2" data-testid="textarea-note" :maxlength="Math.max(200, original?.note.length ?? 0)" placeholder="网站简介" />
         </n-form-item>
       </template>
 

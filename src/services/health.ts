@@ -69,9 +69,11 @@ export function healthUpdate(site: Site, { page, home, browser }: Observations, 
     status = 'ok'
     evidence.reachable = true
     reason = browser.kind === 'page' || !browser.reason ? '浏览器复核正常' : browser.reason
-  } else if (failed && browser?.status === 'error') {
+  } else if ((failed || page.kind === 'denied') && browser?.status === 'error') {
     status = 'error'
-    reason = browser.reason || '浏览器复核发现页面异常'
+    evidence.reachable = home?.status === 'ok' ? true : null
+    reason = '浏览器复核：' + (browser.reason || '页面异常')
+    if (evidence.reachable) reason += '，首页可访问'
   } else if (failed && homeReachable) {
     reason = home?.status === 'ok' ? '首页可访问，原链接待确认' : '首页有响应，原链接待确认'
     evidence.reachable = home?.status === 'ok' ? true : null

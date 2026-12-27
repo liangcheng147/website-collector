@@ -4,7 +4,7 @@ import * as api from '../api'
 import { collectCategoryIds, UNCATEGORIZED_ID } from './tree'
 
 import { healthUpdate } from '../services/health'
-import { runHealthQueue, snapshotTarget, type Target } from '../services/healthQueue'
+import { checkVersion, runHealthQueue, snapshotTarget, type Target } from '../services/healthQueue'
 
 const HISTORY_LIMIT = 5
 
@@ -75,37 +75,103 @@ export const checkerActions = actionsFor({
     const gen = ++this.checkGeneration
     const library = this.data
     const current = () => this.checkGeneration === gen && this.data === library
+    const active = ({ site, id, url, lastCheck, evidence }: Target) =>
+      current() && site.id === id && site.url === url && site.lastCheck === lastCheck &&
+      site.checkEvidence === evidence && library.sites.includes(site)
     const completed: SiteStatus[] = []
     this.checking = true
     this.paused = false
     this.pendingVerifications = 0
     this.progress = { done: 0, total: targets.length }
+    // Only the unsaved portion may be replayed onto a fresh snapshot. Never copy
+    // user-editable fields from the old library, or replay over newer evidence.
+    const pending = new Map<Target, ReturnType<typeof healthUpdate>>()
+    let conflictRevision = -1
+    const flush = async () => {
+      if (!current() || !pending.size || this.pendingRefresh || this.saveError) return
+      const batch = [...pending.keys()]
+      const revision = this.revision
+      const clean = revision === this.savedRevision && !this.saving
+      await this.persist()
+      if (!current()) return
+      if (!this.saveError) {
+        for (const target of batch) pending.delete(target)
+      } else if (clean && this.saveConflict && this.revision === revision + 1) {
+        conflictRevision = this.revision
+        this.pendingRefresh = true
+      }
+    }
+    const reconcile = async () => {
+      const revision = this.revision
+      const stamp = this.libraryStamp
+      const exclusive = () => current() && !this.saving && this.revision === revision &&
+        (revision === conflictRevision || (!this.saveError && revision === this.savedRevision))
+      if (!stamp || !exclusive()) {
+        this.flash('收藏库已变化，检测中断，请核对未保存的修改', 6000, 'warning')
+        return
+      }
+      this.pendingRefresh = false
+      try {
+        const fresh = await api.readSnapshot()
+        if (!exclusive() || fresh.stamp.path !== stamp.path) throw new Error('数据版本已变化')
+        const byId = new Map(fresh.data.sites.map(s => [s.id, s]))
+        let applied = 0
+        for (const [target, { entry, ...changes }] of pending) {
+          const site = byId.get(target.id)
+          if (!site || site.url !== target.url || site.lastCheck !== target.lastCheck ||
+              checkVersion(site) !== target.version || target.site.checkEvidence !== target.applied) continue
+          Object.assign(site, changes)
+          pushHistory(site, entry, this.historyLimit())
+          applied++
+        }
+        this.data = fresh.data
+        this.libraryStamp = fresh.stamp
+        this.libraryId++
+        this.revision++
+        this.undo = null
+        this.undoData = null
+        this.saveConflict = false
+        this.saveError = ''
+        this.savedRevision = this.revision
+        if (applied) await this.persist()
+        this.flash('收藏库已更新，本轮检测已中断，跳过 ' +
+          (targets.length - completed.length + pending.size - applied) + ' 条', 6000, 'warning')
+      } catch {
+        if (current()) this.saveError = '无法核对外部修改，已保留本地结果，请重新加载'
+      }
+    }
     let checkpoint = 0
     try {
       await runHealthQueue(targets, {
         ...this.checkLimits(),
-        stopped: () => !current() || this.cancelRequested || this.connectivityError,
+        active,
+        stopped: () => !current() || this.pendingRefresh || this.cancelRequested || this.connectivityError,
         paused: () => this.paused,
         offline: () => { if (current()) this.connectivityError = true },
         pending: delta => { if (current()) this.pendingVerifications += delta },
         finish: async (group, results) => {
           if (!current() || this.connectivityError) return
           const now = Date.now()
-          for (const { site, id, url, lastCheck, evidence } of group) {
-            if (site.id !== id || site.url !== url || site.lastCheck !== lastCheck ||
-                site.checkEvidence !== evidence || !library.sites.includes(site)) continue
-            const { entry, ...changes } = healthUpdate(site, results, now)
+          for (const target of group) {
+            if (!active(target)) continue
+            const { site } = target
+            const update = healthUpdate(site, results, now)
+            const { entry, ...changes } = update
+            pending.set(target, update)
             Object.assign(site, changes)
+            target.applied = site.checkEvidence
             pushHistory(site, entry, this.historyLimit())
             completed.push(changes.status)
           }
           this.progress.done = completed.length
           if (completed.length - checkpoint >= 50) {
             checkpoint = completed.length
-            await this.persist()
+            await flush()
           }
         },
       })
+      await flush()
+      if (current() && this.pendingRefresh) await reconcile()
     } finally {
       if (gen === this.checkGeneration) {
         this.cancelled = this.cancelRequested
@@ -113,7 +179,7 @@ export const checkerActions = actionsFor({
         this.paused = false
         this.pendingVerifications = 0
         this.cancelRequested = false
-        if (current() && !this.cancelled && !this.connectivityError) {
+        if (current() && !this.cancelled && !this.connectivityError && !this.saveError && !this.pendingRefresh) {
           const count = (...statuses: SiteStatus[]) => completed.filter(s => statuses.includes(s)).length
           const skipped = targets.length - completed.length
           this.summary = '检测 ' + completed.length + ' · 正常 ' + count('ok') +
@@ -121,7 +187,10 @@ export const checkerActions = actionsFor({
             ' · 失效 ' + count('dead') + (skipped ? ' · 跳过 ' + skipped : '')
           this.flash(this.summary, 8000)
         }
-        if (current() && completed.length) await this.persist()
+        if (this.pendingRefresh && !this.saveError && this.revision === this.savedRevision && !this.saving) {
+          this.pendingRefresh = false
+          await this.applyExternalChange()
+        }
       }
     }
   },

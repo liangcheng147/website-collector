@@ -18,6 +18,8 @@ const collapsed = ref<Set<string>>(new Set())
 const keep = ref<Record<string, string>>({})
 const mergeState = ref<{ group: DuplicateGroup; preview: NonNullable<ReturnType<typeof store.previewDuplicateMerge>> } | null>(null)
 const mergeName = ref('')
+const mergeNote = ref('')
+let previewMembers = ''
 const mergeCategory = ref<string | null>(null)
 
 
@@ -92,14 +94,24 @@ function openMerge(g: DuplicateGroup) {
   const preview = store.previewDuplicateMerge(g.key, keepId(g))
   if (!preview) return
   mergeState.value = { group: g, preview }
+  previewMembers = JSON.stringify(g.sites)
+  mergeNote.value = preview.merged.note
   mergeName.value = preview.merged.name
   mergeCategory.value = preview.merged.categoryId
 }
 async function confirmMerge() {
   if (!mergeState.value) return
-  const { group } = mergeState.value
-  await store.mergeDuplicateGroup(group.key, keepId(group), { name: mergeName.value, categoryId: mergeCategory.value || null })
-  mergeState.value = null
+  const { group, preview } = mergeState.value
+  const live = store.duplicateGroups.find(g => g.key === group.key)
+  if (!live?.sites.includes(preview.keeper) || JSON.stringify(live.sites) !== previewMembers) {
+    store.flash('收藏已变化，请重新预览', 5000, 'warning')
+    mergeState.value = null
+    return
+  }
+  const saved = await store.mergeDuplicateGroup(group.key, preview.keeper.id, {
+    name: mergeName.value.trim(), categoryId: mergeCategory.value || null, note: mergeNote.value,
+  })
+  if (saved) mergeState.value = null
 }
 function markGroup(g: DuplicateGroup) { store.markDuplicateGroup(g.key) }
 async function mergeRecommended() {
@@ -208,13 +220,16 @@ function markExact() {
         <n-input v-model:value="mergeName" data-testid="duplicate-merge-name" />
         <label>分类</label>
         <n-select v-model:value="mergeCategory" :options="categoryOptions" data-testid="duplicate-merge-category" />
+        <label>合并备注（{{ mergeNote.length }}/200）</label>
+        <n-input v-model:value="mergeNote" type="textarea" data-testid="duplicate-merge-note" />
+        <n-text v-if="mergeNote.length > 200" type="warning">请将备注精简到 200 字以内，原内容未被截断。</n-text>
         <p v-if="mergeState.preview.skipped.length" class="muted">跳过：{{ mergeState.preview.skipped.join('、') }}</p>
         <n-text depth="3">原网址取所选完整值；标签并集，备注去重保留，任一星标保留，访问次数相加。</n-text>
       </div>
       <template #footer>
         <div class="actions modal-footer">
           <n-button @click="mergeState = null">取消</n-button>
-          <n-button type="primary" data-testid="duplicate-merge-confirm" @click="confirmMerge">确认合并</n-button>
+          <n-button type="primary" :disabled="!mergeName.trim() || mergeNote.length > 200" data-testid="duplicate-merge-confirm" @click="confirmMerge">确认合并</n-button>
         </div>
       </template>
     </n-modal>

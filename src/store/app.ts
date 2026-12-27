@@ -312,7 +312,7 @@ export const useAppStore = defineStore('app', {
         .filter(([, list]) => list.length > 1)
         .map(([key, list]) => {
           const signature = signatureOf(list)
-          return { key, sites: list, class: 'suspect' as const, signature, ignored: ignored.has(signature), reason: '协议、www、尾斜杠或跟踪参数不同' }
+          return { key: 'suspect:' + key, sites: list, class: 'suspect' as const, signature, ignored: ignored.has(signature), reason: '协议、www、尾斜杠或跟踪参数不同' }
         })
       return [...exactGroups, ...suspectGroups]
         .sort((a, b) => b.sites.length - a.sites.length || a.key.localeCompare(b.key))
@@ -375,6 +375,7 @@ export const useAppStore = defineStore('app', {
         if (dataResult.value) {
           this.data = dataResult.value
           this.libraryId++
+          this.saveConflict = false
           this.lastCheckIds = []
           // 换库/重载后旧图标缓存可能指向已删除文件，丢弃并重新按需读取
           clearFaviconCache()
@@ -429,11 +430,13 @@ export const useAppStore = defineStore('app', {
     },
     async persist() {
       if (this.loadError) return
+      const generation = this.libraryId
       const target = this.revision + 1
       this.revision = target
       await writeLatest(this)
+      if (generation !== this.libraryId) return
       if (!this.saveError && this.revision === target) this.savedRevision = target
-      if (this.pendingRefresh && !this.saving && !this.saveError && !this.dirty) {
+      if (this.pendingRefresh && !this.checking && !this.saving && !this.saveError && !this.dirty) {
         this.pendingRefresh = false
         await this.init()
       }
@@ -444,7 +447,7 @@ export const useAppStore = defineStore('app', {
      */
     async applyExternalChange() {
       if (this.migrating) return
-      if (this.saving) { this.pendingRefresh = true; return }
+      if (this.saving || this.checking) { this.pendingRefresh = true; return }
       if (this.saveError) {
         this.flash('其他窗口修改了数据，但当前保存失败，已保留本地修改', 8000, 'warning')
         return
@@ -470,6 +473,8 @@ export const useAppStore = defineStore('app', {
       // 新库代次 + 清空旧指纹：下一次保存会在写入锁内重新取当前文件指纹，
       // 不会拿旧库的指纹去校验新库，也不会被旧库的迟到回执覆盖。
       this.libraryId++
+      this.pendingRefresh = false
+      this.saveConflict = false
       this.lastCheckIds = []
       this.libraryStamp = stamp ?? null
       this.revision++

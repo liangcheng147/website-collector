@@ -31,10 +31,13 @@ it('keeps the first interval across restarts and skips busy periods', () => {
   expect(check).not.toHaveBeenCalled()
   store.saving = false
   vi.advanceTimersByTime(60_000)
-  expect(check).toHaveBeenCalledWith('stale', undefined, true)
+  expect(check).toHaveBeenCalledWith('all', undefined, true)
+  store.settings.staleOnly = true
+  vi.advanceTimersByTime(180_000)
+  expect(check).toHaveBeenLastCalledWith('stale', undefined, true)
   second.unmount()
   vi.advanceTimersByTime(240_000)
-  expect(check).toHaveBeenCalledTimes(1)
+  expect(check).toHaveBeenCalledTimes(2)
 })
 
 it('never starts a check with scheduling turned off', () => {
