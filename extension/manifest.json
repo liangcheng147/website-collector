@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "归集",
   "description": "将当前网页、链接或选中的文字保存到本机的归集客户端。",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA5c4rgVfMr1nJoE3TSEFLkFk/AsFe0yQpC6o/Z54L5ye4E+YZaGpuGHK92Ee+8x1dXkCvWJ4stq6fOVapBhpWa8AvuxAB8rGnzzRrsMBS+iDKTSh211/QpsFVOSXOxG+JvSJQoFY8RUv351t5dgp8UW8bNWB7MtFgwBaPpD7Y2b5rFNx0xZF/O1p9c5ij/drYbeltH6ek68fFuth2dnBFHQAET/8yC05HDrFPZC+czGsk3A9Y765oScl2ASDhb5gx6GIBhGuR9zrX1Sjm5sGXguMfTgpTI5Hmj9uKflY+lBVLIYT9vnyRsc3qCD2MiqYSD4coyN3YTJmokRQCiAxGFQIDAQAB",
   "icons": {
     "32": "32.png",
