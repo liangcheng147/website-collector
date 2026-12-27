@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
-import { mount, flushPromises } from '@vue/test-utils'
-import { describe, it, expect, beforeEach, vi } from 'vitest'
+import { enableAutoUnmount, mount, flushPromises } from '@vue/test-utils'
+import { afterEach, describe, it, expect, beforeEach, vi } from 'vitest'
 import { createPinia, setActivePinia } from 'pinia'
 import { nextTick } from 'vue'
 import App from './App.vue'
@@ -44,6 +44,8 @@ const stubs = {
   AddTagsModal: true,
   DeadCleanupModal: true,
 }
+
+enableAutoUnmount(afterEach)
 
 async function mountApp() {
   const w = mount(App, { global: { stubs } })
@@ -89,8 +91,11 @@ describe('App 全局命令面板快捷键', () => {
     await nextTick()
     expect(document.body.querySelector('[data-testid="modal-add-edit"]')).toBeTruthy()
     expect(document.body.querySelector('[data-testid="batch-input"]')).toBeNull()
-    pressKey('Escape')
+    await flushPromises()
+    pressKey('Escape', { code: 'Escape' })
+    await flushPromises()
     await nextTick()
+    expect(document.body.querySelector('[data-testid="modal-add-edit"]')).toBeNull()
     pressKey('n', { ctrlKey: true, shiftKey: true })
     await nextTick()
     expect(document.body.querySelector('[data-testid="modal-add-edit"]')).toBeTruthy()

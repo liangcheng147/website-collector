@@ -240,8 +240,10 @@ test('暮紫主题 150% 添加网站只有外层焦点，中文标签回车可�
   await expect(modal).toBeHidden()
   const addedRow = page.locator('.site-table tbody tr', { hasText: '焦点测试' })
   await expect(addedRow).toHaveCount(1)
-  await expect(addedRow).toContainText('中文标签')
   await shot(page, 'iris-z150-add-focus')
+  // 150% 的窄窗会自动收起标签列，放宽窗口后验证标签已保存并重新展示。
+  await page.setViewportSize({ width: 1600, height: 800 })
+  await expect(addedRow).toContainText('中文标签')
 })
 
 test('侧栏展开折叠后管理入口与设置导航完整可用', async ({ page }) => {

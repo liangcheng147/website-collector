@@ -2,6 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { NButton, NCheckbox, NForm, NFormItem, NInput, NModal, NSelect, NText } from 'naive-ui'
 import type { SelectGroupOption, SelectOption } from 'naive-ui'
+import { Globe, RefreshCw } from 'lucide-vue-next'
 import { useAppStore } from '../store/app'
 import type { Category, Site } from '../types'
 import { urlKeys } from '../utils/url'
@@ -53,6 +54,7 @@ const busy = ref(false)
 const confirmClose = ref(false)
 const footer = ref<HTMLElement | null>(null)
 const clipboardPrompt = ref('')
+const tagInput = ref<InstanceType<typeof TagInput>>()
 const urlInput = ref<InstanceType<typeof NInput> | null>(null)
 let faviconRequestSeq = 0
 let titleRequestSeq = 0
@@ -461,6 +463,7 @@ function onKeydown(e: KeyboardEvent) {
 
 async function save() {
   if (busy.value || confirmClose.value) return
+  tagInput.value?.commitPending()
   validationMsg.value = ''
   if (batch.value) {
     busy.value = true
@@ -549,7 +552,7 @@ function editDuplicate() { if (duplicate.value) emit('edit-existing', duplicate.
     @update:show="requestClose"
     @keydown="onKeydown"
   >
-    <n-form size="medium" :inert="confirmClose" @submit.prevent>
+    <n-form size="medium" :show-feedback="false" class="site-form" :inert="confirmClose" @submit.prevent>
       <div v-if="!editing" class="mode-tabs" role="tablist" aria-label="添加方式">
         <button type="button" role="tab" :aria-selected="!batch" :class="{ active: !batch }" @click="batch = false">单个添加</button>
         <button type="button" role="tab" :aria-selected="batch" :class="{ active: batch }" @click="batch = true">批量添加</button>
@@ -568,7 +571,7 @@ function editDuplicate() { if (duplicate.value) emit('edit-existing', duplicate.
           可添加 {{ batchRows.valid }} 条 · 重复 {{ batchRows.duplicate }} 条 · 无效 {{ batchRows.invalid }} 条
         </n-text>
         <n-select :value="selectValue" :options="categoryOptions" filterable @update:value="onCatChange" />
-        <TagInput :model-value="tags" :available="store.data.tags" :recent="recentTags" :tag-colors="store.tagColors" @update:model-value="tags = $event" />
+        <TagInput ref="tagInput" commit-on-blur :model-value="tags" :available="store.data.tags" :recent="recentTags" :tag-colors="store.tagColors" @update:model-value="tags = $event" />
       </template>
 
       <template v-else>
@@ -578,14 +581,24 @@ function editDuplicate() { if (duplicate.value) emit('edit-existing', duplicate.
         <div class="url-actions">
           <n-checkbox v-model:checked="autoName">自动获取名称</n-checkbox>
           <n-checkbox v-model:checked="autoIcon">自动获取图标</n-checkbox>
-          <n-button size="small" data-testid="btn-fetch-title" :disabled="fetchingTitle" @click="fetchTitle">{{ fetchingTitle ? '...' : '获取名称' }}</n-button>
-          <n-button size="small" data-testid="btn-fetch-favicon" :disabled="fetchingFavicon" @click="() => fetchFavicon()">{{ fetchingFavicon ? '...' : '获取图标' }}</n-button>
-          <span class="favicon-preview" data-testid="favicon-preview"><SiteFavicon :path="faviconPath" :size="28" /></span>
+          <n-checkbox v-model:checked="starred" data-testid="input-star">星标收藏</n-checkbox>
         </div>
         <n-text v-if="titleError" type="error">{{ titleError }}</n-text>
 
         <n-form-item label="名称" required>
-          <n-input v-model:value="name" data-testid="input-name" placeholder="网站名称" @keydown.enter="onEnterSave" />
+          <div class="name-controls">
+            <n-button quaternary size="small" title="重新获取图标" aria-label="获取图标" data-testid="btn-fetch-favicon" :loading="fetchingFavicon" @click="refreshIcon">
+              <span class="favicon-preview" data-testid="favicon-preview">
+                <SiteFavicon v-if="faviconPath" :path="faviconPath" :name="name" :size="22" />
+                <Globe v-else :size="18" />
+                <RefreshCw class="icon-refresh" :size="11" />
+              </span>
+            </n-button>
+            <n-input v-model:value="name" data-testid="input-name" placeholder="网站名称" @keydown.enter="onEnterSave" />
+            <n-button quaternary size="small" title="重新获取名称" aria-label="获取名称" data-testid="btn-fetch-title" :loading="fetchingTitle" @click="fetchTitle">
+              <RefreshCw :size="16" />
+            </n-button>
+          </div>
         </n-form-item>
 
         <div v-if="duplicate && store.settings.duplicateWarning !== false" class="duplicate-panel" data-testid="duplicate-panel">
@@ -600,13 +613,12 @@ function editDuplicate() { if (duplicate.value) emit('edit-existing', duplicate.
           <n-select :value="selectValue" :options="categoryOptions" filterable @update:value="onCatChange" />
         </n-form-item>
         <n-form-item label="标签">
-          <TagInput :model-value="tags" :available="store.data.tags" :recent="recentTags" :tag-colors="store.tagColors" @update:model-value="tags = $event" />
+          <TagInput ref="tagInput" commit-on-blur :model-value="tags" :available="store.data.tags" :recent="recentTags" :tag-colors="store.tagColors" @update:model-value="tags = $event" />
         </n-form-item>
-        <n-form-item label="备注（200 字以内）">
-          <n-input v-model:value="note" type="textarea" data-testid="textarea-note" maxlength="200" placeholder="网站简介" />
+        <n-form-item class="note-item">
+          <template #label>备注<span class="char-count">{{ note.length }}/200</span></template>
+          <n-input v-model:value="note" type="textarea" :rows="2" data-testid="textarea-note" maxlength="200" placeholder="网站简介" />
         </n-form-item>
-        <span class="char-count">{{ note.length }}/200</span>
-        <n-checkbox v-model:checked="starred" data-testid="input-star">星标收藏</n-checkbox>
       </template>
 
       <details v-if="editing" class="site-info" data-testid="edit-info">
@@ -642,7 +654,11 @@ function editDuplicate() { if (duplicate.value) emit('edit-existing', duplicate.
 </template>
 
 <style scoped>
-.mode-tabs { display: flex; gap: 4px; margin-bottom: 12px; }
+.site-form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
+.site-form :deep(.n-form-item-label) { font-size: 13px; padding-bottom: 4px; }
+.site-form :deep(.n-form-item) { min-width: 0; }
+.site-form .clipboard-prompt, .site-form .duplicate-panel { margin: 0; }
+.mode-tabs { display: flex; gap: 4px; }
 .mode-tabs button { flex: 1; height: 30px; border: 1px solid var(--border); background: var(--bg); color: var(--text-2); border-radius: var(--radius-control); cursor: pointer; }
 .mode-tabs button.active { background: var(--primary-t); color: var(--primary); border-color: var(--primary); }
 .edit-footer, .confirm-close { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 8px; }
@@ -651,9 +667,15 @@ function editDuplicate() { if (duplicate.value) emit('edit-existing', duplicate.
 .edit-footer .n-button { min-width: 90px; }
 .clipboard-prompt, .duplicate-panel { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 8px 10px; margin-bottom: 10px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--hover); font-size: 12px; }
 .duplicate-panel { border-color: var(--status-error); }
-.url-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: -4px 0 10px; }
-.favicon-preview { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; margin-left: auto; }
-.char-count { display: block; text-align: right; font-size: 11px; color: var(--text-2); margin-top: -6px; }
+.url-actions { display:flex; gap:6px 14px; align-items:center; flex-wrap:wrap; }
+.url-actions .n-checkbox:last-child { margin-left:auto; }
+.name-controls { width:100%; display:grid; align-items:center; grid-template-columns:34px minmax(0,1fr) 34px; gap:6px; }
+.name-controls .n-button { padding:0; color:var(--text-2); }
+.favicon-preview { display:inline-flex; position:relative; width:26px; height:26px; align-items:center; justify-content:center; }
+.icon-refresh { position:absolute; right:-2px; bottom:-1px; border-radius:50%; background:var(--bg); }
+.note-item :deep(.n-form-item-label__text) { display:flex; justify-content:space-between; align-items:center; width:100%; }
+.char-count { margin-left:auto; font-size:12px; color:var(--text-2); font-weight:400; }
+@media (max-height:700px) { .site-form { gap:8px; } }
 .site-info { margin-top: 10px; border-top: 1px solid var(--border); padding-top: 8px; font-size: 12px; color: var(--text-2); }
 .site-info summary { cursor: pointer; color: var(--text); font-weight: 600; }
 .site-info p { margin: 4px 0; }

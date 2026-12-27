@@ -77,7 +77,7 @@ impl Settings {
             theme: "system".into(),
             palette: default_palette(),
             zoom: 100,
-            sidebar_collapsed: vec![],
+            sidebar_collapsed: vec!["访问与添加".into()],
             collapsed_categories: vec![],
             auto_check_update: true,
             auto_fetch_favicon: true,
@@ -297,7 +297,11 @@ mod tests {
     #[test]
     fn sidebar_collapsed_roundtrip() {
         let d = tmp_dir("collapsed");
+        assert_eq!(load_settings(&d).sidebar_collapsed, vec!["访问与添加".to_string()]);
         let mut s = Settings::defaults();
+        s.sidebar_collapsed.clear();
+        save_settings(&d, &s).unwrap();
+        assert!(load_settings(&d).sidebar_collapsed.is_empty());
         s.sidebar_collapsed = vec!["分类".into(), "系统".into()];
         save_settings(&d, &s).unwrap();
         let loaded = load_settings(&d);

@@ -71,6 +71,22 @@ for (const [width, height] of [[900, 600], [1200, 800]]) {
   })
 }
 
+test('录入标签无需回车即可随网站保存，部分匹配不替换输入', async ({ page }) => {
+  await bootStage06(page)
+  await openAdd(page)
+  const modal = page.getByTestId('modal-add-edit')
+  await modal.getByTestId('input-url').locator('input').fill('https://tag-input.dev')
+  await modal.getByTestId('input-name').locator('input').fill('标签草稿')
+  await modal.locator('.n-base-selection').filter({ hasText: '输入新建标签' }).click()
+  await page.keyboard.type('框')
+  await page.keyboard.press('Enter')
+  await page.keyboard.type('直接保存')
+  await saveAdd(page)
+  await expect(modal).toBeHidden()
+  const data = await readLibrary(page)
+  expect(data.sites.at(-1).tags).toEqual(['框', '直接保存'])
+})
+
 test('单个添加自动补全 https、星标并保存', async ({ page }) => {
   await bootStage06(page)
   await openAdd(page)

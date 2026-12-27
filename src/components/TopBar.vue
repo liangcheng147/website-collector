@@ -3,7 +3,7 @@ import { computed, reactive, ref, watch, onUnmounted, onMounted } from 'vue'
 import type { HTMLAttributes } from 'vue'
 import { NInput, NSelect, NButton, NPopover, NDropdown } from 'naive-ui'
 import {
-  Plus, Settings, Square, Activity, Search, SlidersHorizontal, Trash2,
+  Ellipsis, Plus, Settings, Square, Activity, Search, SlidersHorizontal, Trash2,
   ChevronDown, ChevronRight,
 } from 'lucide-vue-next'
 import { useAppStore, UNCATEGORIZED_ID } from '../store/app'
@@ -352,7 +352,7 @@ function onMoreMenu(key: string) {
 
     <n-dropdown trigger="click" :options="moreMenuOptions" @select="onMoreMenu">
       <n-button class="topbar-btn more-btn" quaternary data-testid="btn-more" title="更多" aria-label="更多">
-        <SlidersHorizontal :size="16" hidden /><span class="btn-label">更多</span><ChevronDown :size="14" />
+        <Ellipsis :size="18" /><span class="btn-label">更多</span>
       </n-button>
     </n-dropdown>
 
@@ -384,12 +384,19 @@ function onMoreMenu(key: string) {
 .history-chip { max-width:160px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .history-clear { margin-left:auto; border-color:transparent; background:transparent; color:var(--text-2); }
 .history-clear:hover { color:var(--primary); background:var(--hover); }
+.segmented :deep(.n-button__content), .topbar-btn :deep(.n-button__content) { gap:5px; }
+.segmented .seg-main { padding-inline:12px; }
+.segmented .seg-arrow { border-left:1px solid color-mix(in srgb, currentColor 38%, transparent); }
+.check-segmented .seg-main { position:relative; }
+.check-segmented .seg-main:hover, .check-segmented .seg-main:focus-visible { z-index:1; }
 .segmented { display:inline-flex; align-items:center; flex:none; }
 .segmented .seg-main { border-top-right-radius:0; border-bottom-right-radius:0; }
-.segmented .seg-arrow { border-top-left-radius:0; border-bottom-left-radius:0; padding:0 7px; margin-left:1px; }
-.scope-select { width:120px; margin-left:1px; flex:none; }
-.scope-select :deep(.n-base-selection) { border-top-left-radius:0; border-bottom-left-radius:0; height:28px; }
-.scope-select :deep(.n-base-selection-label) { font-size:12px; }
+.segmented .seg-arrow { border-top-left-radius:0; border-bottom-left-radius:0; padding:0 8px; margin-left:0; }
+.scope-select { width:120px; margin-left:-1px; flex:none; }
+.scope-select :deep(.n-base-selection .n-base-selection__border),
+.scope-select :deep(.n-base-selection .n-base-selection__state-border) { border-top-left-radius:0; border-bottom-left-radius:0; }
+.scope-select :deep(.n-base-selection) { border-top-left-radius:0; border-bottom-left-radius:0; height:34px; }
+.scope-select :deep(.n-base-selection-label) { font-size:13px; }
 :global(.scope-menu) { min-width:144px; }
 .topbar-btn { flex:none; }
 .filter-active { font-size:12px; color:var(--text-2); margin-right:auto; margin-left:8px; }

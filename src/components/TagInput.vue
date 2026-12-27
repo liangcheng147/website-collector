@@ -9,6 +9,7 @@ const props = defineProps<{
   available: string[]
   tagColors?: Record<string, TagColorId>
   recent?: string[]
+  commitOnBlur?: boolean
 }>()
 const emit = defineEmits<{ (e: 'update:modelValue', v: string[]): void }>()
 
@@ -21,7 +22,16 @@ const pattern = ref('')
 // 因此必须用 Enter 标志区分两者，否则 × 删除会被误当成重复切换吞掉。
 const enterToggled = ref(false)
 
+function commitPending() {
+  const raw = pattern.value.trim()
+  if (!raw) return
+  const existing = props.available.find(t => t.toLowerCase() === raw.toLowerCase())
+  onUpdateValue([...props.modelValue, existing ?? raw])
+}
+defineExpose({ commitPending })
+
 function onKeydown(e: KeyboardEvent) {
+  if (e.key === 'Escape' && !e.isComposing) pattern.value = ''
   if (e.key === 'Enter') {
     // 中文选词时 Enter 用于确认候选，不能当成“创建/确认标签”提交。
     if (e.isComposing || e.keyCode === 229) {
@@ -114,6 +124,7 @@ function onUpdateValue(value: string | number | Array<string | number> | null) {
     placeholder="输入新建标签，回车添加"
     @update:value="onUpdateValue"
     @search="pattern = $event"
+    @blur="props.commitOnBlur && commitPending()"
     @keydown.capture="onKeydown"
   />
 </template>
