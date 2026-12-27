@@ -82,7 +82,7 @@ export async function mockStage03(page: Page, opts: Stage03MockOptions = {}) {
         switch (cmd) {
           case 'browser_settings': return { ...connection }
           case 'configure_browser':
-            if (browserOccupiedPorts.includes(args.port)) throw new Error('端口占用')
+            if (args.enabled && browserOccupiedPorts.includes(args.port)) throw new Error('端口占用')
             connection.port = args.port
             connection.enabled = connection.running = args.enabled
             if (args.rotate || !connection.key) connection.key += 'test-secret'

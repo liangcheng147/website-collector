@@ -13,6 +13,12 @@
 
 桌面端完全退出后扩展不会自动唤起。需要常驻时，在“设置 → 常规”选择最小化到托盘。关闭服务保留端口和密钥，重新生成密钥会使旧连接失效。端口占用时在两端改为同一可用端口。浏览器内部页面、非 HTTP(S) 页面及带账号密码的网址不支持收藏。
 
+## 编辑冲突与更换连接
+
+- 遇到保存冲突时点击“重新核对”。如果所选记录没有变化，扩展保留草稿。记录有变化时，确认后才会载入最新内容，并按原记录 ID 定位。原记录消失后需重新选择，全部消失时可点“重新收藏”进入新增表单。以上操作都需要再点保存才会写入。
+- 在编辑期间更换连接，扩展先查询目标库的当前网址。切换到不同收藏库前会请求确认。取消或读取失败时，点击左上角返回即可继续编辑原草稿。
+- 如果另一弹窗已更换连接，旧弹窗的提交会被拦截。可先复制需要保留的内容再重开弹窗，或在连接设置里重新配对。
+
 ## 数据和权限
 
 - 仅申请 activeTab、contextMenus、storage 和本机 127.0.0.1 的访问权限。使用工具栏或右键时读取目标信息，点保存才写入收藏。右键窗口用一次性标识读取浏览器会话内的上下文，不把网址或选文放在窗口地址中。
@@ -31,9 +37,9 @@ npm --prefix extension test
 npm --prefix extension run pack
 ~~~
 
-pack 先执行类型检查和 Vite 构建，然后校验 ZIP 的根目录清单、入口、图标、版本、源码映射和非发布文件，输出 extension/dist 和扩展目录下的版本化 ZIP。包版本从扩展 package.json 读取，与桌面版本互不影响。安装和运行不需要 Node.js。
+pack 先执行类型检查和 Vite 构建，然后校验 ZIP 的根目录清单、入口、图标、版本、源码映射和非发布文件。检查会沿弹窗和后台脚本的引用查找依赖，拒绝缺失的文件和未引用的资源。产物为 extension/dist 和扩展目录下的版本化 ZIP。安装和运行不需要 Node.js。
 
-`.github/workflows/extension.yml` 只能在 Actions 页面手动运行（Browser Extension），执行检查、测试和 pack 并上传 ZIP 构建产物；它不监听 `v*` 标签，也不会触发桌面发布或上架商店。`extension/package.json` 的版本独立于桌面端。
+`.github/workflows/extension.yml` 只能在 Actions 页面手动运行（Browser Extension）。上传 ZIP 前会运行单测、打包并用 Chromium 加载解压后的扩展，检查设置页、样式及后台监听，再用模拟数据测试界面。流程不监听 `v*` 标签，也不会触发桌面发布或上架商店。`extension/package.json` 的版本独立于桌面端。
 
 真实 MV3 联调在单独的 Chromium 配置目录进行，Rust 测试进程只操作随机临时库。先按仓库 AGENTS.md 配置 LIB 并运行 cargo test --locked --manifest-path src-tauri/Cargo.toml，然后在仓库根执行。
 
@@ -41,6 +47,8 @@ pack 先执行类型检查和 Vite 构建，然后校验 ZIP 的根目录清单�
 Push-Location extension
 npx playwright install chromium
 Pop-Location
+npm --prefix extension run smoke -- --load-only
+npm --prefix extension run render -- --chromium
 $env:GUIJI_FIXTURE = (Get-ChildItem src-tauri/target/debug/deps/website_collector_lib-*.exe |
   Sort-Object LastWriteTime -Descending | Select-Object -First 1).FullName
 npm --prefix extension run smoke

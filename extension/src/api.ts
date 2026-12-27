@@ -1,4 +1,4 @@
-export type Config = { port: number; key: string }
+export type Config = { port: number; key: string; connectionId?: string }
 export type Category = { id: string; name: string; children: Category[] }
 export type Site = {
   id?: string
@@ -19,7 +19,9 @@ export type SaveResult = { id: string; result: 'created' | 'updated'; categoryId
 export type Entry = { url: string; title: string; selection?: string; icon?: string }
 export type Recent = { categories: string[]; tags: string[] }
 
+export const CONNECTION_CHANGED = -1
 export const errors: Record<number, string> = {
+  [CONNECTION_CHANGED]: '其他窗口已修改连接设置。请复制需要保留的输入后重新打开扩展，或在连接设置中重新配对。',
   0: '未连接到归集，请先启动客户端并开启浏览器集成。',
   401: '通信密钥无效，请在连接设置中更新。',
   403: '客户端拒绝连接，请确认使用归集扩展。',

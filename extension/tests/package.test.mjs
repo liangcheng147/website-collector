@@ -14,8 +14,8 @@ const manifest = {
 function packageFiles(extra = {}) {
   return {
     'manifest.json': text(JSON.stringify(manifest)),
-    'index.html': text('<!doctype html><script src="popup.js"></script>'),
-    'popup.js': text('console.log(1)'),
+    'index.html': text('<!doctype html><script src="./popup.js"></script><link rel="stylesheet" href="./assets/popup.css">'),
+    'popup.js': text('import "./assets/api.js"'),
     'worker.js': text('console.log(2)'),
     '32.png': new Uint8Array([1]),
     '128.png': new Uint8Array([2]),
@@ -29,6 +29,29 @@ function packageFiles(extra = {}) {
 
 test('发布包只包含根清单与受控静态资源', () => {
   assert.deepEqual(verifyPackage(packageFiles(), '0.1.0'), Object.keys(packageFiles()).sort())
+})
+
+test('拒绝缺少引用资源、未使用资源或入口未加载的发布包', () => {
+  for (const name of ['assets/api.js', 'assets/popup.css']) {
+    const files = packageFiles()
+    delete files[name]
+    assert.throws(() => verifyPackage(files, '0.1.0'), /缺少 assets/)
+  }
+  assert.throws(() => verifyPackage(packageFiles({ 'assets/unused.js': text('export {}') }), '0.1.0'), /未引用/)
+  assert.throws(() => verifyPackage(packageFiles({ 'index.html': text('<div></div>') }), '0.1.0'), /popup.js/)
+})
+
+test('递归核对后台脚本及共享模块，拒绝缺失或越界的依赖', () => {
+  const files = packageFiles({
+    'worker.js': text('import {save} from "./assets/store.js"'),
+    'assets/store.js': text('export {save} from "./api.js"'),
+    'assets/api.js': text('export function save() {}'),
+  })
+  verifyPackage(files, '0.1.0')
+  files['assets/store.js'] = text('import("./missing.js")')
+  assert.throws(() => verifyPackage(files, '0.1.0'), /缺少 assets\/missing.js/)
+  files['assets/store.js'] = text('import "../../popup.js"')
+  assert.throws(() => verifyPackage(files, '0.1.0'), /非法引用/)
 })
 
 test('ZIP 根目录必须直接包含 manifest.json', () => {

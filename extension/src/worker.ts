@@ -1,4 +1,4 @@
-import { api, configuration, recent, type Entry, type SaveResult } from './api'
+import { api, configuration, CONNECTION_CHANGED, recent, type Entry, type SaveResult } from './api'
 
 void chrome.storage.local.setAccessLevel({ accessLevel: 'TRUSTED_CONTEXTS' })
 chrome.runtime.onInstalled.addListener(async () => {
@@ -58,8 +58,15 @@ chrome.runtime.onMessage.addListener((msg, sender, respond) => {
   void save(msg).then(respond, (code) => respond({ error: typeof code === 'number' ? code : 500 }))
   return true
 })
-async function save({ scope, body }: { scope: string; body: Record<string, unknown> & { tags: string[] } }) {
-  const result = await api<SaveResult>(await configuration(), 'save', body)
+async function save({ scope, connectionId, body }: {
+  scope: string
+  connectionId?: string
+  body: Record<string, unknown> & { tags: string[] }
+}) {
+  // Older installations have no ID until their first configuration change.
+  const config = await configuration()
+  if (config.connectionId !== connectionId) throw CONNECTION_CHANGED
+  const result = await api<SaveResult>(config, 'save', body)
   // A local preference error must never show an already committed save as failed.
   try {
     const key = 'recent-' + scope

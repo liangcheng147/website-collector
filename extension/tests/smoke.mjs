@@ -7,6 +7,7 @@ import { spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { unzipSync } from 'fflate'
 import assert from 'node:assert/strict'
+import { verifyPackage } from '../tools/package.mjs'
 
 const root = mkdtempSync(join(tmpdir(), 'guiji-extension-'))
 const dir = join(root, 'extension')
@@ -14,14 +15,38 @@ const channel = process.env.GUIJI_CHANNEL || 'chromium'
 const key = randomBytes(32).toString('hex')
 const base = 'chrome-extension://chbejhkiooeadlagpbnibecoebbplcji/index.html'
 let child, ctx
-try {
+async function run() {
   const version = JSON.parse(readFileSync('package.json')).version
   const zip = unzipSync(readFileSync('guiji-connect-v' + version + '.zip'))
+  verifyPackage(zip, version)
   for (const [path, data] of Object.entries(zip)) {
     assert(/^[a-zA-Z0-9_./-]+$/.test(path) && !path.includes('..') && !path.startsWith('/'))
     const file = join(dir, path)
     mkdirSync(dirname(file), { recursive: true })
     writeFileSync(file, data)
+  }
+  ctx = await chromium.launchPersistentContext(join(root, 'profile'), {
+    channel,
+    headless: true,
+    args: ['--disable-extensions-except=' + dir, '--load-extension=' + dir, '--no-first-run'],
+  })
+  ctx.setDefaultTimeout(8000)
+  const errors = []
+  ctx.on('weberror', (e) => errors.push(e.error().message))
+  const worker =
+    ctx.serviceWorkers().find((w) => w.url() === new URL('worker.js', base).href) ||
+    (await ctx.waitForEvent('serviceworker', {
+      predicate: (w) => w.url() === new URL('worker.js', base).href,
+    }))
+  console.log(channel, 'loaded', worker.url())
+  const page = ctx.pages()[0]
+  if (process.argv.includes('--load-only')) {
+    await page.goto(base)
+    await page.getByText('保存设置', { exact: true }).waitFor()
+    assert.ok(await page.evaluate(() => document.styleSheets.length > 0))
+    assert.equal(await worker.evaluate(() => chrome.runtime.onMessage.hasListeners()), true)
+    assert.deepEqual(errors, [])
+    return
   }
   if (!process.env.GUIJI_FIXTURE) throw Error('Set GUIJI_FIXTURE to the Rust lib test executable')
   child = spawn(
@@ -43,21 +68,6 @@ try {
       }
     })
   })
-  ctx = await chromium.launchPersistentContext(join(root, 'profile'), {
-    channel,
-    headless: true,
-    args: ['--disable-extensions-except=' + dir, '--load-extension=' + dir, '--no-first-run'],
-  })
-  ctx.setDefaultTimeout(8000)
-  const worker =
-    ctx.serviceWorkers().find((w) => w.url().startsWith('chrome-extension://chbej')) ||
-    (await ctx.waitForEvent('serviceworker', {
-      predicate: (w) => w.url().startsWith('chrome-extension://chbej'),
-    }))
-  console.log(channel, 'loaded', worker.url())
-  const page = ctx.pages()[0]
-  const errors = []
-  ctx.on('weberror', (e) => errors.push(e.error().message))
   const url = 'https://example.org/demo#one'
   async function popup(selection = '', entryUrl = url, entryTitle = '测试网站') {
     const capture = 'capture-' + randomBytes(10).toString('hex')
@@ -118,6 +128,18 @@ try {
   await stale.click('#save')
   await stale.getByText('重新核对', { exact: true }).waitFor()
   assert.equal(await stale.inputValue('#note'), '保留输入')
+  stale.once('dialog', d => d.accept())
+  await stale.getByText('重新核对', { exact: true }).click()
+  await stale.waitForFunction(() => document.querySelector('#name').value === '更新名称')
+  // Same endpoint and valid revision, but another popup has replaced the pairing.
+  await worker.evaluate(async () => {
+    const { connection } = await chrome.storage.local.get('connection')
+    await chrome.storage.local.set({ connection: { ...connection, connectionId: crypto.randomUUID() } })
+  })
+  await stale.fill('#name', '旧窗口不得写入')
+  await stale.click('#save')
+  await stale.getByText(/其他窗口已修改连接设置/).waitFor()
+  assert.equal(await stale.inputValue('#name'), '旧窗口不得写入')
   await stale.close()
   const latest = await popup()
   await latest.waitForSelector('#name')
@@ -145,6 +167,10 @@ try {
   }
   assert.deepEqual(errors, [])
   console.log(channel, 'pairing, create, edit, conflicts passed', page.url())
+}
+
+try {
+  await run()
 } finally {
   child?.stdin.end('\n')
   await ctx?.close()

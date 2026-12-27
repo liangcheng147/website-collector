@@ -8,6 +8,7 @@ const config = ref<Config>({ port: 29120, key: '' })
 const input = ref({ ...config.value })
 const entry = ref<Entry>()
 const data = ref<Lookup>()
+const editor = ref<InstanceType<typeof Editor>>()
 const online = ref(false)
 const loading = ref(true)
 const settings = ref(false)
@@ -61,7 +62,7 @@ async function connect() {
 async function pair(save: boolean) {
   loading.value = true
   message.value = ''
-  const next = { port: Number(input.value.port), key: input.value.key.trim() }
+  const next: Config = { port: Number(input.value.port), key: input.value.key.trim() }
   try {
     if (!next.key || !Number.isInteger(next.port) || next.port < 1024 || next.port > 65535) {
       message.value = '请填写 1024–65535 范围内的端口和通信密钥。'
@@ -72,11 +73,35 @@ async function pair(save: boolean) {
       message.value = '连接测试成功'
       return
     }
-    await chrome.storage.local.set({ connection: next })
+    let current: Lookup | undefined
+    let refresh: (() => void) | null = null
+    if (data.value && entry.value && editor.value) {
+      current = await api<Lookup>(next, 'lookup', { url: entry.value.url })
+      if (current.scope === data.value.scope) {
+        refresh = editor.value.prepareRefresh(current)
+        if (!refresh) return
+      } else if (!confirm('新连接使用不同的收藏库。切换会放弃当前输入并载入新库的记录，是否继续？')) {
+        return
+      }
+    }
+    const stored = await configuration()
+    if (stored.port === next.port && stored.key === next.key) {
+      next.connectionId = stored.connectionId
+    } else {
+      if (stored.connectionId !== config.value.connectionId &&
+          !confirm('其他窗口已修改连接设置，是否用这里的设置覆盖？')) return
+      next.connectionId = crypto.randomUUID()
+      await chrome.storage.local.set({ connection: next })
+    }
     config.value = next
     settings.value = false
     online.value = true
-    if (!data.value) await connect()
+    if (current) {
+      refresh?.()
+      data.value = current
+    } else {
+      await connect()
+    }
   } catch (e) {
     message.value = typeof e === 'number' ? errors[e] || errors[0] : '保存设置失败。'
   } finally {
@@ -155,6 +180,8 @@ onMounted(async () => {
   <div v-show="!settings" class="editor">
     <Editor
       v-if="data && entry"
+      ref="editor"
+      :key="data.scope"
       :data="data"
       :entry="entry"
       :config="config"
