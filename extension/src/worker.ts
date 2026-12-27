@@ -1,3 +1,4 @@
+import { openCapture } from './capture'
 import { api, configuration, CONNECTION_CHANGED, recent, type Entry, type SaveResult } from './api'
 
 void chrome.storage.local.setAccessLevel({ accessLevel: 'TRUSTED_CONTEXTS' })
@@ -28,27 +29,23 @@ chrome.contextMenus.onClicked.addListener(async (info, tab) => {
     selection,
     icon: link ? undefined : tab?.favIconUrl,
   }
-  const key = 'capture-' + crypto.randomUUID()
-  const session = await chrome.storage.session.get(null)
-  await chrome.storage.session.remove(
-    Object.keys(session).filter((k) => k.startsWith('capture-') && session[k].expires < Date.now()),
-  )
-  await chrome.storage.session.set({ [key]: { entry, expires: Date.now() + 60000 } })
-  try {
-    await chrome.windows.create({
-      url: chrome.runtime.getURL('index.html?capture=' + key),
-      type: 'popup',
-      width: 396,
-      height: 636,
-      focused: true,
-    })
-  } catch {
-    await chrome.storage.session.remove(key)
-  }
+  await openCapture(entry, tab?.id, tab?.url || info.pageUrl)
 })
 
 // A confirmed save must outlive its popup, even if the user clicks back into the page.
 chrome.runtime.onMessage.addListener((msg, sender, respond) => {
+  if (msg?.type === 'claim' && sender.id === chrome.runtime.id && sender.tab?.id !== undefined &&
+      sender.frameId && sender.url?.startsWith(chrome.runtime.getURL('index.html?capture=')) &&
+      typeof msg.key === 'string' && msg.key.startsWith('capture-')) {
+    const key = msg.key
+    void chrome.storage.session.get(key).then(async items => {
+      const item = items[key]
+      if (item?.tabId !== sender.tab?.id || item.expires < Date.now()) return respond(false)
+      await chrome.storage.session.remove(key)
+      respond(item.entry)
+    }).catch(() => respond(false))
+    return true
+  }
   if (
     sender.id !== chrome.runtime.id ||
     !sender.url?.startsWith(chrome.runtime.getURL('index.html')) ||

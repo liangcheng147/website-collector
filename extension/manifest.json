@@ -19,7 +19,11 @@
   "permissions": [
     "activeTab",
     "storage",
-    "contextMenus"
+    "contextMenus",
+    "scripting"
+  ],
+  "web_accessible_resources": [
+    { "resources": ["index.html"], "matches": ["http://*/*", "https://*/*"] }
   ],
   "host_permissions": [
     "http://127.0.0.1/*"

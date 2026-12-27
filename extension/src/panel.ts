@@ -1,6 +1,8 @@
 export const embedded = window !== window.top
 export const captured = new URLSearchParams(location.search).get('capture')
 
+export const panelId = new URLSearchParams(location.search).get('panel') || captured
+
 export function finish() {
   if (embedded) window.parent.postMessage({ guiji: 'close' }, '*')
   else window.close()

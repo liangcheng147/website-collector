@@ -7,6 +7,7 @@ import { spawn } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { unzipSync } from 'fflate'
 import assert from 'node:assert/strict'
+import { openCapture } from '../src/capture.ts'
 import { verifyPackage } from '../tools/package.mjs'
 
 const root = mkdtempSync(join(tmpdir(), 'guiji-extension-'))
@@ -150,10 +151,56 @@ async function run() {
   await page.route(testUrl, route=>route.fulfill({contentType:'text/html',body:'<title>Toolbar test</title>'}))
   await page.goto(testUrl)
   await page.bringToFront()
+  // Call the same handler as the native menu in the real MV3 worker, using
+  // only the already-authorized loopback test tab. Never interact with user tabs.
+  const capture = async (title, selection = '') => {
+    const tabId = await worker.evaluate(async url =>
+      (await chrome.tabs.query({})).find(tab => tab.url === url)?.id, testUrl)
+    assert.ok(tabId)
+    await worker.evaluate(`(${openCapture.toString()})(${JSON.stringify({url:testUrl, title, selection})},${tabId},${JSON.stringify(testUrl)})`)
+  }
+  console.log('testing in-page panel')
+  await capture('面板测试', '选中文字')
+  const panel = page.frames().find(f => f.url().startsWith(base + '?capture='))
+  assert.ok(panel, 'Expected a frame inside the article')
+  await panel.waitForSelector('#name')
+  assert.equal(await panel.inputValue('#note'), '选中文字')
+  assert.equal(await page.evaluate(() => document.querySelector('iframe')), null)
+  await panel.fill('#note','未保存备注')
+  await panel.click('[aria-label="关闭收藏面板"]')
+  await panel.getByText('取消',{exact:true}).click()
+  assert.equal(await panel.inputValue('#note'),'未保存备注')
+  await Promise.all([capture('另一个收藏'), panel.getByText('取消',{exact:true}).click()])
+  assert.equal(await panel.inputValue('#note'),'未保存备注')
+  console.log('draft preserved')
+  await panel.fill('#tag','输入后直接保存')
+  await panel.click('#save')
+  await panel.getByText('已收藏',{exact:true}).waitFor()
+  await page.waitForEvent('framedetached',{predicate:f=>f===panel})
+  await capture('再次打开')
+  const secondPanel = page.frames().find(f => f.url().startsWith(base + '?capture='))
+  await secondPanel.waitForSelector('#name')
+  await capture('新选文', '第二次调用')
+  await secondPanel.waitForFunction(() => document.querySelector('#note')?.value.includes('第二次调用'))
+  await Promise.all([
+    page.waitForEvent('framedetached',{predicate:f=>f===secondPanel}),
+    secondPanel.press('#name','Escape'),
+  ])
+  await page.setViewportSize({width: 280, height: 280})
+  const [fallback] = await Promise.all([ctx.waitForEvent('page'), capture('小页面回退')])
+  await fallback.waitForSelector('#name')
+  assert.ok(fallback.url().includes('fallback=1'))
+  await fallback.close()
+  await page.setViewportSize({width: 1120, height: 740})
+  const verify = await popup('', testUrl)
+  await verify.getByLabel('移除 输入后直接保存').waitFor()
+  assert.equal(await verify.inputValue('#note'),'未保存备注')
+  await verify.close()
+  await page.bringToFront()
   await worker.evaluate(()=>chrome.action.openPopup())
   await latest.waitForFunction(()=>{
     const [view] = chrome.extension.getViews({type:'popup'})
-    return view?.document.querySelector('#name')?.value==='Toolbar test'
+    return view?.document.querySelector('#name')?.value==='面板测试'
   })
   await latest.close()
   const restricted = await popup('', 'chrome://extensions/', '扩展管理')

@@ -2,12 +2,13 @@
 import { ref, onMounted, onUnmounted } from 'vue'
 import { ArrowLeft, Bookmark, CircleAlert, Eye, EyeOff, Settings, Unplug, X } from 'lucide-vue-next'
 import { api, configuration, errors, target, type Config, type Entry, type Lookup } from './api'
-import { ask, captured, embedded, finish } from './panel'
+import { ask, captured, embedded, finish, panelId } from './panel'
 import Editor from './Editor.vue'
 
 const config = ref<Config>({ port: 29120, key: '' })
 const input = ref({ ...config.value })
-const entry = ref<Entry>()
+const props = defineProps<{ initial?: Entry }>()
+const entry = ref<Entry | undefined>(props.initial)
 const data = ref<Lookup>()
 const editor = ref<InstanceType<typeof Editor>>()
 const online = ref(false)
@@ -123,10 +124,10 @@ function escape(event: KeyboardEvent) {
   else void closePanel()
 }
 function replacePanel(msg: { previous?: string; next?: string }, sender: chrome.runtime.MessageSender, reply: (ok: boolean) => void) {
-  if (sender.id !== chrome.runtime.id || sender.tab || msg.previous !== captured || !msg.next) return
+  if (sender.id !== chrome.runtime.id || sender.tab || msg.previous !== panelId || !msg.next) return
   void canClose().then(ok => {
     reply(ok)
-    if (ok) location.replace('index.html?capture=' + msg.next)
+    if (ok) location.replace('index.html?capture=' + msg.next + '&panel=' + panelId)
   })
   return true
 }

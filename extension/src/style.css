@@ -1,6 +1,11 @@
 * {
   box-sizing: border-box;
 }
+
+body.panel #app { width:100%; max-height:min(590px,100vh); }
+body.panel header, body.panel footer { flex:none; }
+body.panel .empty { padding:24px 18px; }
+body.panel .empty svg { color:var(--mut); }
 :root {
   color-scheme: light;
   --bg: #fff;
