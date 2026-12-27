@@ -28,11 +28,17 @@ const note = ref(props.editing?.note ?? '')
 const starred = ref(!!props.editing?.starred)
 const validationMsg = ref('')
 const categoryId = ref<string | null>(props.editing?.categoryId ?? (store.settings.inheritCategory !== false ? props.defaultCategoryId ?? null : null))
-const dup = ref(false)
+const duplicatePanel = ref<HTMLElement>()
+const duplicateBlocked = ref(false)
 const allowDuplicate = ref(false)
 // 改网址后人工例外失效；仅归一化差异（如补 https://）不重置。
 watch(url, (next, prev) => {
-  if (normalizeInput(next) !== normalizeInput(prev)) allowDuplicate.value = false
+  if (normalizeInput(next) !== normalizeInput(prev)) {
+    allowDuplicate.value = false
+    duplicateBlocked.value = false
+    validationMsg.value = ''
+    titleError.value = ''
+  }
 })
 const showAddCat = ref(false)
 const pendingCat = ref<string | null>(null)
@@ -74,11 +80,14 @@ const dirty = computed(() => JSON.stringify({
   categoryId: categoryId.value, faviconPath: faviconPath.value,
 }) !== initialSnapshot)
 
-const duplicate = computed<Site | null>(() => {
-  if (props.editing || !url.value.trim()) return null
-  const key = urlKeys(normalizeInput(url.value)).exact
-  if (!key) return null
-  return store.data.sites.find(s => urlKeys(s.url).exact === key) ?? null
+const duplicate = computed(() => {
+  const target = normalizeInput(url.value)
+  if (!target || matchesOriginalUrl(target)) return null
+  return store.findDuplicateSite(target, props.editing?.id) ?? null
+})
+watch(() => duplicate.value?.id, () => {
+  allowDuplicate.value = false
+  duplicateBlocked.value = false
 })
 
 function normalizeInput(raw: string): string {
@@ -171,7 +180,7 @@ function finish() {
   starred.value = false
   faviconPath.value = null
   faviconUrl.value = null
-  dup.value = false
+  duplicateBlocked.value = false
   allowDuplicate.value = false
   validationMsg.value = ''
   titleError.value = ''
@@ -392,8 +401,13 @@ async function fetchTitle() {
   } catch {
     if (seq !== titleRequestSeq) return
     if (closed || session !== sessionAtStart || store.data !== dataRef) return
-    titleError.value = '无法获取标题，已使用域名'
-    if (!name.value.trim()) name.value = domainOf(targetUrl)
+    if (normalizeInput(url.value) !== targetUrl) return
+    if (!name.value.trim()) {
+      name.value = domainOf(targetUrl)
+      titleError.value = '未获取到标题，已使用域名，可手动修改'
+    } else {
+      titleError.value = '未获取到标题，已保留当前名称'
+    }
   } finally {
     if (seq === titleRequestSeq) fetchingTitle.value = false
   }
@@ -476,13 +490,9 @@ async function save() {
   // Preserve the stored spelling (notably a trailing slash) and its check history.
   url.value = props.editing && matchesOriginalUrl(normalized) ? props.editing.url : normalized
   if (duplicate.value && !allowDuplicate.value) {
-    validationMsg.value = store.settings.duplicateWarning === false
-      ? '链接已存在'
-      : '链接已存在，请查看已有记录或选择仍然添加'
-    return
-  }
-  if (props.editing && url.value !== props.editing.url && store.isDuplicateUrl(url.value, props.editing.id)) {
-    validationMsg.value = '该链接已存在'
+    duplicateBlocked.value = true
+    await nextTick()
+    duplicatePanel.value?.scrollIntoView?.({ block: 'nearest' })
     return
   }
   busy.value = true
@@ -583,7 +593,7 @@ function editDuplicate() { if (duplicate.value) emit('edit-existing', duplicate.
           <n-checkbox v-model:checked="autoIcon">自动获取图标</n-checkbox>
           <n-checkbox v-model:checked="starred" data-testid="input-star">星标收藏</n-checkbox>
         </div>
-        <n-text v-if="titleError" type="error">{{ titleError }}</n-text>
+        <n-text v-if="titleError" depth="3">{{ titleError }}</n-text>
 
         <n-form-item label="名称" required>
           <div class="name-controls">
@@ -601,12 +611,19 @@ function editDuplicate() { if (duplicate.value) emit('edit-existing', duplicate.
           </div>
         </n-form-item>
 
-        <div v-if="duplicate && store.settings.duplicateWarning !== false" class="duplicate-panel" data-testid="duplicate-panel">
-          <b>链接已存在</b>
-          <span>已有：{{ duplicate.name }} · {{ categoryPaths.get(duplicate.categoryId ?? '') ?? '未分类' }} · {{ duplicate.createdAt ? duplicate.createdAt.slice(0, 10) : '未知添加时间' }}</span>
+        <div v-if="duplicate && (store.settings.duplicateWarning !== false || duplicateBlocked)"
+          ref="duplicatePanel" class="duplicate-panel" data-testid="duplicate-panel" aria-live="polite">
+          <b>该链接已存在</b>
+          <span v-if="!store.filteredSites.some(s => s.id === duplicate?.id)">不在当前列表中</span>
+          <div class="duplicate-record">
+            <strong>{{ duplicate.name }}</strong> · {{ categoryPaths.get(duplicate.categoryId ?? '') ?? '未分类' }}
+            <div>{{ duplicate.url }}</div>
+          </div>
           <n-button size="tiny" @click="openDuplicate">查看</n-button>
-          <n-button size="tiny" @click="editDuplicate">编辑</n-button>
-          <n-checkbox v-model:checked="allowDuplicate" data-testid="duplicate-still-add">仍然添加</n-checkbox>
+          <n-button v-if="!editing" size="tiny" @click="editDuplicate">编辑</n-button>
+          <n-checkbox v-model:checked="allowDuplicate" data-testid="duplicate-still-add">
+            {{ editing ? '仍然保存，保留两条收藏' : '仍然添加' }}
+          </n-checkbox>
         </div>
 
         <n-form-item label="分类">
@@ -666,7 +683,9 @@ function editDuplicate() { if (duplicate.value) emit('edit-existing', duplicate.
 .confirm-close span { margin-right: auto; color: var(--text); font-size: 13px; }
 .edit-footer .n-button { min-width: 90px; }
 .clipboard-prompt, .duplicate-panel { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 8px 10px; margin-bottom: 10px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--hover); font-size: 12px; }
-.duplicate-panel { border-color: var(--status-error); }
+.duplicate-panel { border-color:var(--status-error); }
+.duplicate-record { width:100%; overflow-wrap:anywhere; line-height:1.6; }
+.duplicate-record > div { color:var(--text-2); user-select:text; }
 .url-actions { display:flex; gap:6px 14px; align-items:center; flex-wrap:wrap; }
 .url-actions .n-checkbox:last-child { margin-left:auto; }
 .name-controls { width:100%; display:grid; align-items:center; grid-template-columns:34px minmax(0,1fr) 34px; gap:6px; }

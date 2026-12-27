@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
-import { FolderOpen, Square, Star, X, ChevronUp, ChevronDown, SlidersHorizontal, Ellipsis, StickyNote } from 'lucide-vue-next'
+import { Activity, FolderOpen, Square, Star, X, ChevronUp, ChevronDown, SlidersHorizontal, Ellipsis, StickyNote } from 'lucide-vue-next'
 import { NButton, NCheckbox, NDropdown, NPopover, NSelect, NModal } from 'naive-ui'
 import { useAppStore, UNCATEGORIZED_ID } from '../store/app'
 import type { Site } from '../types'
@@ -87,6 +87,7 @@ const categoryNames = computed(() => new Map(store.flatCategories.map(c => [c.id
 const category = (s: Site) => categoryNames.value.get(s.categoryId ?? '') || '未分类'
 const detail = ref<Site>()
 const columnMenuOpen = ref(false)
+const batchMenuOpen = ref(false)
 const removing = ref<string[]>([])
 const removableTags = computed(() => [...new Set(selectedSites.value.flatMap(s => s.tags))])
 const removeOpen = ref(false)
@@ -95,6 +96,14 @@ const extra = [
   { label:'复制为 Markdown', key:'md' }, { label:'导出所选 Markdown', key:'export' },
   { label:'移除标签', key:'remove' }, { label:'切换星标', key:'star' },
 ]
+const compactBatch = computed(() => available.value < (store.view.kind === 'dead' ? 750 : 650))
+const batchOptions = computed(() => compactBatch.value ? [
+  { label: '移动分类…', key: 'move' },
+  { label: '添加标签…', key: 'tag' },
+  ...extra,
+  { label: '删除所选', key: 'delete' },
+  ...(store.view.kind === 'dead' ? [{ label: '清理失效…', key: 'cleanup' }] : []),
+] : extra)
 function removeTags() {
   const ids = selectedSites.value.map(s => s.id)
   if (ids.length && removing.value.length) store.removeTagsFromSites(ids, removing.value)
@@ -143,10 +152,11 @@ function onKey(e: KeyboardEvent) {
   if (e.key === 'F2' && selectedSites.value.length) emit('edit', selectedSites.value[0])
 }
 function onEscape(e: KeyboardEvent) {
-  if (e.key !== 'Escape' || !columnMenuOpen.value) return
+  if (e.key !== 'Escape' || (!columnMenuOpen.value && !batchMenuOpen.value)) return
   e.preventDefault()
   e.stopPropagation()
   columnMenuOpen.value = false
+  batchMenuOpen.value = false
 }
 onMounted(() => {
   document.addEventListener('keydown', onKey)
@@ -172,6 +182,7 @@ async function onAction(kind: string) {
   else if (kind === 'tag') emit('tag', ids)
   else if (kind === 'edit') emit('edit', sites[0])
   else if (kind === 'delete') requestDelete(ids)
+  else if (kind === 'cleanup') emit('cleanup')
   else if (kind === 'open') open(sites)
   else if (kind === 'detail') detail.value = sites[0]
   else if (kind === 'star') requestStar(ids)
@@ -187,7 +198,9 @@ async function onAction(kind: string) {
 const allSelected = computed(() => store.filteredSites.length > 0 && selected.value.size === store.filteredSites.length)
 const someSelected = computed(() => selected.value.size > 0 && !allSelected.value)
 const hasSelection = computed(() => selected.value.size > 0)
+watch([hasSelection, () => store.checking], () => { batchMenuOpen.value = false })
 const showBatchRow = computed(() => hasSelection.value || store.view.kind === 'dead')
+const selectLabel = computed(() => allSelected.value ? '取消全选' : '全选当前列表')
 function onRowClick(e: MouseEvent, site: Site) {
   if (e.ctrlKey || e.metaKey) store.toggleSelect(site.id)
   else if (e.shiftKey) store.selectRange(site.id)
@@ -250,32 +263,37 @@ function onRowDragOver(e: DragEvent) {
 <template>
   <div class="table-wrap" :class="{ 'empty-library-view': !store.filteredSites.length }" data-ctx="site-blank" @dragover="onTableDragOver">
     <div v-if="showBatchRow" class="batchbar header-batchbar" role="toolbar" aria-label="批量操作">
+      <n-checkbox v-if="store.filteredSites.length" :checked="allSelected" :indeterminate="someSelected"
+        :aria-label="selectLabel" :title="selectLabel" @update:checked="store.selectAllVisible()" />
       <template v-if="hasSelection">
         <b>已选 {{ store.selectedIds.length }} 项</b>
         <template v-if="store.checking">
           <n-button size="small" type="error" @click="store.cancelCheck()"><Square :size="14" /> 取消检测</n-button>
         </template>
         <template v-else>
-          <n-button size="small" @click="emit('check-site', [...store.selectedIds])"><Square :size="14" /> 检测所选</n-button>
-          <n-button size="small" @click="emit('move', [...store.selectedIds])">移动分类…</n-button>
-          <n-button size="small" @click="emit('tag', [...store.selectedIds])">添加标签…</n-button>
-          <n-dropdown trigger="click" :options="extra" @select="onAction"><n-button size="small">更多操作</n-button></n-dropdown>
-          <n-button size="small" type="error" @click="requestDelete([...store.selectedIds])">删除所选</n-button>
+          <n-button size="small" @click="emit('check-site', [...store.selectedIds])"><Activity :size="14" /> 检测所选</n-button>
+          <n-button v-if="!compactBatch" size="small" @click="emit('move', [...store.selectedIds])">移动分类…</n-button>
+          <n-button v-if="!compactBatch" size="small" @click="emit('tag', [...store.selectedIds])">添加标签…</n-button>
+          <n-dropdown v-model:show="batchMenuOpen" trigger="click" :options="batchOptions" @select="onAction"><n-button size="small">更多操作</n-button></n-dropdown>
+          <n-button v-if="!compactBatch" size="small" type="error" @click="requestDelete([...store.selectedIds])">删除所选</n-button>
         </template>
       </template>
       <n-button
-        v-if="store.view.kind === 'dead'"
+        v-if="store.view.kind === 'dead' && (!hasSelection || !compactBatch)"
         size="small"
         :disabled="store.checking || !store.deadCount"
         @click="emit('cleanup')"
       >清理失效…</n-button>
-      <n-button v-if="hasSelection" size="small" class="batch-cancel" @click="store.clearSelection()"><X :size="14" /> 取消选择</n-button>
+      <n-button v-if="hasSelection" size="small" class="batch-cancel" aria-label="取消选择" title="取消选择" @click="store.clearSelection()">
+        <X :size="14" /><span v-if="available >= 450">取消选择</span>
+      </n-button>
     </div>
     <table v-show="store.filteredSites.length" ref="table" class="site-table library" :data-density="rowHeight === 32 ? 'compact' : rowHeight >= 56 ? 'comfortable' : 'standard'" :style="{ '--rh': rowHeight + 'px', minWidth: (68 + 34 + visible.reduce((n,c) => n + widthFor(c), 0)) + 'px' }">
       <thead>
         <tr :class="{ 'is-batch-hidden': showBatchRow }">
           <th class="controls">
-            <n-checkbox :checked="allSelected" :indeterminate="someSelected" @update:checked="store.selectAllVisible()" />
+            <n-checkbox v-if="!showBatchRow" :checked="allSelected" :indeterminate="someSelected" :aria-label="selectLabel"
+              :title="selectLabel" @update:checked="store.selectAllVisible()" />
             <n-popover v-model:show="columnMenuOpen" trigger="click" placement="bottom-start">
               <template #trigger><button class="icon" aria-label="列表设置" title="列表设置"><SlidersHorizontal :size="14" /></button></template>
               <div class="column-menu">
@@ -395,12 +413,15 @@ function onRowDragOver(e: DragEvent) {
 </template>
 
 <style scoped>
-.table-wrap { position: relative; }
+.table-wrap { position: relative; --header-height:46px; }
 .empty-library-view { display:flex; align-items:center; justify-content:center; min-height:100%; min-width:0; }
 .empty-library-view .empty-state { margin:0; width:100%; padding:24px 12px; background:transparent; border:0; white-space:normal; }
-.empty-library-view .header-batchbar { position:absolute; top:0; inset-inline:0; }
+.empty-library-view .header-batchbar { position:absolute; top:0; inset-inline:0; margin:0; }
 .library { table-layout:fixed; width:100%; }
-.library th { position:relative; height:46px; }
+.library thead { position:sticky; top:0; z-index:5; background:var(--side); }
+/* 遮住滚动容器顶部留白，避免行内容露在固定栏上方。 */
+.library thead, .header-batchbar { box-shadow:0 -12px var(--bg), 0 1px var(--line); }
+.library th { position:relative; height:var(--header-height); }
 .library td { height:var(--rh); padding-block:0; }
 .library td.spacer { border:none; padding:0; }
 .library .controls { padding-inline:6px; text-align:center; width:66px; white-space:nowrap; }
@@ -414,9 +435,16 @@ function onRowDragOver(e: DragEvent) {
 .column-menu { display:grid; gap:6px; min-width:140px; }
 .details { overflow-wrap:anywhere; line-height:2; }
 .header-batchbar {
-  position:absolute; inset:0 0 auto 0; z-index:6; height:46px; margin:0;
-  flex-wrap:nowrap; overflow-x:auto; padding:0 10px; gap:8px;
-  background:var(--bg); border-bottom:1px solid var(--line);
+  /* 和隐藏的表头共用一行，切换选择时不改变滚动位置。 */
+  position:sticky; top:0; left:0; z-index:6; height:var(--header-height);
+  margin:0 0 calc(-1 * var(--header-height));
+  flex-wrap:nowrap; overflow-x:auto; padding:0 10px 0 0; gap:8px; white-space:nowrap;
+  background:var(--bg); border-bottom:1px solid var(--line); animation:none;
+}
+.header-batchbar > * { flex-shrink:0; }
+.header-batchbar > .n-checkbox {
+  position:sticky; left:0; z-index:1; background:var(--bg);
+  padding:0 4px 0 15px; height:100%; align-items:center;
 }
 .header-batchbar .batch-cancel { margin-left:auto; }
 .library thead tr.is-batch-hidden { visibility:hidden; pointer-events:none; }

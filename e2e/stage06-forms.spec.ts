@@ -71,6 +71,43 @@ for (const [width, height] of [[900, 600], [1200, 800]]) {
   })
 }
 
+test('编辑链接时指出筛选外的同址收藏，确认后只修改当前记录', async ({ page }) => {
+  await page.setViewportSize({ width: 900, height: 600 })
+  await bootStage06(page)
+  const search = page.getByTestId('search-input').locator('input')
+  await search.fill('https://ALPHA.dev:443/')
+  const alpha = page.locator('[data-site-id="s1"]')
+  await expect(alpha).toBeVisible()
+  await search.fill('Beta')
+  await expect(alpha).toHaveCount(0)
+  await page.locator('[data-site-id="s2"]').click({ button: 'right' })
+  await page.locator('.context-menu [role="menuitem"]').filter({ hasText: '编辑' }).click()
+  const modal = page.getByTestId('modal-add-edit')
+  const url = modal.getByTestId('input-url').locator('input')
+  await url.fill('https://alpha.dev/')
+  const panel = modal.getByTestId('duplicate-panel')
+  for (const part of ['Alpha', '开发', 'https://alpha.dev', '不在当前列表中']) {
+    await expect(panel).toContainText(part)
+  }
+  await saveAdd(page)
+  await expect(panel).toBeInViewport()
+  await expect(modal).toBeVisible()
+  const allow = panel.getByTestId('duplicate-still-add')
+  await allow.click()
+  await url.fill('https://gamma.dev')
+  await expect(panel).toContainText('Gamma')
+  await expect(allow).not.toHaveClass(/n-checkbox--checked/)
+  await url.fill('https://alpha.dev/')
+  await allow.click()
+  await saveAdd(page)
+  await expect(modal).toBeHidden()
+  expect((await readLibrary(page)).sites).toMatchObject([
+    { id: 's1', name: 'Alpha', url: 'https://alpha.dev', status: 'ok' },
+    { id: 's2', name: 'Beta', url: 'https://alpha.dev', status: 'unknown' },
+    { id: 's3', name: 'Gamma', url: 'https://gamma.dev', status: 'ok' },
+  ])
+})
+
 test('录入标签无需回车即可随网站保存，部分匹配不替换输入', async ({ page }) => {
   await bootStage06(page)
   await openAdd(page)

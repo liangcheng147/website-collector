@@ -118,7 +118,13 @@ export const useAppStore = defineStore('app', {
       const keywords = state.search.toLowerCase().trim().split(/\s+/).filter(Boolean)
       if (keywords.length) {
         const names = new Map(this.flatCategories.map(c => [c.id, c.name]))
-        list = list.filter(s => matchesSearch(s, names.get(s.categoryId ?? '') ?? '未分类', keywords))
+        // 复制的网址可能多出根路径斜杠、默认端口或使用了国际化域名。
+        const query = state.search.trim()
+        const exact = keywords.length !== 1 ? ''
+          : /^https?:\/\//i.test(query) ? urlKeys(query).exact
+          : /^[^/?#]+\.[^/?#]+\/$/.test(query) ? urlKeys('https://' + query).exact : ''
+        list = list.filter(s => matchesSearch(s, names.get(s.categoryId ?? '') ?? '未分类', keywords)
+          || (exact && urlKeys(s.url).exact === exact))
       }
       // 标签唯一真源：filters.tags 非空时以多选为准；旧 selectedTag 仅在空时兜底
       const tagSet = state.filters.tags.length

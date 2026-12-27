@@ -1403,6 +1403,17 @@ describe('app store', () => {
     expect(s.isDuplicateUrl('https://A.dev/', 'z')).to.equal(true)
   })
 
+  it('搜索补全根路径和默认端口，保留当前筛选范围', () => {
+    const s = useAppStore()
+    s.data = makeData()
+    for (const query of ['a.dev/', 'https://A.dev:443/']) {
+      s.search = query
+      expect(s.filteredSites.map(site => site.id)).toEqual(['a'])
+    }
+    s.filters.status = 'dead'
+    expect(s.filteredSites).toHaveLength(0)
+  })
+
   it('restoreSite skips when URL conflicts', () => {
     const s = useAppStore()
     s.data = makeData()

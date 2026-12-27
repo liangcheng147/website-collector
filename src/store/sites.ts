@@ -62,9 +62,14 @@ export const sitesActions = actionsFor({
     return normalizeUrl(url)
   },
 
-  isDuplicateUrl(url: string, excludeId?: string): boolean {
+  findDuplicateSite(url: string, excludeId?: string): Site | undefined {
     const key = urlKeys(url).exact
-    return this.data.sites.some(s => s.id !== excludeId && urlKeys(s.url).exact === key)
+    if (!key) return
+    return this.data.sites.find(s => s.id !== excludeId && urlKeys(s.url).exact === key)
+  },
+
+  isDuplicateUrl(url: string, excludeId?: string): boolean {
+    return !!this.findDuplicateSite(url, excludeId)
   },
 
   async addSite(input: { name: string; url: string; categoryId: string | null; tags: string[]; note: string; faviconPath?: string | null; starred?: boolean }, options?: { allowDuplicate?: boolean }): Promise<Site | null> {
