@@ -1,12 +1,11 @@
 <script setup lang="ts">
+import { statusLabels } from '../services/health'
+import CheckDetail from './CheckDetail.vue'
 import { NModal, NText } from 'naive-ui'
 import type { Site } from '../types'
 
 defineProps<{ site: Site }>()
 const emit = defineEmits<{ close: [] }>()
-const statusLabels: Record<string, string> = {
-  ok: '正常', error: '页面异常', restricted: '访问受限', dead: '失效', unknown: '待检测',
-}
 </script>
 
 <template>
@@ -31,6 +30,7 @@ const statusLabels: Record<string, string> = {
       <p>修改时间 {{ site.updatedAt ? new Date(site.updatedAt).toLocaleString() : '—' }}</p>
       <p>最近访问 {{ site.lastVisit ? new Date(site.lastVisit).toLocaleString() : '—' }} · {{ site.visits || 0 }} 次</p>
       <p>检测结果 {{ statusLabels[site.status] ?? site.status }} {{ site.checkReason || '' }} {{ site.responseMs != null ? site.responseMs + ' ms' : '' }}</p>
+      <CheckDetail :site="site" />
       <n-text depth="3" class="hint">右键菜单与行尾菜单共用这份信息。</n-text>
     </div>
   </n-modal>

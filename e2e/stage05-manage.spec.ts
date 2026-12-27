@@ -112,7 +112,7 @@ test('失效清理默认排除需要复检，复检后重新核对名单', async
   expect(data.recycleBin.length).toBe(1)
 })
 
-test('复检区分 403/404/超时与 30 分钟边界', async ({ page }) => {
+test('复检区分拒绝访问、原页面异常、持续无法连接与旧版失败记录', async ({ page }) => {
   await page.setViewportSize({ width: 1200, height: 800 })
   await bootStage05(page)
   await openManageTab(page, 'health')
@@ -121,8 +121,14 @@ test('复检区分 403/404/超时与 30 分钟边界', async ({ page }) => {
     const dead = await page.locator('[data-site-id="dead"] .status').textContent()
     const recent = await page.locator('[data-site-id="suspectRecent"] .status').textContent()
     const old = await page.locator('[data-site-id="suspectOld"] .status').textContent()
-    return dead?.includes('失效') && recent?.includes('疑似') && old?.includes('失效')
+    return dead?.includes('失效') && recent?.includes('待确认') && old?.includes('待确认')
   }).toBe(true)
   await expect(page.locator('[data-site-id="error"] .status')).toContainText('页面异常')
-  await expect(page.locator('[data-site-id="restricted"] .status')).toContainText('访问受限')
+  await expect(page.locator('[data-site-id="restricted"] .status')).toContainText('待确认')
+  await page.locator('[data-site-id="error"]').getByRole('button', { name: '检测详情' }).click()
+  const detail = page.locator('.check-detail')
+  await expect(detail).toContainText('存活')
+  await expect(detail).toContainText('HTTP 404')
+  await expect(detail).toContainText('HTTP 200')
+  await expect(detail.getByRole('button', { name: '访问首页' })).toBeVisible()
 })

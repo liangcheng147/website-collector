@@ -81,6 +81,7 @@ function showSaveDetail() {
       </span>
       <span class="stat progress-text" data-testid="status-progress-text">
         {{ store.progress.done }}/{{ store.progress.total }} · {{ percent }}%
+        <span v-if="store.pendingVerifications"> · 待复核 {{ store.pendingVerifications }}</span>
       </span>
       <button type="button" class="control" data-testid="status-pause" @click="togglePause">
         {{ store.paused ? '继续' : '暂停' }}

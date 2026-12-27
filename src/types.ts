@@ -27,6 +27,16 @@ export interface TagStat {
 }
 export interface TagScopePreview { affected: number; modified: number }
 export type SiteStatus = 'ok' | 'dead' | 'unknown' | 'restricted' | 'error' | 'suspect'
+export interface CheckEvidence {
+  kind: string
+  reachable: boolean | null
+  homepageStatus?: number | null
+  browserStatus?: number | null
+  browserReason?: string | null
+  redirected?: boolean
+  firstFailureAt?: string | null
+  lastFailureAt?: string | null
+}
 export interface CheckHistoryEntry {
   at: string
   status: SiteStatus
@@ -51,6 +61,7 @@ export interface Site {
   faviconPath?: string | null
   /** 连续连接失败轮数；成功或有效 HTTP 响应清零。 */
   consecutiveFailures?: number
+  checkEvidence?: CheckEvidence | null
   /** 最近 5 轮检测详情，新的在前。 */
   checkHistory?: CheckHistoryEntry[]
   /** 忽略自动/全部检测；主动单条复检不受影响。 */
@@ -135,7 +146,15 @@ export interface AppData {
   ignoredDuplicateKeys?: string[]
 }
 export type View = { kind: 'all' | 'category' | 'dead' | 'tag' | 'recycle' | 'stars' | 'recent' | 'frequent' | 'new' | 'idle'; id?: string }
-export interface CheckResult { status: SiteStatus; usedUrl: string; reason?: string; responseMs?: number }
+export interface CheckResult {
+  status: SiteStatus
+  usedUrl: string
+  reason?: string
+  responseMs?: number
+  httpStatus?: number | null
+  kind?: string
+  redirected?: boolean
+}
 /** 批量检测单项结果：请求 URL + 最终状态 + 实际生效 URL */
 export interface SiteCheckResult { url: string; status: 'ok' | 'dead'; usedUrl: string }
 /** 本地备份条目；createdAt 为 Unix 毫秒（UTC），前端按本地时区展示 */

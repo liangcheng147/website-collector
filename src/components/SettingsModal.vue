@@ -1246,7 +1246,7 @@ async function makeBackup() {
             <div class="setting-row">
               <div class="setting-copy">
                 <n-text class="group-title" depth="1">自动检查</n-text>
-                <n-text class="group-hint" depth="3">应用运行时按间隔自动检测全部站点。0 分钟关闭。连续两轮无法连接才标为失效。</n-text>
+                <n-text class="group-hint" depth="3">应用运行时按间隔自动检测。设为 0 分钟可关闭。</n-text>
               </div>
               <div class="setting-control">
                 <div class="switch-row">
@@ -1366,7 +1366,7 @@ async function makeBackup() {
             </div>
             <div class="settings-group">
               <n-text class="group-title" depth="1">判定规则</n-text>
-              <n-text class="group-hint" depth="3">连接失败需连续两轮、间隔至少 30 分钟且 WebView 复核失败才判失效；401/403/407/429 记访问受限，404/5xx 记页面异常。受限和页面异常不会自动清理。</n-text>
+              <n-text class="group-hint" depth="3">登录或人机验证页面表示网站仍在运行。首页可访问时，原链接的异常会单独保留。仅当连续至少三轮无法连接、每轮间隔至少 30 分钟且首尾相隔至少 24 小时，才标为失效。不会自动删除收藏。</n-text>
             </div>
           </details>
           <div class="settings-group">

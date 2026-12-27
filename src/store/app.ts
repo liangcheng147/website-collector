@@ -58,7 +58,7 @@ function sanitizeFilters(input: unknown): CombinedFilters {
   return {
     categoryId: typeof f.categoryId === 'string' ? f.categoryId : null,
     tags: Array.isArray(f.tags) ? f.tags.filter((t): t is string => typeof t === 'string') : [],
-    status: isFilterStatus(f.status) ? f.status : 'all',
+    status: f.status === 'suspect' ? 'restricted' : isFilterStatus(f.status) ? f.status : 'all',
     timeRange: isFilterTimeRange(f.timeRange) ? f.timeRange : 'all',
   }
 }
@@ -140,7 +140,9 @@ export const useAppStore = defineStore('app', {
           list = list.filter(s => s.categoryId && ids.has(s.categoryId))
         }
       }
-      if (f.status !== 'all') list = list.filter(s => s.status === f.status)
+      if (f.status === 'restricted' || f.status === 'suspect') {
+        list = list.filter(s => s.status === 'restricted' || s.status === 'suspect')
+      } else if (f.status !== 'all') list = list.filter(s => s.status === f.status)
       if (f.timeRange !== 'all') {
         if (f.timeRange === 'never') {
           list = list.filter(s => !s.lastCheck)
@@ -158,7 +160,7 @@ export const useAppStore = defineStore('app', {
         list = [...list].sort((a, b) => {
           let primary: number
           if (sortKey === 'status') {
-            const order: Record<string, number> = { unknown: 0, ok: 1, restricted: 2, error: 3, dead: 4 }
+            const order: Record<string, number> = { unknown: 0, ok: 1, restricted: 2, suspect: 2, error: 3, dead: 4 }
             primary = order[a.status] - order[b.status]
           } else if (sortKey === 'category') {
             primary = (names.get(a.categoryId ?? '') ?? '')
@@ -504,6 +506,7 @@ export const useAppStore = defineStore('app', {
       // 立即复位 UI 状态；恢复期间用户可正常发起新检测（新代次不受影响）。
       if (this.checking) {
         this.checkGeneration++
+        this.pendingVerifications = 0
         this.checking = false
         this.cancelled = true
         this.progress = { done: 0, total: 0 }

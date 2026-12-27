@@ -5,6 +5,7 @@ import type { SelectGroupOption, SelectOption } from 'naive-ui'
 import { Globe, RefreshCw } from 'lucide-vue-next'
 import { useAppStore } from '../store/app'
 import type { Category, Site } from '../types'
+import { statusLabels } from '../services/health'
 import { urlKeys } from '../utils/url'
 import TagInput from './TagInput.vue'
 import AddCategoryModal from './AddCategoryModal.vue'
@@ -643,7 +644,7 @@ function editDuplicate() { if (duplicate.value) emit('edit-existing', duplicate.
         <p>创建：{{ editing.createdAt ? editing.createdAt.replace('T', ' ').slice(0, 19) : '未知' }}</p>
         <p>修改：{{ editing.updatedAt ? editing.updatedAt.replace('T', ' ').slice(0, 19) : '未知' }}</p>
         <p>最后访问：{{ editing.lastVisit ? editing.lastVisit.replace('T', ' ').slice(0, 19) : '未知' }} · 访问 {{ editing.visits ?? 0 }} 次</p>
-        <p>检测：{{ editing.status }} · {{ editing.checkReason || '无原因' }} · {{ editing.responseMs != null ? editing.responseMs + ' ms' : '无耗时' }}</p>
+        <p>检测：{{ statusLabels[editing.status] }} · {{ editing.checkReason || '无原因' }} · {{ editing.responseMs != null ? editing.responseMs + ' ms' : '无耗时' }}</p>
         <n-button size="small" data-testid="btn-recheck" @click="recheck">重检</n-button>
         <n-button size="small" data-testid="btn-refresh-icon" @click="refreshIcon">刷新图标</n-button>
       </details>

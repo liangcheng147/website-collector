@@ -97,6 +97,7 @@ export const sitesActions = actionsFor({
       site.failures = 0
       site.consecutiveFailures = 0
       site.checkHistory = []
+      site.checkEvidence = null
       site.checkIgnored = false
       site.checkReason = null
       site.responseMs = null
@@ -183,6 +184,9 @@ export const sitesActions = actionsFor({
       merged.responseMs = null
       merged.failures = 0
     }
+    merged.checkEvidence = checked?.checkEvidence ?? null
+    merged.checkHistory = checked?.checkHistory ?? []
+    merged.consecutiveFailures = checked?.consecutiveFailures ?? 0
     merged.faviconPath = keeper.faviconPath ?? group.sites.find(s => s.faviconPath)?.faviconPath ?? null
     return { keeper, merged, recycleCount: group.sites.length - 1, skipped: [] }
   },

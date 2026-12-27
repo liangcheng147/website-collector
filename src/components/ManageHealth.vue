@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { statusLabels } from '../services/health'
+import CheckDetail from './CheckDetail.vue'
 import { computed } from 'vue'
 import { ShieldCheck, ShieldQuestion } from 'lucide-vue-next'
 import { NButton, NDropdown, NInput, NPopover } from 'naive-ui'
@@ -23,14 +25,6 @@ const searchText = computed({
   set: (v: string) => emit('update:search', v),
 })
 
-const statusLabels: Record<string, string> = {
-  dead: '失效',
-  error: '页面异常',
-  restricted: '访问受限',
-  suspect: '疑似失效',
-  ok: '正常',
-  unknown: '待检测',
-}
 
 // 已忽略的「待检测」属于未检测而不是异常，不计入异常列表；已忽略的其它状态仍列出以便取消忽略
 const abnormal = computed(() => store.data.sites.filter(s =>
@@ -104,10 +98,10 @@ const emptyHint = computed(() => {
     }
     case 'check-failed': return '网络或访问受限导致检测中断，可稍后按上次范围重试'
     case 'no-match': return '换个关键词，或清除搜索查看全部异常站点'
-    case 'never-checked': return '检测后将在此列出失效、异常、访问受限与疑似失效的站点'
+    case 'never-checked': return '检测后将在此列出失效、异常、待确认的站点'
     case 'partial': return `当前未发现异常，检测结果可能不完整${ignoredUnknown.value.length ? `；另有 ${ignoredUnknown.value.length} 个未检测站点已忽略` : ''}`
     case 'all-ignored': return '未检测站点已全部忽略，请调整忽略范围后再检测'
-    case 'clean': return '最近一次检测未发现失效、异常或访问受限的站点'
+    case 'clean': return '最近一次检测未发现失效、异常或待确认的站点'
     default: return ''
   }
 })
@@ -187,6 +181,7 @@ function onAction(key: string, s: Site) {
       <span class="manage-summary">{{ abnormalCount }} 个异常 · {{ deadCount }} 个失效</span>
       <span v-if="store.checking" class="manage-summary" data-testid="health-progress">
         检测中 {{ store.progress.done }} / {{ store.progress.total }}
+        <span v-if="store.pendingVerifications"> · 待复核 {{ store.pendingVerifications }}</span>
       </span>
     </div>
     <div class="manage-table-wrap">
@@ -217,6 +212,7 @@ function onAction(key: string, s: Site) {
               <n-popover trigger="click">
                 <template #trigger><button class="icon" aria-label="检测详情">详情</button></template>
                 <div class="history-list" data-testid="health-history">
+                  <CheckDetail :site="s" />
                   <div v-for="h in s.checkHistory ?? []" :key="h.at" class="history-row">
                     <span>{{ h.at }}</span>
                     <span>{{ statusLabels[h.status] }}</span>

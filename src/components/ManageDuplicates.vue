@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { statusLabels } from '../services/health'
 import { computed, ref, watch } from 'vue'
 import { CopyCheck } from 'lucide-vue-next'
 import { NButton, NInput, NModal, NRadio, NRadioGroup, NSelect, NText, useDialog } from 'naive-ui'
@@ -19,9 +20,6 @@ const mergeState = ref<{ group: DuplicateGroup; preview: NonNullable<ReturnType<
 const mergeName = ref('')
 const mergeCategory = ref<string | null>(null)
 
-const statusLabels: Record<string, string> = {
-  ok: '正常', dead: '失效', error: '页面异常', restricted: '访问受限', suspect: '疑似失效', unknown: '待检测',
-}
 
 const groups = computed(() => {
   const q = search.value.trim().toLowerCase()

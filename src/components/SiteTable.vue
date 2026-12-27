@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { statusLabels } from '../services/health'
+import CheckDetail from './CheckDetail.vue'
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { Activity, FolderOpen, Square, Star, X, ChevronUp, ChevronDown, SlidersHorizontal, Ellipsis, StickyNote } from 'lucide-vue-next'
 import { NButton, NCheckbox, NDropdown, NPopover, NSelect, NModal } from 'naive-ui'
@@ -19,7 +21,6 @@ const store = useAppStore()
 const menuStore = useContextMenuStore()
 const { requestDelete, requestStar } = useRiskConfirm()
 const emit = defineEmits(['edit', 'check-site', 'move', 'tag', 'cleanup', 'import', 'add', 'list-settings'])
-const statusLabels = { ok:'正常', error:'页面异常', restricted:'访问受限', dead:'失效', unknown:'待检测', suspect:'疑似失效' }
 const emptyTitle = computed(() => {
   if (!store.data.sites.length) return '还没有网站'
   if (store.view.kind === 'category' && store.view.id === UNCATEGORIZED_ID) return '所有站点都已分类'
@@ -396,6 +397,7 @@ function onRowDragOver(e: DragEvent) {
         <p>修改时间 {{ detail.updatedAt ? new Date(detail.updatedAt).toLocaleString() : '—' }}</p>
         <p>最近访问 {{ detail.lastVisit ? new Date(detail.lastVisit).toLocaleString() : '—' }} · {{ detail.visits || 0 }} 次</p>
         <p>检测结果 {{ statusLabels[detail.status] }} {{ detail.checkReason }} {{ detail.responseMs != null ? detail.responseMs+' ms' : '' }}</p>
+        <CheckDetail :site="detail" />
       </div>
     </n-modal>
     <div v-if="draggingIds.length" class="drag-count" data-testid="drag-count">

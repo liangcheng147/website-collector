@@ -3,19 +3,11 @@ import type { Site, Category, View, CheckScope, CheckHistoryEntry, SiteStatus } 
 import * as api from '../api'
 import { collectCategoryIds, UNCATEGORIZED_ID } from './tree'
 
-const FAILURE_WINDOW_MS = 30 * 60 * 1000
+import { healthUpdate } from '../services/health'
+import { runHealthQueue, snapshotTarget, type Target } from '../services/healthQueue'
+
 const HISTORY_LIMIT = 5
 
-function httpStatus(reason?: string | null): number | null {
-  const m = /\bHTTP\s+(\d{3})\b/i.exec(reason ?? '')
-  return m ? Number(m[1]) : null
-}
-function isRestrictedCode(code: number): boolean {
-  return code === 401 || code === 403 || code === 407 || code === 429
-}
-function isErrorCode(code: number): boolean {
-  return code >= 400 && code < 600
-}
 function pushHistory(s: Site, entry: CheckHistoryEntry, limit = HISTORY_LIMIT) {
   s.checkHistory = [entry, ...(s.checkHistory ?? [])].slice(0, Math.max(1, limit))
 }
@@ -79,59 +71,57 @@ export const checkerActions = actionsFor({
     return Math.max(1, Math.min(20, Math.round(Number(this.settings.checkHistoryLimit) || HISTORY_LIMIT)))
   },
 
-  /**
-   * 按目标站点列表执行检测：并发受限、可暂停/取消、进度可追踪。
-   * 检测中只写临时进度；最终状态由 checkSiteWithVerify 在复核后写入。
-   */
-  async checkQueue(sites: Site[]) {
+  async checkQueue(targets: Target[]) {
     const gen = ++this.checkGeneration
+    const library = this.data
+    const current = () => this.checkGeneration === gen && this.data === library
+    const completed: SiteStatus[] = []
     this.checking = true
     this.paused = false
-    this.progress = { done: 0, total: sites.length }
+    this.pendingVerifications = 0
+    this.progress = { done: 0, total: targets.length }
+    let checkpoint = 0
     try {
-      const { concurrency } = this.checkLimits()
-      let idx = 0
-      const worker = async () => {
-        while (idx < sites.length && !this.cancelRequested && this.checkGeneration === gen) {
-          while (this.paused && !this.cancelRequested && this.checkGeneration === gen) {
-            await new Promise(r => setTimeout(r, 100))
+      await runHealthQueue(targets, {
+        ...this.checkLimits(),
+        stopped: () => !current() || this.cancelRequested || this.connectivityError,
+        paused: () => this.paused,
+        offline: () => { if (current()) this.connectivityError = true },
+        pending: delta => { if (current()) this.pendingVerifications += delta },
+        finish: async (group, results) => {
+          if (!current() || this.connectivityError) return
+          const now = Date.now()
+          for (const { site, id, url, lastCheck, evidence } of group) {
+            if (site.id !== id || site.url !== url || site.lastCheck !== lastCheck ||
+                site.checkEvidence !== evidence || !library.sites.includes(site)) continue
+            const { entry, ...changes } = healthUpdate(site, results, now)
+            Object.assign(site, changes)
+            pushHistory(site, entry, this.historyLimit())
+            completed.push(changes.status)
           }
-          if (this.cancelRequested || this.checkGeneration !== gen) break
-          const current = idx++
-          // 中途离线暂停：每 5 项复核一次网络，避免继续派发无效请求。
-          if (current > 0 && current % 5 === 0) {
-            try {
-              if (!(await api.checkConnectivity())) {
-                this.connectivityError = true
-                break
-              }
-            } catch {
-              this.connectivityError = true
-              break
-            }
+          this.progress.done = completed.length
+          if (completed.length - checkpoint >= 50) {
+            checkpoint = completed.length
+            await this.persist()
           }
-          const s = sites[current]
-          await this.checkSiteWithVerify(s)
-          if (this.checkGeneration === gen) this.progress.done++
-        }
-      }
-      const workers = Array.from({ length: Math.min(concurrency, sites.length) }, () => worker())
-      await Promise.all(workers)
+        },
+      })
     } finally {
-      if (this.checkGeneration === gen) {
+      if (gen === this.checkGeneration) {
         this.cancelled = this.cancelRequested
         this.checking = false
         this.paused = false
+        this.pendingVerifications = 0
         this.cancelRequested = false
-        const done = sites.filter(s => s.lastCheck)
-        if (!this.cancelled) {
-          const count = (status: SiteStatus) => done.filter(s => s.status === status).length
-          this.summary = '检测 ' + sites.length + ' · 正常 ' + count('ok') +
-            ' · 受限 ' + count('restricted') + ' · 异常 ' + count('error') +
-            ' · 疑似 ' + count('suspect') + ' · 失效 ' + count('dead')
+        if (current() && !this.cancelled && !this.connectivityError) {
+          const count = (...statuses: SiteStatus[]) => completed.filter(s => statuses.includes(s)).length
+          const skipped = targets.length - completed.length
+          this.summary = '检测 ' + completed.length + ' · 正常 ' + count('ok') +
+            ' · 待确认 ' + count('restricted', 'suspect') + ' · 异常 ' + count('error') +
+            ' · 失效 ' + count('dead') + (skipped ? ' · 跳过 ' + skipped : '')
           this.flash(this.summary, 8000)
         }
-        await this.persist()
+        if (current() && completed.length) await this.persist()
       }
     }
   },
@@ -152,106 +142,18 @@ export const checkerActions = actionsFor({
       (scope === 'stale' || !this.settings.staleOnly || scope === 'selected' || !s.lastCheck || Date.parse(s.lastCheck) < cutoff))
     if (!sites.length) { if (!scheduled) this.flash('当前范围没有可检测的站点'); return }
     const library = this.data
+    const targets = sites.map(snapshotTarget)
     this.lastCheckIds = sites.map(site => site.id)
     this.checkingConnection = true
     try { this.connectivityError = !(await api.checkConnectivity()) }
     catch { this.connectivityError = true }
     finally { this.checkingConnection = false }
     if (this.connectivityError || library !== this.data) return
-    await this.checkQueue(sites)
+    await this.checkQueue(targets)
   },
 
   async checkSiteWithVerify(s: Site) {
-    const { retryCount } = this.checkLimits()
-    const url = s.url
-    const gen = this.checkGeneration
-    const valid = () => gen === this.checkGeneration && s.url === url
-    const now = () => new Date().toISOString()
-    const apply = (status: SiteStatus, reason: string | null, responseMs: number | null, code: number | null) => {
-      s.status = status
-      s.checkReason = reason
-      s.responseMs = responseMs
-      s.lastCheck = now()
-      if (status === 'ok' || status === 'restricted' || status === 'error') {
-        s.consecutiveFailures = 0
-        s.failures = 0
-      }
-      pushHistory(s, { at: s.lastCheck, status, reason, httpStatus: code, responseMs }, this.historyLimit())
-    }
-    try {
-      let r = await api.checkSiteOnce(url)
-      const first = r
-      for (let i = 0; i < retryCount && (r.status === 'dead' || r.status === 'error'); i++) {
-        if (!valid() || this.cancelRequested) return
-        r = await api.checkSiteOnce(url)
-      }
-      if (!valid()) return
-      const applyCheck = (result: { status: SiteStatus; reason?: string | null; responseMs?: number | null }) => {
-        const code = httpStatus(result.reason)
-        if (result.status === 'ok') {
-          apply('ok', result.reason ?? null, result.responseMs ?? null, code)
-          return true
-        }
-        if (result.status === 'restricted' || result.status === 'error') {
-          apply(result.status, result.reason ?? null, result.responseMs ?? null, code)
-          return true
-        }
-        return false
-      }
-      if (applyCheck(r)) return
-      const code = httpStatus(r.reason)
-      if (r.status === 'ok') {
-        apply('ok', r.reason ?? null, r.responseMs ?? first.responseMs ?? null, code)
-        return
-      }
-      if (code) {
-        const status: SiteStatus = isRestrictedCode(code) ? 'restricted' : isErrorCode(code) ? 'error' : 'error'
-        apply(status, r.reason ?? null, r.responseMs ?? first.responseMs ?? null, code)
-        return
-      }
-      // 连接失败：用 WebView 复核，禁止回退到根域名判断。
-      let v = r
-      if (valid() && !this.cancelRequested) v = await api.verifySiteWebview(url)
-      if (!valid()) return
-      if (applyCheck(v)) return
-      const vcode = httpStatus(v.reason)
-      if (v.status === 'ok') {
-        apply('ok', v.reason ?? null, v.responseMs ?? r.responseMs ?? first.responseMs ?? null, vcode)
-        return
-      }
-      if (vcode) {
-        const status: SiteStatus = isRestrictedCode(vcode) ? 'restricted' : isErrorCode(vcode) ? 'error' : 'error'
-        apply(status, v.reason ?? null, v.responseMs ?? r.responseMs ?? first.responseMs ?? null, vcode)
-        return
-      }
-      // 确认连接失败：两轮独立失败且相隔至少 30 分钟才 dead。
-      const last = s.lastCheck ? Date.parse(s.lastCheck) : 0
-      const elapsed = Date.now() - last
-      const count = s.consecutiveFailures ?? 0
-      if (count === 0 || !last || elapsed >= FAILURE_WINDOW_MS) {
-        const next = count + 1
-        s.consecutiveFailures = next
-        s.failures = next
-        s.status = next >= 2 ? 'dead' : 'suspect'
-        s.checkReason = v.reason ?? r.reason ?? '连接失败，复核未通过'
-        s.responseMs = v.responseMs ?? r.responseMs ?? first.responseMs ?? null
-        s.lastCheck = now()
-        pushHistory(s, { at: s.lastCheck, status: s.status, reason: s.checkReason, httpStatus: null, responseMs: s.responseMs }, this.historyLimit())
-      } else {
-        // 短间隔不推进计数，也不顺延有效计数时间。
-        s.status = 'suspect'
-        s.checkReason = v.reason ?? r.reason ?? '连接失败，复核未通过'
-        s.responseMs = v.responseMs ?? r.responseMs ?? first.responseMs ?? null
-        pushHistory(s, { at: now(), status: 'suspect', reason: s.checkReason, httpStatus: null, responseMs: s.responseMs }, this.historyLimit())
-      }
-    } catch (e) {
-      if (valid()) {
-        // 无法判断、取消、断网不追加失败，也不推进有效计数时间。
-        s.status = 'unknown'
-        s.checkReason = '检测未完成：' + e
-        pushHistory(s, { at: now(), status: 'unknown', reason: s.checkReason, httpStatus: null, responseMs: null }, this.historyLimit())
-      }
-    }
+    if (!this.checking && this.data.sites.includes(s)) await this.checkOne(s.id)
   },
 
   async checkOne(id: string) { await this.checkByScope('selected', [id]) },
@@ -293,6 +195,7 @@ export const checkerActions = actionsFor({
     const s = this.data.sites.find(x => x.id === id)
     if (!s) return
     s.status = 'ok'
+    s.checkEvidence = { kind: 'manual', reachable: true }
     s.checkReason = null
     s.responseMs = null
     s.consecutiveFailures = 0

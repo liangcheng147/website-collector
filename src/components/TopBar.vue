@@ -165,9 +165,8 @@ const categoryFilterOptions = computed(() => [
 const statusOptions: { label: string; value: FilterStatus }[] = [
   { label: '全部状态', value: 'all' },
   { label: '正常', value: 'ok' },
-  { label: '访问受限', value: 'restricted' },
+  { label: '待确认', value: 'restricted' },
   { label: '页面异常', value: 'error' },
-  { label: '疑似失效', value: 'suspect' },
   { label: '失效', value: 'dead' },
   { label: '待检测', value: 'unknown' },
 ]
