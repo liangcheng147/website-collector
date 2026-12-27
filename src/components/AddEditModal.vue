@@ -51,6 +51,7 @@ const batchInput = ref(props.initialBatch ? initialClipboard : '')
 const continuous = ref(false)
 const busy = ref(false)
 const confirmClose = ref(false)
+const footer = ref<HTMLElement | null>(null)
 const clipboardPrompt = ref('')
 const urlInput = ref<InstanceType<typeof NInput> | null>(null)
 let faviconRequestSeq = 0
@@ -96,9 +97,21 @@ function normalizeInput(raw: string): string {
   }
 }
 
+function matchesOriginalUrl(value: string) {
+  return !!props.editing && urlKeys(value).exact === urlKeys(props.editing.url).exact
+}
+
+function setClosePrompt(show: boolean) {
+  confirmClose.value = show
+  void nextTick(() => {
+    footer.value?.querySelector<HTMLButtonElement>('.cancel-action')?.focus({ preventScroll: true })
+  })
+}
+
 function requestClose() {
   if (busy.value) return
-  if (dirty.value) { confirmClose.value = true; return }
+  if (confirmClose.value) { setClosePrompt(false); return }
+  if (dirty.value) { setClosePrompt(true); return }
   emit('close')
 }
 function discardClose() { emit('close') }
@@ -425,6 +438,10 @@ function onUrlBlur() {
   if (!urlTouched.value) return
   const normalized = normalizeInput(url.value)
   if (!normalized) { discardStaleFavicon(); return }
+  if (props.editing && matchesOriginalUrl(normalized)) {
+    url.value = props.editing.url
+    return
+  }
   url.value = normalized
   discardStaleFavicon()
   if (autoName.value) void fetchTitle()
@@ -443,24 +460,25 @@ function onKeydown(e: KeyboardEvent) {
 }
 
 async function save() {
-  if (busy.value) return
+  if (busy.value || confirmClose.value) return
   validationMsg.value = ''
   if (batch.value) {
     busy.value = true
     try { await saveBatch() } finally { busy.value = false }
     return
   }
-  const normalized = normalizeInput(url.value)
-  const err = store.validateSite(name.value, normalized || url.value, note.value)
+  const normalized = normalizeInput(url.value) || url.value.trim()
+  const err = store.validateSite(name.value, normalized, note.value)
   if (err) { validationMsg.value = err; return }
-  url.value = normalized
+  // Preserve the stored spelling (notably a trailing slash) and its check history.
+  url.value = props.editing && matchesOriginalUrl(normalized) ? props.editing.url : normalized
   if (duplicate.value && !allowDuplicate.value) {
     validationMsg.value = store.settings.duplicateWarning === false
       ? '链接已存在'
       : '链接已存在，请查看已有记录或选择仍然添加'
     return
   }
-  if (props.editing && store.isDuplicateUrl(url.value, props.editing.id)) {
+  if (props.editing && url.value !== props.editing.url && store.isDuplicateUrl(url.value, props.editing.id)) {
     validationMsg.value = '该链接已存在'
     return
   }
@@ -531,7 +549,7 @@ function editDuplicate() { if (duplicate.value) emit('edit-existing', duplicate.
     @update:show="requestClose"
     @keydown="onKeydown"
   >
-    <n-form size="medium" @submit.prevent>
+    <n-form size="medium" :inert="confirmClose" @submit.prevent>
       <div v-if="!editing" class="mode-tabs" role="tablist" aria-label="添加方式">
         <button type="button" role="tab" :aria-selected="!batch" :class="{ active: !batch }" @click="batch = false">单个添加</button>
         <button type="button" role="tab" :aria-selected="batch" :class="{ active: batch }" @click="batch = true">批量添加</button>
@@ -542,12 +560,6 @@ function editDuplicate() { if (duplicate.value) emit('edit-existing', duplicate.
         <n-button size="tiny" type="primary" @click="useClipboard">使用</n-button>
         <n-button v-if="clipboardUrls(clipboardPrompt).length > 1" size="tiny" @click="batch = true; batchInput = clipboardPrompt; clipboardPrompt = ''">转批量</n-button>
         <n-button size="tiny" quaternary @click="dismissClipboard">忽略</n-button>
-      </div>
-
-      <div v-if="confirmClose" class="confirm-close" data-testid="confirm-close">
-        <span>有未保存的修改，确定放弃？</span>
-        <n-button size="tiny" @click="confirmClose = false">继续编辑</n-button>
-        <n-button size="tiny" type="error" @click="discardClose">放弃修改</n-button>
       </div>
 
       <template v-if="batch">
@@ -612,10 +624,17 @@ function editDuplicate() { if (duplicate.value) emit('edit-existing', duplicate.
       </n-form-item>
     </n-form>
     <template #footer>
-      <div class="actions modal-footer">
-        <n-checkbox v-if="!editing && !batch" v-model:checked="continuous" data-testid="continuous">保存后继续添加</n-checkbox>
-        <n-button @click="requestClose">取消</n-button>
-        <n-button type="primary" :loading="busy" data-testid="btn-save" @click="save">保存</n-button>
+      <div ref="footer" class="modal-footer edit-footer">
+        <div v-if="confirmClose" class="confirm-close" data-testid="confirm-close" role="group" aria-label="确认放弃未保存的修改">
+          <span role="alert">放弃未保存的修改？</span>
+          <n-button class="cancel-action" @click="setClosePrompt(false)">继续编辑</n-button>
+          <n-button type="error" @click="discardClose">放弃修改</n-button>
+        </div>
+        <template v-else>
+          <n-checkbox v-if="!editing && !batch" v-model:checked="continuous" data-testid="continuous">保存后继续添加</n-checkbox>
+          <n-button class="cancel-action" @click="requestClose">取消</n-button>
+          <n-button type="primary" :loading="busy" data-testid="btn-save" @click="save">保存</n-button>
+        </template>
       </div>
     </template>
   </n-modal>
@@ -626,7 +645,11 @@ function editDuplicate() { if (duplicate.value) emit('edit-existing', duplicate.
 .mode-tabs { display: flex; gap: 4px; margin-bottom: 12px; }
 .mode-tabs button { flex: 1; height: 30px; border: 1px solid var(--border); background: var(--bg); color: var(--text-2); border-radius: var(--radius-control); cursor: pointer; }
 .mode-tabs button.active { background: var(--primary-t); color: var(--primary); border-color: var(--primary); }
-.clipboard-prompt, .confirm-close, .duplicate-panel { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 8px 10px; margin-bottom: 10px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--hover); font-size: 12px; }
+.edit-footer, .confirm-close { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 8px; }
+.confirm-close { width: 100%; }
+.confirm-close span { margin-right: auto; color: var(--text); font-size: 13px; }
+.edit-footer .n-button { min-width: 90px; }
+.clipboard-prompt, .duplicate-panel { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 8px 10px; margin-bottom: 10px; border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--hover); font-size: 12px; }
 .duplicate-panel { border-color: var(--status-error); }
 .url-actions { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: -4px 0 10px; }
 .favicon-preview { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; margin-left: auto; }

@@ -2,7 +2,7 @@
  * 阶段 06 表单、文件交换、弹窗与撤销验收。
  */
 import { test, expect, type Page } from '@playwright/test'
-import { bootStage06 } from './stage06-helpers'
+import { bootStage06, mockStage06 } from './stage06-helpers'
 
 async function readLibrary(page: Page) {
   return page.evaluate(() => JSON.parse(localStorage.library ?? '{}'))
@@ -13,6 +13,62 @@ async function openAdd(page: Page) {
 }
 async function saveAdd(page: Page) {
   await page.locator('[data-testid="modal-add-edit"]').getByRole('button', { name: '保存', exact: true }).click()
+}
+
+for (const [width, height] of [[900, 600], [1200, 800]]) {
+  test('同网址编辑保留原记录，取消确认固定在底栏 ' + width, async ({ page }) => {
+    await page.setViewportSize({ width, height })
+    await mockStage06(page)
+    await page.addInitScript(() => {
+      const sites = ['A', 'B'].map(id => ({
+        id, name: id, note: id, url: 'https://example.org/', categoryId: null, tags: [],
+        status: 'ok', lastCheck: '2026-01-01T00:00:00Z',
+      }))
+      localStorage.library = JSON.stringify({ version: 1, categories: [], sites, recycleBin: [], tags: [] })
+    })
+    await page.goto('/')
+    const modal = page.getByTestId('modal-add-edit')
+    const note = modal.getByTestId('textarea-note').locator('textarea')
+    const cancel = modal.getByRole('button', { name: '取消', exact: true })
+    const confirm = modal.getByTestId('confirm-close')
+    const resume = confirm.getByRole('button', { name: '继续编辑' })
+    const discard = confirm.getByRole('button', { name: '放弃修改' })
+    async function edit() {
+      await page.locator('.site-table [data-site-id="B"]').click({ button: 'right' })
+      await page.locator('.context-menu [role="menuitem"]').filter({ hasText: '编辑' }).click()
+      await expect(note).toHaveValue('B')
+    }
+    await edit()
+    await note.fill('草稿')
+    await page.keyboard.press('Escape')
+    await expect(resume).toBeFocused()
+    await expect(discard).toBeInViewport({ ratio: 1 })
+    await expect(modal.getByTestId('btn-save')).toHaveCount(0)
+    await page.keyboard.press('Escape')
+    await expect(confirm).toHaveCount(0)
+    await expect(note).toHaveValue('草稿')
+    await cancel.click()
+    await discard.click()
+    await expect(modal).toBeHidden()
+    await edit()
+    await note.fill('B 修改')
+    const body = modal.locator('.n-card-content').first()
+    const scroll = await body.evaluate(el => { el.scrollTop = el.scrollHeight; return el.scrollTop })
+    const before = await cancel.boundingBox()
+    await cancel.click()
+    await expect(resume).toBeFocused()
+    const after = await resume.boundingBox()
+    expect(Math.abs(after!.y - before!.y)).toBeLessThan(2)
+    expect(await body.evaluate(el => el.scrollTop)).toBe(scroll)
+    await resume.click()
+    await expect(note).toHaveValue('B 修改')
+    await saveAdd(page)
+    await expect(modal).toBeHidden()
+    expect((await readLibrary(page)).sites).toMatchObject([
+      { id: 'A', note: 'A' },
+      { id: 'B', note: 'B 修改', url: 'https://example.org/', status: 'ok' },
+    ])
+  })
 }
 
 test('单个添加自动补全 https、星标并保存', async ({ page }) => {

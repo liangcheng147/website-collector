@@ -546,7 +546,8 @@ function onTrayAction(payload: unknown) {
   }
 }
 function onKey(e: KeyboardEvent) {
-  if (e.key !== 'Escape' || paletteOpen.value) return
+  // 添加与编辑窗口自行处理 Esc，避免全局关闭绕过未保存确认。
+  if (e.key !== 'Escape' || paletteOpen.value || modal.value === 'add') return
   // 顶层对话框或设置内嵌面板打开时，Esc 只由它们自己处理
   if (document.querySelector('.n-dialog, [data-testid="backup-manager"], [data-testid="migration-panel"]')) return
   modal.value = ''

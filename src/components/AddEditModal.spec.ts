@@ -226,6 +226,31 @@ describe('AddEditModal', () => {
     expect(w.emitted('edit-existing')?.[0]?.[0]).toMatchObject({ id: '1' })
   })
 
+  it.each(['https://example.org/', 'https://EXAMPLE.org:443'])('同网址记录仅编辑备注时保留原链接与检测历史 %s', async (inputUrl) => {
+    const store = useAppStore()
+    store.settings.autoFetchFavicon = false
+    const site = {
+      id: 'a', name: 'A', url: 'https://example.org', categoryId: null, tags: [],
+      status: 'ok' as const, lastCheck: '2026-01-01T00:00:00Z', note: '原始备注', consecutiveFailures: 1,
+    }
+    const second = { ...site, id: 'b', name: 'B', url: 'https://example.org/' }
+    store.data.sites = [{ ...site }, { ...second }]
+    const w = mount(AddEditModal, { props: { editing: store.data.sites[1] } })
+    await nextTick()
+    if (inputUrl !== second.url) setValue('input-url', inputUrl)
+    const note = document.body.querySelector('[data-testid="textarea-note"] textarea') as HTMLTextAreaElement
+    note.value = 'B 的新备注'
+    note.dispatchEvent(new Event('input'))
+    await nextTick()
+    saveBtn().click()
+    await flushPromises()
+    expect(w.emitted('close')).toBeTruthy()
+    expect(store.data.sites).toHaveLength(2)
+    expect(store.data.sites[0]).toEqual(site)
+    expect(store.data.sites[1]).toMatchObject({ ...second, note: 'B 的新备注' })
+    w.unmount()
+  })
+
   it('shows error for duplicate URL on edit', async () => {
     const store = useAppStore()
     store.data = {
