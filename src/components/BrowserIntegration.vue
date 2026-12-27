@@ -50,21 +50,14 @@ onMounted(() => apply())
     <div v-if="error" role="alert">{{ error }}</div>
     <template v-if="config">
       <div class="feature">
-        <strong>启用浏览器集成</strong>
+        <div class="connection-summary">
+          <strong>启用浏览器集成</strong>
+          <span class="connection-state" :class="{ live: config.running }" aria-label="服务状态">
+            {{ config.running ? '运行中' : config.enabled ? '已停止' : '已关闭' }}
+          </span>
+        </div>
         <n-switch :value="config.enabled" :disabled="busy || config.locked" aria-label="启用浏览器集成"
           data-testid="browser-toggle" @update:value="v => apply(v)" />
-      </div>
-      <div class="feature">
-        <div><strong>服务状态</strong><p>仅监听本机 · 127.0.0.1</p></div>
-        <span :class="{ live: config.running }">{{ config.running ? '● 运行中' : config.enabled ? '● 已停止' : '○ 已关闭' }}</span>
-      </div>
-      <div class="feature">
-        <div><strong>监听端口</strong><p>修改后，请同步更新扩展中的端口。</p></div>
-        <div class="controls">
-          <n-input-number v-model:value="port" aria-label="监听端口" data-testid="browser-port" :show-button="false"
-            :disabled="busy || config.locked" style="width: 100px" />
-          <n-button :disabled="busy || config.locked" @click="apply(config.enabled, false, true)">应用</n-button>
-        </div>
       </div>
       <section>
         <strong>通信密钥</strong>
@@ -82,12 +75,20 @@ onMounted(() => apply())
         </div>
         <p v-if="notice" role="status">{{ notice }}</p>
       </section>
+      <div class="feature">
+        <div><strong>监听端口</strong><p>仅本机 127.0.0.1，修改后请同步扩展端口。</p></div>
+        <div class="controls">
+          <n-input-number v-model:value="port" aria-label="监听端口" data-testid="browser-port" :show-button="false"
+            :disabled="busy || config.locked" style="width: 100px" />
+          <n-button :disabled="busy || config.locked" @click="apply(config.enabled, false, true)">应用</n-button>
+        </div>
+      </div>
     </template>
     <section>
       <strong>安装与连接</strong>
       <ol>
-        <li>解压归集扩展 ZIP，选择包含 manifest.json 的解压文件夹（不要直接选择 ZIP）。本地构建可选择 extension/dist。</li>
-        <li>打开 Chrome 或 Edge 扩展管理页，开启“开发者模式”，点击“加载已解压的扩展程序”选择该文件夹。</li>
+        <li>解压扩展 ZIP，找到含 manifest.json 的文件夹。</li>
+        <li>在 Chrome 或 Edge 扩展管理页开启“开发者模式”，选择“加载已解压的扩展程序”。</li>
         <li>在扩展的连接设置中核对端口，粘贴密钥，测试连接后保存。</li>
       </ol>
     </section>
@@ -96,13 +97,17 @@ onMounted(() => apply())
 
 <style scoped>
 .integration { font-size: 14px; color: var(--fg); overflow-wrap: anywhere; }
-.feature, section { padding: 15px 0; border-bottom: 1px solid var(--line); }
+.feature, section { padding: 12px 0; border-bottom: 1px solid var(--line); }
 section:last-child { border: none; }
 .feature, .controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .feature { justify-content: space-between; }
 section .controls { margin-top: 10px; }
-p, ol { font-size: 13px; line-height: 1.85; margin: 3px 0 0; color: var(--mut); }
+p, ol { font-size: 13px; line-height: 1.65; margin: 3px 0 0; color: var(--mut); }
 ol { padding-left: 20px; }
-.live { color: var(--status-ok); }
+.connection-summary { display:flex; align-items:center; flex-wrap:wrap; gap:10px; }
+.connection-state { display:inline-flex; align-items:center; gap:6px; color:var(--text-2); font-size:12px; }
+.connection-state::before { content:''; width:7px; height:7px; border-radius:50%; background:currentColor; }
+.live { color:var(--status-ok); }
+[role=status] { color:var(--primary); }
 [role=alert] { color: var(--status-dead); }
 </style>

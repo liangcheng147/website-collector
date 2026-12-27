@@ -27,7 +27,7 @@ describe('ManageView', () => {
 
   it('返回按钮触发 back', async () => {
     const w = mountView()
-    await w.findAll('button').find(b => b.text().includes('返回主页面'))!.trigger('click')
+    await w.get('[data-testid="manage-back"]').trigger('click')
     expect(w.findComponent(ManageView).emitted('back')).toBeTruthy()
   })
 

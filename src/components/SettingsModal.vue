@@ -1714,8 +1714,8 @@ async function makeBackup() {
   grid-row: 1 / -1;
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  padding: 12px;
+  gap: 2px;
+  padding: 7px 10px;
   border-right: 1px solid var(--border);
   overflow-y: auto;
   overflow-x: hidden;
@@ -1756,7 +1756,7 @@ async function makeBackup() {
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.settings-pane-head { margin-bottom: 16px; }
+.settings-pane-head { margin-bottom: 14px; padding-bottom: 12px; border-bottom: 1px solid var(--line); }
 .settings-pane-title { margin: 0; font-size: 16px; font-weight: 600; line-height: 1.7; color: var(--text); }
 .settings-pane-desc { margin: 2px 0 0; font-size: 12px; line-height: 1.5; color: var(--text-2); }
 .settings-content {
@@ -1764,7 +1764,7 @@ async function makeBackup() {
   min-width: 0;
   min-height: 0;
   overflow-y: auto;
-  padding: 20px 24px 24px;
+  padding: 16px 22px 20px;
 }
 .settings-footer {
   grid-column: 2;
@@ -1788,7 +1788,7 @@ async function makeBackup() {
   flex-direction: column;
   align-items: stretch;
   gap: 8px;
-  padding-bottom: 18px;
+  padding-bottom: 14px;
   border-bottom: 1px solid var(--border);
 }
 .settings-group:last-child { border-bottom: none; padding-bottom: 0; }
