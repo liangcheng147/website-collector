@@ -1,4 +1,4 @@
-import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { useAppStore } from '../store/app'
 import { parseStoredTableLayout, DEFAULT_TABLE_HEIGHT } from '../utils/siteFormat'
 
@@ -38,12 +38,24 @@ export function useTableLayout() {
   const table = ref<HTMLTableElement>()
   const offset = ref(0)
   const height = ref(800)
+  const available = ref(1200)
+  const narrow = computed(() => available.value < 800)
+  const rowHeight = computed(() => narrow.value && !tableLayout.hidden.includes('url') ? 56 : tableLayout.height)
   let parent: HTMLElement | null
   let observer: ResizeObserver | undefined
   function sync() {
     if (!parent) return
     offset.value = parent.scrollTop
     height.value = parent.clientHeight
+    if (parent.clientWidth && available.value !== parent.clientWidth) {
+      const previous = rowHeight.value
+      available.value = parent.clientWidth
+      if (previous !== rowHeight.value && offset.value) {
+        const target = offset.value * rowHeight.value / previous
+        offset.value = target
+        void nextTick(() => { if (parent) parent.scrollTop = target })
+      }
+    }
   }
   onMounted(() => {
     parent = table.value?.closest('main') ?? null
@@ -58,7 +70,6 @@ export function useTableLayout() {
     if (parent) parent.scrollTop = 0
     offset.value = 0
   }, { deep: true })
-  const rowHeight = computed(() => tableLayout.height)
   const count = computed(() => store.filteredSites.length)
   const start = computed(() => count.value <= 100 ? 0 : Math.max(0, Math.min(count.value - 1, Math.floor(offset.value / rowHeight.value)) - 10))
   const end = computed(() => count.value <= 100 ? count.value : Math.min(count.value, start.value + Math.ceil(height.value / rowHeight.value) + 22))
@@ -72,5 +83,5 @@ export function useTableLayout() {
     }
     grip.onlostpointercapture = () => { grip.onpointermove = null }
   }
-  return { layout: tableLayout, table, rowHeight, start, end, resize, reset: resetTableLayout }
+  return { layout: tableLayout, table, rowHeight, available, narrow, start, end, resize, reset: resetTableLayout }
 }

@@ -75,6 +75,8 @@ async function mock(page: Page) {
 }
 
 test('横向滚动后筛选为空，提示和操作仍在可视区域中心', async ({ page }) => {
+  // 使用手动加宽的列，默认窄窗布局已自动合并网址。
+  await page.addInitScript(() => localStorage.setItem('collector-table-layout', JSON.stringify({ widths: { name: 580 } })))
   await mock(page)
   await page.setViewportSize({ width: 900, height: 600 })
   await page.goto('/')

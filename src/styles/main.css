@@ -976,6 +976,10 @@ html[data-motion='light'] .site-table tr { transition:background .1s var(--ease)
 .manage-table .num { width: 100px; text-align: right; font-variant-numeric: tabular-nums; color: var(--text-2); }
 .manage-table .color-col { width: 64px; text-align: center; }
 .manage-table .actions { width: 64px; text-align: right; }
+.manage-table[data-testid="health-table"] .actions { width: 118px; white-space: nowrap; }
+.manage-table[data-testid="health-table"] .actions button { vertical-align: middle; }
+.manage-table .actions .icon { background: transparent; border-color: transparent; color: var(--text-2); }
+.manage-table .actions .icon:hover { background: var(--hover); color: var(--primary); }
 .manage-table .sortable { cursor: pointer; user-select: none; }
 .manage-table .sortable:hover { color: var(--primary); }
 .manage-table .name-cell { min-width: 0; }

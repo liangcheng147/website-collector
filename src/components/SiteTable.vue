@@ -55,9 +55,31 @@ function onTableDragOver(event: DragEvent) {
   else if (event.clientY > rect.bottom - edge) wrap.scrollTop += 12
 }
 const columns = TABLE_COLUMNS
-const { layout, table, rowHeight, start, end, resize, reset } = useTableLayout()
+const { layout, table, rowHeight, available, narrow, start, end, resize, reset } = useTableLayout()
 const comfortable = computed(() => rowHeight.value >= 56)
-const visible = computed(() => columns.filter(c => !layout.hidden.includes(c.key) && !(comfortable.value && c.key === 'url')))
+// Width adaptation is transient. Don't persist hidden columns or touch user widths.
+const visible = computed(() => columns.filter(({ key }) => {
+  if (layout.hidden.includes(key)) return false
+  if (key === 'url') return !comfortable.value
+  if (key === 'note' || key === 'lastCheck') return available.value >= 1000
+  if (key === 'tags') return available.value >= 520
+  if (key === 'category') return available.value >= 400
+  return true
+}))
+const shown = computed(() => new Set(visible.value.map(c => c.key)))
+function widthFor(c: typeof columns[number]) {
+  if (layout.widths[c.key]) return layout.widths[c.key]
+  if (available.value < 660) {
+    if (c.key === 'category') return 80
+    if (c.key === 'tags') return 110
+    if (c.key === 'name') return Math.min(172, Math.max(88, available.value - 412))
+  }
+  if (c.key === 'name' && available.value >= 800 && available.value < 830) return 180
+  return c.width
+}
+function domain(url: string) {
+  try { return new URL(url).host } catch { return url }
+}
 const rows = computed(() => store.filteredSites.slice(start.value, end.value))
 const selected = computed(() => new Set(store.selectedIds))
 const selectedSites = computed(() => store.filteredSites.filter(s => selected.value.has(s.id)))
@@ -249,7 +271,7 @@ function onRowDragOver(e: DragEvent) {
       >清理失效…</n-button>
       <n-button v-if="hasSelection" size="small" class="batch-cancel" @click="store.clearSelection()"><X :size="14" /> 取消选择</n-button>
     </div>
-    <table v-show="store.filteredSites.length" ref="table" class="site-table library" :data-density="rowHeight === 32 ? 'compact' : rowHeight >= 56 ? 'comfortable' : 'standard'" :style="{ '--rh': rowHeight + 'px', minWidth: (68 + 34 + visible.reduce((n,c) => n + (layout.widths[c.key] ?? c.width), 0)) + 'px' }">
+    <table v-show="store.filteredSites.length" ref="table" class="site-table library" :data-density="rowHeight === 32 ? 'compact' : rowHeight >= 56 ? 'comfortable' : 'standard'" :style="{ '--rh': rowHeight + 'px', minWidth: (68 + 34 + visible.reduce((n,c) => n + widthFor(c), 0)) + 'px' }">
       <thead>
         <tr :class="{ 'is-batch-hidden': showBatchRow }">
           <th class="controls">
@@ -267,7 +289,7 @@ function onRowDragOver(e: DragEvent) {
               </div>
             </n-popover>
           </th>
-          <th v-for="col in visible" :key="col.key" :style="{width: (layout.widths[col.key] ?? col.width) + 'px'}"
+          <th v-for="col in visible" :key="col.key" :style="{width: widthFor(col) + 'px'}"
             :class="{sortable:col.key !== 'tags'}"
             :aria-sort="store.sortKey === col.key ? (store.sortDir === 'asc' ? 'ascending' : 'descending') : 'none'"
             @click="col.key !== 'tags' && store.toggleSort(col.key)">
@@ -296,19 +318,19 @@ function onRowDragOver(e: DragEvent) {
               <SiteFavicon v-if="store.settings.showSiteIcons !== false" :path="s.faviconPath" :name="s.name" />
               <div class="name-stack">
                 <span class="name-text" :title="s.name"><SearchText :text="s.name" /></span>
-                <button v-if="comfortable" class="name-url link-text" :title="s.url" @click="openLink($event, [s])" @dblclick.stop>
-                  <SearchText :text="store.settings.simplifyUrl === false ? s.url : simplifyUrl(s.url)" />
+                <button v-if="comfortable && !layout.hidden.includes('url')" class="name-url link-text" :title="s.url" @click="openLink($event, [s])" @dblclick.stop>
+                  <SearchText :text="store.settings.simplifyUrl === false ? s.url : narrow ? domain(s.url) : simplifyUrl(s.url)" />
                 </button>
               </div>
             </div>
           </td>
-          <td v-if="!comfortable && !layout.hidden.includes('url')" class="muted link-cell">
+          <td v-if="shown.has('url')" class="muted link-cell">
             <button class="link-text" :title="s.url" @click="openLink($event, [s])" @dblclick.stop><SearchText :text="store.settings.simplifyUrl === false ? s.url : simplifyUrl(s.url)" /></button>
           </td>
-          <td v-if="!layout.hidden.includes('category')" class="muted">
+          <td v-if="shown.has('category')" class="muted">
             <button class="quick-link category-quick" :title="category(s)" @click="quickCategory($event, s)" @dblclick.stop><SearchText :text="category(s)" /></button>
           </td>
-          <td v-if="!layout.hidden.includes('tags')" class="tags-cell" :title="s.tags.join('、')">
+          <td v-if="shown.has('tags')" class="tags-cell" :title="s.tags.join('、')">
             <button v-for="t in s.tags.slice(0, 2)" :key="t" class="chip tag-quick" :class="tagColorClass(store.tagColors[t])" :title="'筛选标签：' + t" @click="quickTag($event, t)" @dblclick.stop><SearchText :text="t" /></button>
             <span v-if="s.tags.length > 2" class="chip-more-wrap" @click.stop @dblclick.stop>
               <n-popover trigger="click" placement="bottom-start">
@@ -321,12 +343,12 @@ function onRowDragOver(e: DragEvent) {
               </n-popover>
             </span>
           </td>
-          <td v-if="!layout.hidden.includes('status')" class="status-cell" :title="[statusLabels[s.status], statusReason(s)].filter(Boolean).join(' · ')">
+          <td v-if="shown.has('status')" class="status-cell" :title="[statusLabels[s.status], statusReason(s)].filter(Boolean).join(' · ')">
             <span class="status" :class="['ok','restricted','error','dead','suspect'].includes(s.status) ? s.status : 'pending'"><span class="dot" />{{ statusLabels[s.status] }}</span>
             <span v-if="statusReason(s)" class="status-detail">{{ statusReason(s) }}</span>
           </td>
-          <td v-if="!layout.hidden.includes('lastCheck')" class="muted check-time" :title="formatCheckTitle(s.lastCheck)">{{ formatCheckTime(s.lastCheck) }}</td>
-          <td v-if="!layout.hidden.includes('note')" class="muted note-cell" :title="s.note">
+          <td v-if="shown.has('lastCheck')" class="muted check-time" :title="formatCheckTitle(s.lastCheck)">{{ formatCheckTime(s.lastCheck) }}</td>
+          <td v-if="shown.has('note')" class="muted note-cell" :title="s.note">
             <template v-if="s.note">
               <StickyNote :size="13" class="note-icon" />
               <span class="note-summary"><SearchText :text="s.note" /></span>
@@ -412,6 +434,13 @@ function onRowDragOver(e: DragEvent) {
 .chip-more-wrap { display:inline-block; vertical-align:middle; }
 .tag-pop { display:flex; flex-wrap:wrap; gap:4px; max-width:260px; padding:2px; }
 .status-cell { white-space:nowrap; }
+.library .status.ok { color:var(--fg); }
+.library .status.ok .dot { background:var(--status-ok); }
+.library .name-url { height:18px; color:var(--mut); }
+.library .link-cell .link-text { color:var(--mut); }
+.library .link-cell .link-text:hover { color:var(--primary); }
+.library .tags-cell .chip { padding-block:1px; border-radius:5px; }
+.library td:not(.spacer) { border-bottom-color:color-mix(in srgb, var(--line) 75%, transparent); }
 .status-detail { display:block; font-size:11px; color:var(--text-2); line-height:1.2; margin-top:1px; max-width:160px; overflow:hidden; text-overflow:ellipsis; }
 .check-time { font-variant-numeric:tabular-nums; }
 .note-cell { max-width:220px; }

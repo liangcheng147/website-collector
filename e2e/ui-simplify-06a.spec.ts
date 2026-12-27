@@ -304,6 +304,8 @@ for (const item of ZOOM_MATRIX) {
 }
 
 test('06A 原有缺陷防回归：输入焦点、空结果提示、空库添加入口、长期未检测文字完整', async ({ page }) => {
+  // 使用手动加宽的列，默认窄窗布局已自动合并网址。
+  await page.addInitScript(() => localStorage.setItem('collector-table-layout', JSON.stringify({ widths: { name: 580 } })))
   await page.setViewportSize({ width: 900, height: 600 })
   await mock(page, { siteCount: 503 })
   // 网址/标签输入只有外层焦点
@@ -317,7 +319,10 @@ test('06A 原有缺陷防回归：输入焦点、空结果提示、空库添加�
     await expect(input).toHaveCSS('outline-style', 'none')
     await expect(modal.getByTestId('btn-save')).toBeInViewport({ ratio: 1 })
   }
+  // 标签下拉先处理 Esc，显式退出添加窗口再检查主页。
   await page.keyboard.press('Escape')
+  if (await modal.isVisible()) await modal.getByRole('button', { name: '取消', exact: true }).click()
+  await expect(modal).toBeHidden()
 
   // 宽表横向滚到最右后搜索空结果：提示居中、清除可点
   const main = page.locator('main.content')
