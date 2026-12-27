@@ -331,6 +331,7 @@ pub fn clear_check_history(data_dir: &Path) -> Result<usize, String> {
         }
         site.check_history.clear();
         site.consecutive_failures = 0;
+        site.activity.check_evidence = None;
     }
     data::save_data(data_dir, &data)?;
     Ok(changed)

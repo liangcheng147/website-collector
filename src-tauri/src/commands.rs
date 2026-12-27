@@ -413,7 +413,7 @@ pub fn read_favicon_cmd(app: tauri::AppHandle, path: String) -> Result<Option<St
 }
 
 #[tauri::command]
-pub async fn verify_site_webview_cmd(app: tauri::AppHandle, url: String) -> check::CheckResult {
+pub async fn verify_site_webview_cmd(app: tauri::AppHandle, url: String) -> check::PageCheck {
     crate::verify::verify_site(&app, &url).await
 }
 

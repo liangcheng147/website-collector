@@ -136,7 +136,22 @@ pub struct Activity {
     pub visits: u64,
     pub failures: u32,
     pub check_reason: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub check_evidence: Option<CheckEvidence>,
     pub response_ms: Option<u64>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, Default)]
+#[serde(default, rename_all = "camelCase")]
+pub struct CheckEvidence {
+    pub kind: String,
+    pub reachable: Option<bool>,
+    pub homepage_status: Option<u16>,
+    pub browser_status: Option<u16>,
+    pub browser_reason: Option<String>,
+    pub redirected: bool,
+    pub first_failure_at: Option<String>,
+    pub last_failure_at: Option<String>,
 }
 
 fn category_ids(cats: &[Category], ids: &mut std::collections::HashSet<String>) {
@@ -224,6 +239,15 @@ pub(crate) fn read_library_with_source(dir: &Path) -> Result<(AppData, Option<St
     ensure_supported_version(&text)?;
     let mut data: AppData = serde_json::from_str(&text).map_err(|e| format!("收藏文件无法解析，已保留原文件：{e}"))?;
     repair_ids(&mut data);
+    // Old "dead" entries did not require a 24-hour observation window.
+    for site in data.sites.iter_mut().chain(data.recycle_bin.iter_mut().map(|item| &mut item.site)) {
+        if site.status == "dead" && site.activity.check_evidence.is_none() {
+            site.status = "suspect".into();
+            site.activity.check_reason = Some("旧版结果，等待复核".into());
+            site.activity.failures = 0;
+            site.consecutive_failures = 0;
+        }
+    }
     Ok((data, Some(text)))
 }
 
@@ -1497,6 +1521,7 @@ mod tests {
                 updated_at: Some("2026-12-20T08:00:00.000Z".into()),
                 last_visit: Some("2026-12-21T08:00:00.000Z".into()),
                 visits: 7, failures: 0, check_reason: None, response_ms: Some(42),
+                ..Default::default()
             },
             consecutive_failures: 0,
             check_history: vec![CheckHistory {
@@ -1742,7 +1767,20 @@ assert_eq!(loaded.sites[0].name, "React");
         });
         save_data(&d, &data).unwrap();
         let loaded = read_library(&d).unwrap();
-        assert_eq!(loaded.sites[0].consecutive_failures, 2);
+        assert_eq!(loaded.sites[0].status, "suspect");
+        assert_eq!(loaded.sites[0].consecutive_failures, 0);
+        data.sites[0].activity.check_evidence = Some(CheckEvidence {
+            kind: "dns".into(), reachable: Some(false),
+            first_failure_at: Some("2025-12-30T00:00:00Z".into()),
+            last_failure_at: Some("2026-01-01T00:00:00Z".into()),
+            ..Default::default()
+        });
+        data.sites[0].consecutive_failures = 3;
+        save_data(&d, &data).unwrap();
+        let loaded = read_library(&d).unwrap();
+        assert_eq!(loaded.sites[0].status, "dead");
+        assert_eq!(loaded.sites[0].consecutive_failures, 3);
+        assert_eq!(loaded.sites[0].activity.check_evidence.as_ref().unwrap().kind, "dns");
         assert_eq!(loaded.sites[0].check_history.len(), 1);
         assert!(loaded.sites[0].check_ignored);
         let legacy: Site = serde_json::from_str(r#"{"id":"s1","name":"A","url":"https://a.dev","categoryId":null,"tags":[],"status":"ok","lastCheck":null,"note":""}"#).unwrap();

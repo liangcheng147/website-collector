@@ -66,7 +66,7 @@ fn default_palette() -> String { "graphite".into() }
 fn default_true() -> bool { true }
 fn default_check_scope() -> String { "all".into() }
 fn default_retry_count() -> u32 { 1 }
-fn default_concurrency() -> u32 { 3 }
+fn default_concurrency() -> u32 { 8 }
 fn default_history_limit() -> u32 { 5 }
 fn default_quick_add_shortcut() -> String { "Ctrl+Alt+N".into() }
 fn default_close_action() -> String { "exit".into() }
@@ -469,7 +469,7 @@ mod tests {
         assert_eq!(s.check_interval, 0);
         assert_eq!(s.check_scope, "all");
         assert_eq!(s.retry_count, 1);
-        assert_eq!(s.concurrency, 3);
+        assert_eq!(s.concurrency, 8);
         let _ = fs::remove_dir_all(&d);
     }
 

@@ -9,7 +9,8 @@ const BROWSER_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/
 
 fn client() -> reqwest::Client {
     reqwest::Client::builder()
-        .timeout(Duration::from_secs(10))
+        .connect_timeout(Duration::from_secs(5))
+        .timeout(Duration::from_secs(12))
         .redirect(reqwest::redirect::Policy::limited(10))
         .user_agent(BROWSER_UA)
         .default_headers({
@@ -45,7 +46,12 @@ async fn probe(c: &reqwest::Client, url: &str) -> Option<CheckResult> {
 
 pub async fn check_connectivity() -> bool {
     let c = reqwest::Client::builder().timeout(Duration::from_secs(5)).build().unwrap_or_default();
-    c.get("https://example.com").send().await.is_ok()
+    for url in ["https://example.com", "https://www.msftconnecttest.com/connecttest.txt", "https://www.baidu.com/"] {
+        if let Ok(response) = c.get(url).send().await {
+            if response.status().is_success() { return true; }
+        }
+    }
+    false
 }
 
 pub(crate) fn variants(url: &str) -> Vec<String> {
@@ -134,30 +140,8 @@ pub async fn check_site(url: &str) -> CheckResult {
     check_site_with_retries(url, 1).await
 }
 
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct PageCheck { status: &'static str, used_url: String, reason: String, response_ms: u64 }
-
-/// Interactive checks report the saved page. A working home page cannot prove that a deep link works.
-pub async fn check_page(url: &str) -> PageCheck {
-    static CLIENT: std::sync::OnceLock<reqwest::Client> = std::sync::OnceLock::new();
-    let started = std::time::Instant::now();
-    let target = normalize_url(url);
-    let (status, reason) = match CLIENT.get_or_init(client).get(&target).send().await {
-        Ok(response) => {
-            let code = response.status().as_u16();
-            let status = match code {
-                200..=399 => "ok",
-                401 | 403 | 407 | 429 => "restricted",
-                _ => "error",
-            };
-            (status, format!("HTTP {code}"))
-        }
-        Err(e) if e.is_timeout() => ("dead", "请求超时".into()),
-        Err(_) => ("dead", "连接失败".into()),
-    };
-    PageCheck { status, used_url: target, reason, response_ms: started.elapsed().as_millis() as u64 }
-}
+pub(crate) mod page;
+pub use page::{check_page, PageCheck};
 
 /// 与前端 `checkLimits()` 对齐的参数钳制：重试 0–5、并发 1–10。
 fn clamp_params(retry_count: u32, concurrency: usize) -> (u32, usize) {
