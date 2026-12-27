@@ -5,6 +5,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { h, nextTick, type Component } from 'vue'
 import { NDialogProvider } from 'naive-ui'
 import { useAppStore } from '../store/app'
+import * as api from '../api'
 import DeadCleanupModal from './DeadCleanupModal.vue'
 import type { AppData, Site } from '../types'
 
@@ -52,6 +53,48 @@ describe('DeadCleanupModal', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
     document.body.innerHTML = ''
+  })
+
+  it('缺少新证据不能默认勾选，联网或检测期间禁止提交', async () => {
+    const store = useAppStore()
+    store.data = seed()
+    Object.assign(store.data.sites[0], { lastCheck: '2026-01-01', checkHistory: [{ status: 'dead' }] })
+    const w = await mountModal()
+    expect(document.body.textContent).toContain('已选 0')
+    ;(document.body.querySelector('.n-checkbox') as HTMLElement).click()
+    for (const key of ['checkingConnection', 'checking'] as const) {
+      store[key] = true
+      await nextTick()
+      expect(bodyButton('移入回收站')!.classList.contains('n-button--disabled')).toBe(true)
+      store[key] = false
+    }
+    w.unmount()
+  })
+
+  it.each(['backup', 'confirm'])('复检正常时终止旧名单清理 %s', async stage => {
+    const store = useAppStore()
+    store.data = seed()
+    const w = await mountModal()
+    ;(document.body.querySelector('.cleanup-row .n-checkbox') as HTMLElement).click()
+    await nextTick()
+    if (stage === 'backup') vi.mocked(api.createBackup).mockImplementationOnce(async () => {
+      store.data.sites[0].status = 'ok'
+      return { path: 'b', fileName: 'b', size: 0, createdAt: 0, kind: 'manual', locked: false, siteCount: 4, source: '', note: '' }
+    })
+    bodyButton('移入回收站')!.click()
+    await flushPromises()
+    const yes = Array.from(document.body.querySelectorAll<HTMLButtonElement>('.n-dialog button'))
+      .find(el => el.textContent?.includes('移入回收站'))
+    if (stage === 'backup') expect(yes).toBeUndefined()
+    else {
+      store.data.sites[0].status = 'ok'
+      await nextTick()
+      yes!.click()
+      await flushPromises()
+    }
+    expect(store.data.recycleBin).toHaveLength(0)
+    expect(store.data.sites).toHaveLength(4)
+    w.unmount()
   })
 
   it('仅列出失效站点，不含正常/待检测', async () => {

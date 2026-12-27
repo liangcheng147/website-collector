@@ -239,6 +239,11 @@ pub(crate) fn read_library_with_source(dir: &Path) -> Result<(AppData, Option<St
     ensure_supported_version(&text)?;
     let mut data: AppData = serde_json::from_str(&text).map_err(|e| format!("收藏文件无法解析，已保留原文件：{e}"))?;
     repair_ids(&mut data);
+    migrate_check_results(&mut data);
+    Ok((data, Some(text)))
+}
+
+fn migrate_check_results(data: &mut AppData) {
     // Old "dead" entries did not require a 24-hour observation window.
     for site in data.sites.iter_mut().chain(data.recycle_bin.iter_mut().map(|item| &mut item.site)) {
         if site.status == "dead" && site.activity.check_evidence.is_none() {
@@ -248,7 +253,6 @@ pub(crate) fn read_library_with_source(dir: &Path) -> Result<(AppData, Option<St
             site.consecutive_failures = 0;
         }
     }
-    Ok((data, Some(text)))
 }
 
 // Back up the previous on-disk state once per UTC day, even across restarts.
@@ -350,6 +354,7 @@ pub fn import_json_text(app_data_dir: &Path, text: &str) -> Result<AppData, Stri
     ensure_supported_version(text)?;
     let mut incoming: AppData = serde_json::from_str(text).map_err(|e| format!("JSON 解析失败：{}", e))?;
     repair_ids(&mut incoming);
+    migrate_check_results(&mut incoming);
     backup_data_file(app_data_dir)?;
     save_data(app_data_dir, &incoming)?;
     Ok(incoming)
@@ -1095,6 +1100,7 @@ pub fn restore_missing_only(current: &AppData, backup: &AppData) -> AppData {
             result.recycle_bin.push(item.clone());
         }
     }
+    migrate_check_results(&mut result);
     result
 }
 
@@ -1121,6 +1127,7 @@ pub fn restore_backup_text(data_dir: &Path, app_data_dir: &Path, text: &str) -> 
     ensure_supported_version(text)?;
     let mut incoming: AppData = serde_json::from_str(text).map_err(|e| format!("备份内容解析失败：{}", e))?;
     repair_ids(&mut incoming);
+    migrate_check_results(&mut incoming);
     let current = data_file_path(data_dir);
     if current.exists() {
         // 操作前快照：即使当前库损坏也先另存原始文件，便于排查与救援
@@ -1769,6 +1776,20 @@ assert_eq!(loaded.sites[0].name, "React");
         let loaded = read_library(&d).unwrap();
         assert_eq!(loaded.sites[0].status, "suspect");
         assert_eq!(loaded.sites[0].consecutive_failures, 0);
+        let mut legacy = data.clone();
+        let mut trash = legacy.sites[0].clone();
+        trash.id = "old-trash".into();
+        legacy.recycle_bin.push(TrashedSite { site: trash, deleted_at: "2025-01-01".into() });
+        let text = serde_json::to_string(&legacy).unwrap();
+        for restored in [
+            import_json_text(&d, &text).unwrap(),
+            restore_backup_text(&d, &d, &text).unwrap(),
+            restore_missing_only(&AppData::default(), &legacy),
+        ] {
+            assert_eq!(restored.sites[0].status, "suspect");
+            assert_eq!(restored.recycle_bin[0].site.status, "suspect");
+            assert_eq!(restored.sites[0].check_history.len(), 1);
+        }
         data.sites[0].activity.check_evidence = Some(CheckEvidence {
             kind: "dns".into(), reachable: Some(false),
             first_failure_at: Some("2025-12-30T00:00:00Z".into()),

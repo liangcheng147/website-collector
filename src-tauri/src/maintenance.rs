@@ -331,7 +331,12 @@ pub fn clear_check_history(data_dir: &Path) -> Result<usize, String> {
         }
         site.check_history.clear();
         site.consecutive_failures = 0;
-        site.activity.check_evidence = None;
+        site.activity.failures = 0;
+        // Preserve the current verdict. Missing evidence identifies pre-migration data.
+        if let Some(evidence) = site.activity.check_evidence.as_mut() {
+            evidence.first_failure_at = None;
+            evidence.last_failure_at = None;
+        }
     }
     data::save_data(data_dir, &data)?;
     Ok(changed)
@@ -470,13 +475,24 @@ mod tests {
         let mut data = AppData { version: 1, sites: vec![site("s1", "https://a.dev")], ..Default::default() };
         data.sites[0].check_history.push(data::CheckHistory { at: "2026-01-01".into(), status: "dead".into(), reason: None, http_status: None, response_ms: None });
         data.sites[0].consecutive_failures = 3;
+        data.sites[0].activity.failures = 3;
+        data.sites[0].status = "dead".into();
+        data.sites[0].activity.check_evidence = Some(data::CheckEvidence {
+            kind: "dns".into(), reachable: Some(false),
+            first_failure_at: Some("2025-12-29".into()), last_failure_at: Some("2026-01-01".into()),
+            ..Default::default()
+        });
         data::save_data(&d, &data).unwrap();
         let changed = clear_check_history(&d).unwrap();
         assert_eq!(changed, 1);
         let fixed = data::read_library(&d).unwrap();
         assert!(fixed.sites[0].check_history.is_empty());
         assert_eq!(fixed.sites[0].consecutive_failures, 0);
-        assert_eq!(fixed.sites[0].status, "ok");
+        assert_eq!(fixed.sites[0].status, "dead");
+        assert_eq!(fixed.sites[0].activity.failures, 0);
+        let evidence = fixed.sites[0].activity.check_evidence.as_ref().unwrap();
+        assert_eq!(evidence.reachable, Some(false));
+        assert!(evidence.first_failure_at.is_none() && evidence.last_failure_at.is_none());
         let _ = fs::remove_dir_all(&d);
     }
 }

@@ -236,6 +236,7 @@ fn apply_action(data: &mut data::AppData, action: ActionRequest) -> Result<(), S
                     site.check_history.clear();
                     site.check_ignored = false;
                     site.activity.check_reason = None;
+                    site.activity.check_evidence = None;
                     site.activity.response_ms = None;
                 }
             }

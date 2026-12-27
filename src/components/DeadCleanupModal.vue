@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref, watch } from 'vue'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { AlertTriangle, RefreshCw, Trash2 } from 'lucide-vue-next'
 import { NButton, NCheckbox, NModal, NText, useDialog } from 'naive-ui'
 import { useAppStore } from '../store/app'
@@ -12,6 +12,10 @@ const dialog = useDialog()
 const emit = defineEmits(['close'])
 
 const selected = ref<string[]>([])
+const preparing = ref(false)
+const checking = computed(() => store.checking || store.checkingConnection)
+let closed = false
+onBeforeUnmount(() => { closed = true })
 const deadSites = computed(() => store.data.sites.filter(s => s.status === 'dead'))
 const recentCutoff = Date.now() - 30 * 86400_000
 
@@ -19,7 +23,10 @@ function exclusionReason(s: Site): string {
   if (s.checkIgnored) return '已忽略'
   if (s.starred) return '星标'
   if (s.lastVisit && Date.parse(s.lastVisit) >= recentCutoff) return '近 30 天访问'
-  if (!s.lastCheck || !s.checkHistory?.length) return '需要复检'
+  const evidence = s.checkEvidence
+  const span = Date.parse(evidence?.lastFailureAt ?? '') - Date.parse(evidence?.firstFailureAt ?? '')
+  if (!s.lastCheck || s.checkHistory?.[0]?.status !== 'dead' || evidence?.reachable !== false ||
+    (s.consecutiveFailures ?? 0) < 3 || !(span >= 86400_000)) return '需要复检'
   return ''
 }
 const excluded = computed(() => new Map(deadSites.value.map(s => [s.id, exclusionReason(s)])))
@@ -49,9 +56,24 @@ async function recheck() {
 }
 async function askTrash() {
   const ids = [...selected.value]
-  if (!ids.length) return
+  if (!ids.length || checking.value || preparing.value) return
+  const library = store.data
+  const generation = store.checkGeneration
+  const snapshot = () => JSON.stringify(deadSites.value.filter(s => ids.includes(s.id)))
+  const before = snapshot()
+  function valid() {
+    if (closed) return false
+    if (store.data === library && generation === store.checkGeneration && !checking.value &&
+        ids.length === selected.value.length && ids.every(id => selected.value.includes(id) &&
+          deadSites.value.some(s => s.id === id)) && before === snapshot()) return true
+    store.flash('检测状态或清理名单已变化，请重新核对', 5000, 'warning')
+    return false
+  }
+  preparing.value = true
   try { await api.createBackup() }
   catch (e) { store.flash('备份失败，已取消清理：' + e); return }
+  finally { preparing.value = false }
+  if (!valid()) return
   const starred = store.data.sites.filter(s => ids.includes(s.id) && s.starred).length
   dialog.warning({
     ...CANCEL_FOCUS_DIALOG,
@@ -60,6 +82,7 @@ async function askTrash() {
     positiveText: '移入回收站',
     negativeText: '取消',
     onPositiveClick: () => {
+      if (!valid()) return
       store.deleteSites(ids)
       selected.value = []
       if (!store.deadCount) emit('close')
@@ -114,7 +137,7 @@ async function askTrash() {
     <template #footer>
       <div class="actions modal-footer">
         <n-button @click="emit('close')">关闭</n-button>
-        <n-button type="error" :disabled="!selected.length" data-testid="dead-trash" @click="askTrash"><Trash2 :size="14" /> 移入回收站</n-button>
+        <n-button type="error" :disabled="!selected.length || checking || preparing" data-testid="dead-trash" @click="askTrash"><Trash2 :size="14" /> 移入回收站</n-button>
       </div>
     </template>
   </n-modal>

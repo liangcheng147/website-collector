@@ -177,7 +177,7 @@ function onAction(key: string, s: Site) {
         {{ store.checking ? '检测中…' : '检测全部' }}
       </n-button>
       <n-button size="small" data-testid="health-recheck" :disabled="store.checking || !rows.length" @click="recheckRows">复检当前筛选</n-button>
-      <n-button size="small" type="error" data-testid="health-cleanup" :disabled="!deadCount" @click="emit('dead-cleanup')">失效清理…</n-button>
+      <n-button size="small" type="error" data-testid="health-cleanup" :disabled="!deadCount || store.checking || store.checkingConnection" @click="emit('dead-cleanup')">失效清理…</n-button>
       <span class="manage-summary">{{ abnormalCount }} 个异常 · {{ deadCount }} 个失效</span>
       <span v-if="store.checking" class="manage-summary" data-testid="health-progress">
         检测中 {{ store.progress.done }} / {{ store.progress.total }}
