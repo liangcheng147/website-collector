@@ -84,21 +84,25 @@ mod windows {
         time::{Duration, Instant},
     };
     use tauri::{webview::NewWindowResponse, WebviewUrl, WebviewWindowBuilder};
-    use tokio::sync::{mpsc, oneshot};
+    use tokio::sync::{oneshot, watch};
     use url::Url;
     use webview2_com::{
         BasicAuthenticationRequestedEventHandler, Microsoft::Web::WebView2::Win32::*,
-        NavigationCompletedEventHandler, PermissionRequestedEventHandler,
+        NavigationCompletedEventHandler, NavigationStartingEventHandler,
+        PermissionRequestedEventHandler,
     };
     use windows_core::Interface;
 
     static SEQ: AtomicU64 = AtomicU64::new(0);
     static SLOT: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
-    fn configure(
-        core: ICoreWebView2,
-        tx: mpsc::UnboundedSender<(i32, COREWEBVIEW2_WEB_ERROR_STATUS)>,
-    ) -> windows_core::Result<()> {
+    #[derive(Clone, Copy, Default)]
+    struct Navigation {
+        id: u64,
+        completed: Option<(i32, COREWEBVIEW2_WEB_ERROR_STATUS)>,
+    }
+
+    fn configure(core: ICoreWebView2, tx: watch::Sender<Navigation>) -> windows_core::Result<()> {
         // All COM objects stay on the WebView's UI thread, only status values cross threads.
         unsafe {
             let settings = core.Settings()?;
@@ -124,6 +128,23 @@ mod windows {
                     })),
                     &mut token,
                 )?;
+            // Keep only the latest top-level navigation. A cancelled previous
+            // navigation may complete after a JS redirect has already started.
+            let started = tx.clone();
+            core.add_NavigationStarting(
+                &NavigationStartingEventHandler::create(Box::new(move |_, args| {
+                    if let Some(args) = args {
+                        let mut id = 0;
+                        args.NavigationId(&mut id)?;
+                        started.send_replace(Navigation {
+                            id,
+                            completed: None,
+                        });
+                    }
+                    Ok(())
+                })),
+                &mut token,
+            )?;
             core.add_NavigationCompleted(
                 &NavigationCompletedEventHandler::create(Box::new(move |_, args| {
                     if let Some(args) = args {
@@ -132,7 +153,15 @@ mod windows {
                         args.WebErrorStatus(&mut error)?;
                         args.cast::<ICoreWebView2NavigationCompletedEventArgs2>()?
                             .HttpStatusCode(&mut code)?;
-                        let _ = tx.send((code, error));
+                        let mut id = 0;
+                        args.NavigationId(&mut id)?;
+                        tx.send_if_modified(|state| {
+                            if state.id != id {
+                                return false;
+                            }
+                            state.completed = Some((code, error));
+                            true
+                        });
                     }
                     Ok(())
                 })),
@@ -165,7 +194,7 @@ mod windows {
         .build()
         .ok()?;
         let result = tokio::time::timeout(Duration::from_secs(15), async {
-            let (tx, mut rx) = mpsc::unbounded_channel();
+            let (tx, mut rx) = watch::channel(Navigation::default());
             let (ready, init) = oneshot::channel();
             win.with_webview(move |web| {
                 // SAFETY: Tauri supplies a live controller on its owning thread.
@@ -178,42 +207,68 @@ mod windows {
                 return None;
             }
             win.navigate(url.clone()).ok()?;
-            let (code, error) = loop {
-                let (code, error) = rx.recv().await?;
-                if code != 0 || error != COREWEBVIEW2_WEB_ERROR_STATUS_UNKNOWN {
-                    break (code, error);
-                }
-            };
-            if code == 0 {
-                let reason = match error {
-                    COREWEBVIEW2_WEB_ERROR_STATUS_HOST_NAME_NOT_RESOLVED => "浏览器无法解析域名",
-                    COREWEBVIEW2_WEB_ERROR_STATUS_CANNOT_CONNECT => "浏览器无法连接",
-                    COREWEBVIEW2_WEB_ERROR_STATUS_TIMEOUT => "浏览器连接超时",
-                    _ => return None,
+            loop {
+                rx.changed().await.ok()?;
+                let Some((code, error)) = rx.borrow_and_update().completed else {
+                    continue;
                 };
-                return Some(PageCheck::new(url.as_str(), "dead", "connect", reason));
+                if code == 0 {
+                    let reason = match error {
+                        COREWEBVIEW2_WEB_ERROR_STATUS_HOST_NAME_NOT_RESOLVED => {
+                            "浏览器无法解析域名"
+                        }
+                        COREWEBVIEW2_WEB_ERROR_STATUS_CANNOT_CONNECT => "浏览器无法连接",
+                        COREWEBVIEW2_WEB_ERROR_STATUS_TIMEOUT => "浏览器连接超时",
+                        COREWEBVIEW2_WEB_ERROR_STATUS_UNKNOWN
+                        | COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED => continue,
+                        _ => return None,
+                    };
+                    return Some(PageCheck::new(url.as_str(), "dead", "connect", reason));
+                }
+                let mut last = None;
+                let mut since = Instant::now();
+                tokio::time::sleep(Duration::from_secs(1)).await;
+                while !rx.has_changed().ok()? {
+                    let end = win.url().ok()?;
+                    target(end.as_str())?;
+                    let (send, mut recv) = tokio::sync::mpsc::channel(1);
+                    win.eval_with_callback(
+                        "document.documentElement.outerHTML.slice(0, 65536)",
+                        move |value| {
+                            let _ = send.try_send(serde_json::from_str::<String>(&value).ok());
+                        },
+                    )
+                    .ok()?;
+                    let body = recv.recv().await?;
+                    if rx.has_changed().ok()? {
+                        break;
+                    }
+                    if let Some(body) = body {
+                        let mut result = response(&end, code as u16, &body, false);
+                        result.redirected = &end != url;
+                        let signature = (end.clone(), result.kind);
+                        if last.as_ref() != Some(&signature) {
+                            last = Some(signature);
+                            since = Instant::now();
+                        } else if since.elapsed() >= Duration::from_millis(1500)
+                            && end == win.url().ok()?
+                        {
+                            return Some(result);
+                        }
+                    }
+                    tokio::time::sleep(Duration::from_millis(500)).await;
+                }
             }
-            let end = win.url().ok()?;
-            target(end.as_str())?;
-            let (send, mut recv) = mpsc::unbounded_channel();
-            win.eval_with_callback(
-                "document.documentElement.outerHTML.slice(0, 65536)",
-                move |value| {
-                    let _ = send.send(serde_json::from_str::<String>(&value).unwrap_or_default());
-                },
-            )
-            .ok()?;
-            let body = recv.recv().await?;
-            if end != win.url().ok()? {
-                return None;
-            }
-            let mut result = response(&end, code as u16, &body, false);
-            result.redirected = &end != url;
-            Some(result)
         })
         .await
-        .ok()
-        .flatten();
+        .unwrap_or_else(|_| {
+            Some(PageCheck::new(
+                url.as_str(),
+                "restricted",
+                "loading",
+                "页面加载未完成",
+            ))
+        });
         let _ = win.destroy();
         result.map(|mut r| {
             r.response_ms = start.elapsed().as_millis() as u64;
