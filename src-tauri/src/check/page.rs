@@ -126,7 +126,7 @@ fn features(
     code: u16,
 ) -> Option<(&'static str, &'static str, &'static str)> {
     let doc = Html::parse_document(body);
-    if code >= 400 && body.len() <= 16 * 1024 && browser_challenge(&doc) {
+    if body.len() <= 16 * 1024 && body.contains("document.cookie") && browser_challenge(&doc) {
         return Some(("ok", "challenge", "需要浏览器验证"));
     }
     let first = |selector: &str| {
@@ -150,6 +150,10 @@ fn features(
             "just a moment",
             "checking your browser",
             "verify you are human",
+            "verify you're human",
+            "security check",
+            "验证您是真人",
+            "浏览器验证",
             "人机验证",
             "安全验证",
         ],
@@ -170,7 +174,8 @@ fn features(
             .select(&Selector::parse("input[type=password i]").unwrap())
             .next()
             .is_some()
-            || (login && login_path))
+            || (login
+                && (login_path || contains(&html, &["扫码登录", "验证码登录", "sign in with"]))))
     {
         return Some(("ok", "login", "需要登录"));
     }
@@ -212,6 +217,27 @@ fn features(
     {
         return Some(("error", "soft404", "疑似页面不存在"));
     }
+    let outages = [
+        "bad gateway",
+        "service unavailable",
+        "gateway timeout",
+        "internal server error",
+        "服务暂不可用",
+        "服务器内部错误",
+    ];
+    if contains(&main, &outages)
+        && (contains(&main, &["500", "502", "503", "504"])
+            || (contains(&title, &outages) && contains(&heading, &outages)))
+    {
+        return Some(("error", "server", "页面显示服务器错误"));
+    }
+    if contains(
+        &main,
+        &["access denied", "forbidden", "拒绝访问", "访问被拒绝"],
+    ) && (main.contains("403") || title == heading)
+    {
+        return Some(("restricted", "denied", "服务器拒绝请求"));
+    }
     if (200..300).contains(&code) && shell(&doc) {
         return Some(("restricted", "shell", "等待页面渲染"));
     }
@@ -223,6 +249,7 @@ pub fn response(url: &Url, code: u16, html: &str, challenge: bool) -> PageCheck 
         401 => ("ok", "login", "需要身份认证"),
         407 => ("restricted", "proxy", "代理需要认证"),
         429 => ("restricted", "rate", "请求过于频繁"),
+        404 if challenge => ("restricted", "denied", "验证响应与状态码冲突"),
         404 | 410 => ("error", "missing", ""),
         _ if challenge => ("ok", "challenge", "需要人机验证"),
         _ => {
@@ -388,6 +415,18 @@ mod tests {
                 "challenge",
             ),
             (200, "<title>登录</title><input type=password>", "login"),
+            (200, "<title>登录</title>扫码登录", "login"),
+            (
+                200,
+                "<title>502 Bad Gateway</title><h1>Bad Gateway</h1>",
+                "server",
+            ),
+            (
+                200,
+                "<title>403 Forbidden</title><h1>Access denied</h1>",
+                "denied",
+            ),
+            (200, "<title>帮助文档</title><p>502 Bad Gateway</p>", "page"),
             (200, "<title>会员专享</title>立即开通", "membership"),
             (200, "<title>404</title><h1>页面不存在</h1>", "soft404"),
             (
@@ -436,6 +475,7 @@ mod tests {
             assert_eq!(response(&url, code, body, false).kind, kind);
         }
         assert_eq!(response(&url, 403, "", true).kind, "challenge");
+        assert_eq!(response(&url, 404, "", true).kind, "denied");
         assert!(target("https://user:pass@example.org").is_none());
         assert!(target("file:///test").is_none());
     }
