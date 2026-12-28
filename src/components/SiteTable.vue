@@ -58,22 +58,16 @@ function onTableDragOver(event: DragEvent) {
 const columns = TABLE_COLUMNS
 const { layout, table, rowHeight, available, narrow, start, end, resize, reset } = useTableLayout()
 const comfortable = computed(() => rowHeight.value >= 56)
-// Width adaptation is transient. Don't persist hidden columns or touch user widths.
-const visible = computed(() => columns.filter(({ key }) => {
-  if (layout.hidden.includes(key)) return false
-  if (key === 'url') return !comfortable.value
-  if (key === 'note' || key === 'lastCheck') return available.value >= 1000
-  if (key === 'tags') return available.value >= 520
-  if (key === 'category') return available.value >= 400
-  return true
-}))
+// 仅舒适行高将网址并入名称。其余勾选列始终保留，由主列表横向滚动。
+const visible = computed(() => columns.filter(({ key }) =>
+  !layout.hidden.includes(key) && !(key === 'url' && comfortable.value)))
 const shown = computed(() => new Set(visible.value.map(c => c.key)))
 function widthFor(c: typeof columns[number]) {
   if (layout.widths[c.key]) return layout.widths[c.key]
   if (available.value < 660) {
     if (c.key === 'category') return 80
     if (c.key === 'tags') return 110
-    if (c.key === 'name') return Math.min(172, Math.max(88, available.value - 412))
+    if (c.key === 'name') return 172
   }
   if (c.key === 'name' && available.value >= 800 && available.value < 830) return 180
   return c.width
