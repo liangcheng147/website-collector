@@ -130,8 +130,8 @@ export async function runHealthQueue(targets: Target[], control: Controls) {
         await verification
         control.pending(-group.length)
       }
-      if (isConnectionFailure(page) && (control.stopped() ||
-        (browser && isConnectionFailure(browser) && !(await connected())))) return
+      if (needsReview(page) && control.stopped()) return
+      if (isConnectionFailure(page) && browser && isConnectionFailure(browser) && !(await connected())) return
       await control.finish(group, { page, home, browser })
     }
   }

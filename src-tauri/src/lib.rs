@@ -107,6 +107,7 @@ pub fn run() {
             commands::fetch_favicon_cmd,
             commands::read_favicon_cmd,
             commands::verify_site_webview_cmd,
+            commands::cancel_site_verification_cmd,
             commands::export_md_to_file,
             commands::export_json_to_file,
             commands::import_md_from_file,

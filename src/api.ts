@@ -26,7 +26,17 @@ export const checkSite = (url: string) => invoke<CheckResult>('check_site_cmd', 
 export const checkSiteOnce = (url: string) => invoke<CheckResult>('check_site_once_cmd', { url })
 export const checkSites = (urls: string[], retryCount: number, concurrency: number) =>
   invoke<SiteCheckResult[]>('check_sites_cmd', { urls, retryCount, concurrency })
-export const verifySiteWebview = (url: string) => invoke<CheckResult>('verify_site_webview_cmd', { url })
+let nextReview = Date.now()
+let activeReview: number | undefined
+export async function verifySiteWebview(url: string) {
+  const id = ++nextReview
+  activeReview = id
+  try { return await invoke<CheckResult>('verify_site_webview_cmd', { url, id }) }
+  finally { if (activeReview === id) activeReview = undefined }
+}
+export async function cancelSiteVerification() {
+  if (activeReview !== undefined) await invoke<void>('cancel_site_verification_cmd', { id: activeReview })
+}
 export const checkConnectivity = () => invoke<boolean>('check_connectivity_cmd')
 export const fetchSiteTitle = (url: string) => invoke<string>('fetch_site_title_cmd', { url })
 export const fetchFavicon = (url: string) => invoke<{ faviconPath: string } | null>('fetch_favicon_cmd', { url })

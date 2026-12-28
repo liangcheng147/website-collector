@@ -510,6 +510,7 @@ export const useAppStore = defineStore('app', {
       // 数据快照整体换掉后，在检结果无处落地：自增代次让在途 worker 停止，
       // 立即复位 UI 状态；恢复期间用户可正常发起新检测（新代次不受影响）。
       if (this.checking) {
+        this.cancelCheck()
         this.checkGeneration++
         this.pendingVerifications = 0
         this.checking = false

@@ -11,6 +11,7 @@ vi.mock('../api', () => ({
   checkConnectivity: vi.fn().mockResolvedValue(true),
   checkSiteOnce: vi.fn(),
   verifySiteWebview: vi.fn(),
+  cancelSiteVerification: vi.fn().mockResolvedValue(undefined),
 }))
 
 function site(partial: Partial<Site> & Pick<Site, 'id' | 'name' | 'url'>): Site {
@@ -118,6 +119,21 @@ describe('阶段 05 链接健康检测', () => {
     expect(api.checkSiteOnce).toHaveBeenCalledTimes(3)
     expect(s.data.sites[2]).toMatchObject({ status: 'ok', lastCheck: null })
     expect(s.data.sites[3]).toMatchObject({ status: 'ok', lastCheck: null })
+  })
+
+  it('取消时终止当前浏览器复核，丢弃迟到结果及等待中的复核', async () => {
+    const s = useAppStore()
+    s.data.sites = ['a', 'b'].map(id => site({ id, name: id, status: 'ok', url: 'https://' + id + '.test' }))
+    vi.mocked(api.checkSiteOnce).mockImplementation(async usedUrl => ({ status: 'error', kind: 'server', httpStatus: 500, usedUrl }))
+    vi.mocked(api.verifySiteWebview).mockImplementation(async usedUrl => {
+      s.cancelCheck()
+      return { status: 'error', kind: 'server', httpStatus: 500, usedUrl }
+    })
+    await s.checkAll()
+    expect(api.cancelSiteVerification).toHaveBeenCalledTimes(1)
+    expect(api.verifySiteWebview).toHaveBeenCalledTimes(1)
+    expect(s.pendingVerifications).toBe(0)
+    expect(s.data.sites.every(t => t.status === 'ok' && !t.lastCheck)).toBe(true)
   })
 
   it('检测期间断网时不写入失败记录', async () => {

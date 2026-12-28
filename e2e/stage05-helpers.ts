@@ -74,6 +74,7 @@ export async function mockStage05(page: Page) {
             if (url.includes('restricted.dev')) return { status: 'dead', usedUrl: url, reason: 'HTTP 403 Forbidden', responseMs: 80 }
             return { status: 'ok', httpStatus: 200, usedUrl: url, responseMs: 50 }
           }
+          case 'cancel_site_verification_cmd': return
           case 'verify_site_webview_cmd': {
             const url = String(args.url)
             if (url.includes('dead.dev') || url.includes('dead2.dev') || url.includes('suspect-recent.dev') || url.includes('suspect-old.dev')) return { status: 'dead', usedUrl: url, reason: 'timeout', responseMs: 100 }

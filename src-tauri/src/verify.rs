@@ -1,5 +1,12 @@
 use crate::check::page::{target, PageCheck};
 
+static CANCELLED: std::sync::LazyLock<tokio::sync::watch::Sender<u64>> =
+    std::sync::LazyLock::new(|| tokio::sync::watch::channel(0).0);
+
+pub fn cancel(id: u64) {
+    CANCELLED.send_replace(id);
+}
+
 #[cfg(any(windows, test))]
 mod render;
 
@@ -42,7 +49,7 @@ fn local_webview_review() {
         .setup(move |app| {
             let handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
-                let result = verify_site(&handle, &url).await;
+                let result = verify_site(&handle, &url, 1).await;
                 let _ = tx.send(result);
                 handle.exit(0);
             });
@@ -66,15 +73,15 @@ fn local_webview_review() {
 }
 
 /// WebView2 observes the top-level response. A failed probe is not itself a failed site.
-pub async fn verify_site(app: &tauri::AppHandle, raw: &str) -> PageCheck {
+pub async fn verify_site(app: &tauri::AppHandle, raw: &str, id: u64) -> PageCheck {
     let Some(url) = target(raw) else {
         return PageCheck::new(raw, "restricted", "invalid", "网址格式不支持");
     };
     #[cfg(windows)]
-    if let Some(observation) = windows::verify(app, &url).await {
+    if let Some(observation) = windows::verify(app, &url, id).await {
         return observation;
     }
-    let _ = (app, url);
+    let _ = (app, url, id);
     PageCheck::new(raw, "restricted", "unverified", "浏览器复核未完成")
 }
 
@@ -174,8 +181,12 @@ mod windows {
         Ok(())
     }
 
-    pub async fn verify(app: &tauri::AppHandle, url: &Url) -> Option<PageCheck> {
+    pub async fn verify(app: &tauri::AppHandle, url: &Url, id: u64) -> Option<PageCheck> {
         let _guard = SLOT.lock().await;
+        let mut cancelled = CANCELLED.subscribe();
+        if *cancelled.borrow() == id {
+            return None;
+        }
         let label = format!("verify_{}", SEQ.fetch_add(1, Ordering::Relaxed));
         let start = Instant::now();
         let win = WebviewWindowBuilder::new(
@@ -197,7 +208,7 @@ mod windows {
         .build()
         .ok()?;
         let mut pending = None;
-        let result = tokio::time::timeout(Duration::from_secs(15), async {
+        let review = async {
             let (tx, mut rx) = watch::channel(Navigation::default());
             let (ready, init) = oneshot::channel();
             win.with_webview(move |web| {
@@ -270,8 +281,11 @@ mod windows {
                     tokio::time::sleep(Duration::from_millis(500)).await;
                 }
             }
-        })
-        .await
+        };
+        let result = tokio::select! {
+            _ = cancelled.wait_for(|value| *value == id) => Ok(None),
+            observed = tokio::time::timeout(Duration::from_secs(15), review) => observed,
+        }
         .unwrap_or_else(|_| {
             pending.or_else(|| {
                 Some(PageCheck::new(

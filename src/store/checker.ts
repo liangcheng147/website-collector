@@ -57,6 +57,7 @@ export const checkerActions = actionsFor({
   cancelCheck() {
     this.cancelRequested = true
     this.paused = false
+    if (this.pendingVerifications) void api.cancelSiteVerification().catch(() => {})
   },
   pauseCheck() { if (this.checking) this.paused = true },
   resumeCheck() { this.paused = false },
@@ -147,7 +148,11 @@ export const checkerActions = actionsFor({
         active,
         stopped: () => !current() || this.pendingRefresh || this.cancelRequested || this.connectivityError,
         paused: () => this.paused,
-        offline: () => { if (current()) this.connectivityError = true },
+        offline: () => {
+          if (!current()) return
+          this.connectivityError = true
+          if (this.pendingVerifications) void api.cancelSiteVerification().catch(() => {})
+        },
         pending: delta => { if (current()) this.pendingVerifications += delta },
         finish: async (group, results) => {
           if (!current() || this.connectivityError) return
