@@ -1,5 +1,8 @@
 use crate::check::page::{target, PageCheck};
 
+#[cfg(any(windows, test))]
+mod render;
+
 #[cfg(all(test, windows, feature = "webview-smoke"))]
 #[test]
 #[ignore = "requires a Windows desktop and WebView2"]
@@ -77,8 +80,8 @@ pub async fn verify_site(app: &tauri::AppHandle, raw: &str) -> PageCheck {
 
 #[cfg(windows)]
 mod windows {
+    use super::render::Sample;
     use super::*;
-    use crate::check::page::response;
     use std::{
         sync::atomic::{AtomicU64, Ordering},
         time::{Duration, Instant},
@@ -193,6 +196,7 @@ mod windows {
         })
         .build()
         .ok()?;
+        let mut pending = None;
         let result = tokio::time::timeout(Duration::from_secs(15), async {
             let (tx, mut rx) = watch::channel(Navigation::default());
             let (ready, init) = oneshot::channel();
@@ -209,6 +213,7 @@ mod windows {
             win.navigate(url.clone()).ok()?;
             loop {
                 rx.changed().await.ok()?;
+                pending = None;
                 let Some((code, error)) = rx.borrow_and_update().completed else {
                     continue;
                 };
@@ -232,29 +237,35 @@ mod windows {
                     let end = win.url().ok()?;
                     target(end.as_str())?;
                     let (send, mut recv) = tokio::sync::mpsc::channel(1);
-                    win.eval_with_callback(
-                        "document.documentElement.outerHTML.slice(0, 65536)",
-                        move |value| {
-                            let _ = send.try_send(serde_json::from_str::<String>(&value).ok());
-                        },
-                    )
+                    win.eval_with_callback(include_str!("verify/sample.js"), move |value| {
+                        let _ = send.try_send(serde_json::from_str::<Sample>(&value).ok());
+                    })
                     .ok()?;
                     let body = recv.recv().await?;
                     if rx.has_changed().ok()? {
                         break;
                     }
-                    if let Some(body) = body {
-                        let mut result = response(&end, code as u16, &body, false);
+                    if let Some(sample) = body {
+                        let mut result = sample.classify(&end, code as u16);
                         result.redirected = &end != url;
-                        let signature = (end.clone(), result.kind);
+                        let signature = (end.clone(), result.kind, sample.signature());
                         if last.as_ref() != Some(&signature) {
                             last = Some(signature);
                             since = Instant::now();
+                        }
+                        if matches!(result.kind, "empty" | "loading") {
+                            pending = Some(result);
                         } else if since.elapsed() >= Duration::from_millis(1500)
                             && end == win.url().ok()?
+                            && !rx.has_changed().ok()?
                         {
                             return Some(result);
+                        } else {
+                            pending = None;
                         }
+                    } else {
+                        last = None;
+                        pending = None;
                     }
                     tokio::time::sleep(Duration::from_millis(500)).await;
                 }
@@ -262,12 +273,14 @@ mod windows {
         })
         .await
         .unwrap_or_else(|_| {
-            Some(PageCheck::new(
-                url.as_str(),
-                "restricted",
-                "loading",
-                "页面加载未完成",
-            ))
+            pending.or_else(|| {
+                Some(PageCheck::new(
+                    url.as_str(),
+                    "restricted",
+                    "loading",
+                    "页面加载未完成",
+                ))
+            })
         });
         let _ = win.destroy();
         result.map(|mut r| {
