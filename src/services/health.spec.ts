@@ -9,6 +9,25 @@ const ok: CheckResult = { usedUrl: url, status: 'ok', kind: 'page', httpStatus: 
 const missing: CheckResult = { usedUrl: url, status: 'error', kind: 'missing', httpStatus: 404 }
 
 describe('存活判定边界', () => {
+  it('空壳等待浏览器确认并保留动态渲染证据', () => {
+    const page: CheckResult = { ...ok, status: 'restricted', kind: 'shell' }
+    expect(needsReview(page)).toBe(true)
+    const browser = { ...ok, kind: 'rendered', responseMs: 2700 }
+    expect(healthUpdate(site, { page, browser }, 0)).toMatchObject({
+      status: 'ok', checkEvidence: { browserKind: 'rendered', browserMs: 2700, pageStatus: 200 },
+    })
+    expect(healthUpdate(site, { page, browser: { ...page, kind: 'empty', reason: '未显示内容' } }, 0))
+      .toMatchObject({ status: 'restricted', checkReason: 'HTTP 200，未显示内容', consecutiveFailures: 0 })
+  })
+
+  it('跳到首页不等于原页正常，缺少首页复核时也不计失败', () => {
+    const home = { ...ok, usedUrl: 'https://example.test/', redirected: true }
+    for (const facts of [{ page: home }, { page: failure, browser: home }, { page: failure, browser: failure }]) {
+      expect(healthUpdate(site, facts, 0)).toMatchObject({ status: 'restricted', consecutiveFailures: 0 })
+    }
+    expect(healthUpdate(site, { page: { ...home, kind: 'login' } }, 0).status).toBe('ok')
+  })
+
   it('首页成功不能覆盖原链接 404', () => {
     expect(healthUpdate(site, { page: missing, home: ok }, 0)).toMatchObject({
       status: 'error', consecutiveFailures: 0, checkEvidence: { reachable: true },

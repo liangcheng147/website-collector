@@ -22,7 +22,7 @@ export function homepage(url: string) {
 }
 
 function preferBrowser(page: CheckResult) {
-  return isConnectionFailure(page) || page.kind === 'denied' || page.kind === 'server' || page.kind === 'shell'
+  return isConnectionFailure(page) || ['denied', 'server', 'shell', 'redirect', 'transport'].includes(page.kind ?? '')
 }
 
 export function needsReview(page: CheckResult) {
@@ -37,6 +37,14 @@ export interface Observations {
 
 const HALF_HOUR = 30 * 60_000
 const DAY = 24 * 60 * 60_000
+
+function fellBackToHome(original: string, result: CheckResult) {
+  if (!result.redirected || !homepage(original) || !['page', 'rendered'].includes(result.kind ?? '')) return false
+  try {
+    const end = new URL(result.usedUrl)
+    return end.pathname === '/' && !end.search && !end.hash
+  } catch { return false }
+}
 
 // No failure counter is trusted without the two timestamps from the current policy.
 // The latest observation and last counted failure are intentionally independent.
@@ -58,7 +66,11 @@ export function healthUpdate(site: Site, { page, home, browser }: Observations, 
   const failed = isConnectionFailure(page)
   // A generic browser 200 cannot disprove a soft 404 served with HTTP 200.
   const verifiedGate = page.kind === 'soft404' && ['login', 'challenge', 'membership'].includes(browser?.kind ?? '')
-  if (code === 401 || page.status === 'ok') {
+  const success = browser?.status === 'ok' && preferBrowser(page) ? browser : page
+  if (success.status === 'ok' && fellBackToHome(site.url, success)) {
+    evidence.reachable = true
+    reason = '已跳转到首页，原链接待确认'
+  } else if (code === 401 || page.status === 'ok') {
     status = 'ok'
     evidence.reachable = true
     reason = code === 401 ? '需要身份认证' : page.reason ?? ''
@@ -71,7 +83,7 @@ export function healthUpdate(site: Site, { page, home, browser }: Observations, 
     evidence.reachable = home?.status === 'ok' ? true : null
     reason = '浏览器复核：' + (browser.reason || '页面异常')
     if (evidence.reachable) reason += '，首页可访问'
-  } else if (page.kind === 'server') {
+  } else if (!failed && preferBrowser(page)) {
     reason = (code ? 'HTTP ' + code + '，' : '') + (browser?.status === 'restricted' && browser.reason
       ? browser.reason : '原链接待确认')
     if (home?.status === 'ok') evidence.reachable = true
@@ -84,7 +96,7 @@ export function healthUpdate(site: Site, { page, home, browser }: Observations, 
     reason = home?.status === 'ok' ? '首页可访问，原链接待确认' : '首页有响应，原链接待确认'
     evidence.reachable = home?.status === 'ok' ? true : null
   } else if (failed && browser && isConnectionFailure(browser) &&
-      (!home || isConnectionFailure(home))) {
+      (home ? isConnectionFailure(home) : !homepage(site.url))) {
     const first = Date.parse(site.checkEvidence?.firstFailureAt ?? '')
     const last = Date.parse(site.checkEvidence?.lastFailureAt ?? '')
     const previous = site.consecutiveFailures ?? 0
