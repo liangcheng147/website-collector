@@ -22,7 +22,7 @@ export function homepage(url: string) {
 }
 
 function preferBrowser(page: CheckResult) {
-  return isConnectionFailure(page) || page.kind === 'denied' || page.kind === 'server'
+  return isConnectionFailure(page) || page.kind === 'denied' || page.kind === 'server' || page.kind === 'shell'
 }
 
 export function needsReview(page: CheckResult) {

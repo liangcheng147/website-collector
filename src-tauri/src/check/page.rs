@@ -52,7 +52,51 @@ fn contains(text: &str, phrases: &[&str]) -> bool {
 }
 
 fn inspect_body(code: u16) -> bool {
-    matches!(code, 200..=299 | 403 | 503 | 521)
+    matches!(code, 200..=299 | 403 | 500..=599)
+}
+
+// An SPA shell is not proof that the application finished rendering.
+fn shell(doc: &Html) -> bool {
+    if doc
+        .select(&Selector::parse("img[src],video,audio,svg,canvas,iframe,input,button").unwrap())
+        .next()
+        .is_some()
+    {
+        return false;
+    }
+    let Some(body) = doc.select(&Selector::parse("body").unwrap()).next() else {
+        return true;
+    };
+    let mut words = String::new();
+    for node in body.descendants() {
+        let Some(text) = node.value().as_text() else {
+            continue;
+        };
+        if text.trim().is_empty()
+            || node
+                .ancestors()
+                .filter_map(scraper::ElementRef::wrap)
+                .any(|el| {
+                    matches!(
+                        el.value().name(),
+                        "script" | "style" | "noscript" | "template"
+                    ) || el.attr("hidden").is_some()
+                })
+        {
+            continue;
+        }
+        if text.len() > 100 {
+            return false;
+        }
+        words.push_str(text.trim());
+        if words.len() > 100 {
+            return false;
+        }
+    }
+    matches!(
+        words.to_ascii_lowercase().trim_end_matches(['.', '…', ' ']),
+        "" | "loading" | "please wait" | "加载中" | "正在加载" | "请稍候"
+    )
 }
 
 // Some verification gateways return only a script that sets a cookie and
@@ -82,7 +126,7 @@ fn features(
     code: u16,
 ) -> Option<(&'static str, &'static str, &'static str)> {
     let doc = Html::parse_document(body);
-    if matches!(code, 403 | 503 | 521) && body.len() <= 16 * 1024 && browser_challenge(&doc) {
+    if code >= 400 && body.len() <= 16 * 1024 && browser_challenge(&doc) {
         return Some(("ok", "challenge", "需要浏览器验证"));
     }
     let first = |selector: &str| {
@@ -167,6 +211,9 @@ fn features(
         || (title.starts_with("404") && heading.starts_with("404"))
     {
         return Some(("error", "soft404", "疑似页面不存在"));
+    }
+    if (200..300).contains(&code) && shell(&doc) {
+        return Some(("restricted", "shell", "等待页面渲染"));
     }
     None
 }
@@ -281,6 +328,11 @@ pub async fn check_page(raw: &str) -> PageCheck {
                 challenge,
             );
             observed.redirected = resp.url() != &url;
+            if observed.kind == "page" && is_html && bytes.is_empty() {
+                observed.status = "restricted";
+                observed.kind = "shell";
+                observed.reason = "尚未收到页面内容".into();
+            }
             if observed.redirected && observed.kind == "page" {
                 observed.reason = "已重定向".into();
             }
@@ -338,6 +390,18 @@ mod tests {
             (200, "<title>登录</title><input type=password>", "login"),
             (200, "<title>会员专享</title>立即开通", "membership"),
             (200, "<title>404</title><h1>页面不存在</h1>", "soft404"),
+            (
+                200,
+                "<title>App</title><script>load()</script><div id='app'></div>",
+                "shell",
+            ),
+            (
+                200,
+                "<body>加载中…<noscript>请启用 JS</noscript></body>",
+                "shell",
+            ),
+            (200, "<img src='x.jpg'>", "page"),
+            (200, "<p>Hi</p>", "page"),
             (200, "<title>Domain is for sale</title>Buy Now", "parked"),
             (
                 200,
