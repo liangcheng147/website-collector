@@ -145,6 +145,8 @@ pub struct Activity {
 #[serde(default, rename_all = "camelCase")]
 pub struct CheckEvidence {
     pub kind: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub challenge_provider: Option<String>,
     pub reachable: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub page_status: Option<u16>,

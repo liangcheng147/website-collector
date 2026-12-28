@@ -1,3 +1,4 @@
+use super::challenge::{self, Signals, Verdict};
 use super::{client, normalize_url};
 use scraper::{Html, Selector};
 use serde::Serialize;
@@ -17,6 +18,8 @@ pub struct PageCheck {
     pub used_url: String,
     pub response_ms: u64,
     pub redirected: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub challenge_provider: Option<&'static str>,
 }
 
 impl PageCheck {
@@ -29,6 +32,7 @@ impl PageCheck {
             used_url: url.into(),
             response_ms: 0,
             redirected: false,
+            challenge_provider: None,
         }
     }
 }
@@ -121,12 +125,12 @@ fn browser_challenge(doc: &Html) -> bool {
 }
 
 fn features(
+    doc: &Html,
     body: &str,
     url: &Url,
     code: u16,
 ) -> Option<(&'static str, &'static str, &'static str)> {
-    let doc = Html::parse_document(body);
-    if body.len() <= 16 * 1024 && body.contains("document.cookie") && browser_challenge(&doc) {
+    if body.len() <= 16 * 1024 && body.contains("document.cookie") && browser_challenge(doc) {
         return Some(("ok", "challenge", "需要浏览器验证"));
     }
     let first = |selector: &str| {
@@ -139,36 +143,23 @@ fn features(
     let heading = first("h1");
     let main = format!("{title} {heading}");
     let html = body.to_ascii_lowercase();
+    // A block page can still load a verification script in the background.
+    if contains(
+        &main,
+        &[
+            "you have been blocked",
+            "your access has been blocked",
+            "您的访问已被阻止",
+            "您的请求已被拦截",
+        ],
+    ) {
+        return Some(("restricted", "denied", "网站已拒绝本次访问"));
+    }
     let login = contains(&main, &["登录", "登入", "sign in", "log in", "login"]);
     let login_path = url
         .path()
         .split('/')
         .any(|p| matches!(p, "login" | "signin" | "sign-in" | "auth"));
-    if contains(
-        &main,
-        &[
-            "just a moment",
-            "checking your browser",
-            "verify you are human",
-            "verify you're human",
-            "security check",
-            "验证您是真人",
-            "浏览器验证",
-            "人机验证",
-            "安全验证",
-        ],
-    ) && contains(
-        &html,
-        &[
-            "challenge-platform",
-            "cf-chl-",
-            "captcha",
-            "turnstile",
-            "验证您是真人",
-        ],
-    ) {
-        return Some(("ok", "challenge", "需要人机验证"));
-    }
     if (login || login_path)
         && (doc
             .select(&Selector::parse("input[type=password i]").unwrap())
@@ -238,23 +229,61 @@ fn features(
     {
         return Some(("restricted", "denied", "服务器拒绝请求"));
     }
-    if (200..300).contains(&code) && shell(&doc) {
+    if (200..300).contains(&code) && shell(doc) {
         return Some(("restricted", "shell", "等待页面渲染"));
     }
     None
 }
 
 pub fn response(url: &Url, code: u16, html: &str, challenge: bool) -> PageCheck {
+    classify_response(url, code, html, challenge, None)
+}
+
+pub(crate) fn classify_response(
+    url: &Url,
+    code: u16,
+    html: &str,
+    challenge: bool,
+    rendered: Option<&Signals>,
+) -> PageCheck {
+    let mut provider = None;
     let (status, kind, reason) = match code {
         401 => ("ok", "login", "需要身份认证"),
         407 => ("restricted", "proxy", "代理需要认证"),
         429 => ("restricted", "rate", "请求过于频繁"),
         404 if challenge => ("restricted", "denied", "验证响应与状态码冲突"),
         404 | 410 => ("error", "missing", ""),
-        _ if challenge => ("ok", "challenge", "需要人机验证"),
+        _ if challenge => {
+            provider = Some("Cloudflare");
+            ("ok", "challenge", "需要人机验证")
+        }
         _ => {
             let hint = if !html.is_empty() && inspect_body(code) {
-                features(html, url, code)
+                let doc = Html::parse_document(html);
+                let base = features(&doc, html, url, code);
+                // Explicit content errors, login and membership take priority.
+                if base.is_none() || matches!(base, Some((_, "shell", _))) {
+                    let extracted;
+                    let signals = match rendered {
+                        Some(s) => s,
+                        None => {
+                            extracted = Signals::html(&doc);
+                            &extracted
+                        }
+                    };
+                    match challenge::classify(signals, code) {
+                        Verdict::Confirmed(name) => {
+                            provider = name;
+                            Some(("ok", "challenge", "需要人机验证"))
+                        }
+                        Verdict::Possible => {
+                            Some(("restricted", "challengePending", "疑似安全验证"))
+                        }
+                        Verdict::None => base,
+                    }
+                } else {
+                    base
+                }
             } else {
                 None
             };
@@ -268,6 +297,7 @@ pub fn response(url: &Url, code: u16, html: &str, challenge: bool) -> PageCheck 
         }
     };
     let mut result = PageCheck::new(url.as_str(), status, kind, reason);
+    result.challenge_provider = provider;
     result.http_status = Some(code);
     if reason.is_empty() {
         result.reason = format!("HTTP {code}");
@@ -398,6 +428,59 @@ mod tests {
         assert_eq!(result.http_status, Some(521));
         assert_eq!((result.status, result.kind), ("ok", "challenge"));
         assert_eq!(result.reason, "需要浏览器验证");
+    }
+
+    #[test]
+    fn verification_uses_page_context() {
+        let url = Url::parse("https://example.test/").unwrap();
+        for (code, html, expected) in [
+            (403, "<h1>skillsmp.com</h1><h2>正在进行安全验证</h2><p>本网站使用安全服务防护恶意自动程序。</p><div class='cf-turnstile'></div>", "challenge"),
+            (200, "<h3>請完成安全驗證</h3><button aria-label='請拖動滑塊完成拼圖' role='slider'></button>", "challenge"),
+            (503, "<p>VERIFY YOU’RE HUMAN</p><iframe src='https://newassets.hcaptcha.com/captcha/v1'></iframe>", "challenge"),
+            (200, "<h2>正在进行安全验证</h2>", "challengePending"),
+            (403, "<h1>安全验证</h1><p>安全验证</p>", "challengePending"),
+            (200, "<title>文章</title><article>这是一篇文章</article><form><h2>人机验证</h2><div class='g-recaptcha'></div><button>评论</button></form>", "page"),
+            (200, "<title>登录</title><form><input type=password><div class='cf-turnstile'></div></form>", "login"),
+            (200, "<title>如何设置人机验证</title><article>教程：如何嵌入验证码</article><script src='https://www.google.com/recaptcha/api.js'></script>", "page"),
+            (200, "<h1>新闻</h1><div hidden><h2>安全验证</h2><div id='captcha'></div></div>", "page"),
+            (503, "<h1>503 Service Unavailable</h1><h2>安全验证</h2><div class='cf-turnstile'></div>", "server"),
+            (403, "<title>Access denied</title><p>Forbidden</p>", "denied"),
+            (403, "<title>Attention Required! | Cloudflare</title><h1>Sorry, you have been blocked</h1><script src='/cdn-cgi/challenge-platform/orchestrate'></script><div class='captcha'></div>", "denied"),
+            (200, "<h2>安全验证</h2><p>本站防护恶意自动程序</p>", "challenge"),
+            (200, "<p>新闻内容</p><script src='https://www.google.com/recaptcha/api.js'></script>", "page"),
+            (200, "<h3>请完成验证</h3><button role='slider'>向右滑动</button>", "challenge"),
+            (403, "<h2><span>安全验证</span></h2><form><div class='g-recaptcha'></div></form>", "challenge"),
+            (200, "<form><textarea></textarea><span class='g-recaptcha'>Verify you are human</span></form>", "page"),
+            (200, "<article>文章</article><div aria-modal='true'><h2>安全验证</h2><div id='captcha'></div></div>", "challenge"),
+        ] {
+            assert_eq!(response(&url, code, html, false).kind, expected, "{html}");
+        }
+    }
+
+    #[test]
+    fn provider_is_only_reported_for_verified_gates() {
+        let url = Url::parse("https://example.test/").unwrap();
+        for (marker, provider) in [
+            ("cf-turnstile", "Cloudflare"),
+            ("g-recaptcha", "reCAPTCHA"),
+            ("h-captcha", "hCaptcha"),
+            ("TencentCaptcha", "腾讯防水墙"),
+            ("aliyun-captcha", "阿里云验证码"),
+            ("geetest_panel", "极验"),
+            ("yidun_slider", "网易易盾"),
+            ("jsl-captcha", "加速乐"),
+        ] {
+            let html = format!("<h2>安全验证</h2><div class='{marker}'></div>");
+            assert_eq!(
+                response(&url, 403, &html, false).challenge_provider,
+                Some(provider)
+            );
+            for code in [404, 407, 410, 429] {
+                let r = response(&url, code, &html, true);
+                assert_ne!(r.status, "ok");
+                assert_eq!(r.challenge_provider, None);
+            }
+        }
     }
 
     #[test]

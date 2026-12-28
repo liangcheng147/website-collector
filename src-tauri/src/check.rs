@@ -146,6 +146,7 @@ pub async fn check_site(url: &str) -> CheckResult {
     check_site_with_retries(url, 1).await
 }
 
+pub(crate) mod challenge;
 pub(crate) mod page;
 pub use page::{check_page, PageCheck};
 

@@ -22,7 +22,7 @@ export function homepage(url: string) {
 }
 
 function preferBrowser(page: CheckResult) {
-  return isConnectionFailure(page) || ['denied', 'server', 'shell', 'redirect', 'transport'].includes(page.kind ?? '')
+  return isConnectionFailure(page) || ['denied', 'server', 'shell', 'redirect', 'transport', 'challengePending'].includes(page.kind ?? '')
 }
 
 export function needsReview(page: CheckResult) {
@@ -83,6 +83,10 @@ export function healthUpdate(site: Site, { page, home, browser }: Observations, 
     evidence.reachable = home?.status === 'ok' ? true : null
     reason = '浏览器复核：' + (browser.reason || '页面异常')
     if (evidence.reachable) reason += '，首页可访问'
+  } else if (browser?.kind === 'challengePending' ||
+      (page.kind === 'challengePending' && ![407, 429].includes(browserCode ?? 0))) {
+    reason = '疑似安全验证，尚未确认'
+    if (home?.status === 'ok') evidence.reachable = true
   } else if (!failed && preferBrowser(page)) {
     reason = (code ? 'HTTP ' + code + '，' : '') + (browser?.status === 'restricted' && browser.reason
       ? browser.reason : '原链接待确认')
@@ -113,6 +117,10 @@ export function healthUpdate(site: Site, { page, home, browser }: Observations, 
     reason = dead ? '持续无法连接' : page.reason || '连接失败'
   } else if (failed) {
     reason = browser?.reason || home?.reason || '浏览器复核未完成'
+  }
+  const provider = browser?.challengeProvider ?? page.challengeProvider
+  if (status === 'ok' && provider && (browser?.kind === 'challenge' || page.kind === 'challenge')) {
+    evidence.challengeProvider = provider
   }
   const responseMs = page.responseMs ?? browser?.responseMs ?? null
   return {

@@ -9,6 +9,33 @@ const ok: CheckResult = { usedUrl: url, status: 'ok', kind: 'page', httpStatus: 
 const missing: CheckResult = { usedUrl: url, status: 'error', kind: 'missing', httpStatus: 404 }
 
 describe('存活判定边界', () => {
+  it('疑似验证先复核，明确验证记录服务商，证据不足不累计失效', () => {
+    const page: CheckResult = { ...ok, kind: 'challengePending', status: 'restricted', httpStatus: 403 }
+    expect(needsReview(page)).toBe(true)
+    expect(healthUpdate(site, { page }, 0)).toMatchObject({
+      status: 'restricted', checkReason: '疑似安全验证，尚未确认', consecutiveFailures: 0,
+    })
+    const browser: CheckResult = { ...page, status: 'ok', kind: 'challenge', reason: '需要人机验证', challengeProvider: 'Cloudflare' }
+    expect(healthUpdate(site, { page, browser }, 0)).toMatchObject({
+      status: 'ok', checkReason: '需要人机验证', checkEvidence: { reachable: true, challengeProvider: 'Cloudflare' },
+    })
+    expect(healthUpdate(site, { page: browser }, 0).checkEvidence.challengeProvider).toBe('Cloudflare')
+    expect(healthUpdate(site, { page, browser: ok }, 0).status).toBe('ok')
+    expect(healthUpdate(site, { page, browser: missing }, 0).status).toBe('error')
+    expect(healthUpdate(site, { page, browser: { ...page, kind: 'rate', httpStatus: 429, reason: '请求过于频繁' } }, 0)
+      .checkReason).toContain('请求过于频繁')
+  })
+
+  it('普通请求被拒绝，浏览器同为 403 但确认是人机验证时，以复核结果为准', () => {
+    const page: CheckResult = { ...ok, status: 'restricted', kind: 'denied', httpStatus: 403, reason: '网站已拒绝本次访问' }
+    const browser: CheckResult = { ...page, status: 'ok', kind: 'challenge', reason: '需要人机验证', challengeProvider: 'Cloudflare' }
+    expect(needsReview(page)).toBe(true)
+    expect(healthUpdate(site, { page, browser }, 0)).toMatchObject({
+      status: 'ok', checkReason: '需要人机验证', consecutiveFailures: 0,
+      checkEvidence: { reachable: true, pageStatus: 403, browserStatus: 403, challengeProvider: 'Cloudflare' },
+    })
+  })
+
   it('空壳等待浏览器确认并保留动态渲染证据', () => {
     const page: CheckResult = { ...ok, status: 'restricted', kind: 'shell' }
     expect(needsReview(page)).toBe(true)

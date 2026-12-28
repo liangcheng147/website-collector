@@ -40,6 +40,8 @@ fn local_webview_review() {
                     Some("/app") => ("200 OK", "<body>Loading...<script>setTimeout(()=>document.body.innerText='Article ready',1800)</script>"),
                     Some("/error") => ("502 Bad Gateway", "<title>Bad Gateway</title><h1>502 Bad Gateway</h1>"),
                     Some("/empty") => ("200 OK", "<body></body>"),
+                    Some("/gate") => ("403 Forbidden", "<meta charset=utf-8><h1>skillsmp.com</h1><h2>正在进行安全验证</h2><script>setTimeout(()=>document.body.innerHTML='<div class=cf-turnstile>正在验证...</div>',1900)</script>"),
+                    Some("/comment") => ("200 OK", "<article>Article content</article><form>Comment<div class=g-recaptcha>Verify you are human</div></form>"),
                     _ => ("404 Not Found", "Not found"),
                 };
                 let _ = write!(stream, "HTTP/1.1 {status}\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", body.len(), body);
@@ -65,6 +67,8 @@ fn local_webview_review() {
                     (3, "error"),
                     (4, "empty"),
                     (5, "empty"),
+                    (6, "gate"),
+                    (7, "comment"),
                 ] {
                     if id == 4 {
                         tokio::spawn(async {
@@ -106,6 +110,9 @@ fn local_webview_review() {
     assert_eq!(results[2].kind, "server");
     assert_eq!(results[3].kind, "unverified");
     assert_eq!(results[4].kind, "empty", "{results:?}");
+    assert_eq!(results[5].kind, "challenge", "{results:?}");
+    assert_eq!(results[5].challenge_provider, Some("Cloudflare"));
+    assert_eq!(results[6].kind, "rendered");
 }
 
 /// WebView2 observes the top-level response. A failed probe is not itself a failed site.
@@ -278,6 +285,7 @@ mod windows {
                     return Some(PageCheck::new(url.as_str(), "dead", "connect", reason));
                 }
                 let mut last = None;
+                let mut waiting_for_widget = false;
                 let mut since = Instant::now();
                 tokio::time::sleep(Duration::from_secs(1)).await;
                 while !rx.has_changed().ok()? {
@@ -293,7 +301,7 @@ mod windows {
                         break;
                     }
                     if let Some(sample) = body {
-                        let mut result = sample.classify(&end, code as u16);
+                        let mut result = sample.observe(&end, code as u16, &mut waiting_for_widget);
                         result.redirected = &end != url;
                         let signature = (end.clone(), result.kind, sample.signature());
                         if last.as_ref() != Some(&signature) {
@@ -302,7 +310,12 @@ mod windows {
                         }
                         if matches!(result.kind, "empty" | "loading") {
                             pending = Some(result);
-                        } else if since.elapsed() >= Duration::from_millis(1500)
+                        } else if since.elapsed()
+                            >= Duration::from_millis(if result.kind == "challengePending" {
+                                3500
+                            } else {
+                                1500
+                            })
                             && end == win.url().ok()?
                             && !rx.has_changed().ok()?
                         {

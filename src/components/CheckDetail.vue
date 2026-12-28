@@ -15,6 +15,7 @@ const renderHint = computed(() => {
   switch (facts.value?.browserKind ?? facts.value?.kind) {
     case 'rendered': return '已显示有效内容'
     case 'challenge': return '需要验证，尚未确认正文'
+    case 'challengePending': return '疑似安全验证，尚未确认正文'
     case 'login': return '需要登录，尚未确认正文'
     case 'membership': return '需要会员权限，尚未确认正文'
     case 'loading': return '加载未完成'
@@ -46,6 +47,7 @@ async function openHome() {
         {{ renderHint && facts.browserStatus ? '' : facts.browserReason }}</strong>
       <span v-if="facts.browserMs != null"> · {{ (facts.browserMs / 1000).toFixed(2) }} 秒</span>
     </div>
+    <div v-if="facts.challengeProvider">验证服务 <strong>{{ facts.challengeProvider }}</strong></div>
     <div v-if="renderHint">页面内容 <strong>{{ renderHint }}</strong></div>
     <div v-if="facts.firstFailureAt">首次连接失败 {{ new Date(facts.firstFailureAt).toLocaleString() }}</div>
     <div class="check-actions">

@@ -1,4 +1,5 @@
-use crate::check::page::{response, PageCheck};
+use crate::check::challenge::{Marker, Signals};
+use crate::check::page::{classify_response, PageCheck};
 use serde::Deserialize;
 use url::Url;
 
@@ -12,7 +13,11 @@ pub(super) struct Sample {
     form: bool,
     loading: bool,
     password: bool,
-    challenge: bool,
+    headings: String,
+    labels: String,
+    prompt: String,
+    markers: Vec<Marker>,
+    article: bool,
     main: bool,
     links: usize,
 }
@@ -24,12 +29,12 @@ impl Sample {
         (title, self.length.min(2048) / 256, self.media, self.form)
     }
 
-    pub(super) fn classify(&self, url: &Url, code: u16) -> PageCheck {
+    pub(super) fn observe(&self, url: &Url, code: u16, waiting_for_widget: &mut bool) -> PageCheck {
         // Feed only bounded, escaped text and explicit DOM signals to the same
         // classifier as HTTP. Never persist these fragments as check evidence.
         let escape = |s: &str| s.replace('&', "&amp;").replace('<', "&lt;");
         let hints = format!(
-            "<title>{}</title><h1>{}</h1>{}{}{}",
+            "<title>{}</title><h1>{}</h1>{}{}",
             escape(&self.title),
             escape(&self.heading),
             escape(&self.text),
@@ -37,14 +42,26 @@ impl Sample {
                 "<input type=password>"
             } else {
                 ""
-            },
-            if self.challenge {
-                "<div class=captcha></div>"
-            } else {
-                ""
             }
         );
-        let mut result = response(url, code, &hints, false);
+        let mut signals = Signals {
+            headings: format!("{} {}", self.title, self.headings),
+            labels: self.labels.clone(),
+            body: self.prompt.clone(),
+            length: self.length,
+            links: self.links,
+            password: self.password,
+            article: self.article,
+            appeared: *waiting_for_widget,
+            ..Default::default()
+        };
+        for marker in &self.markers {
+            signals.observe(marker);
+        }
+        let mut result = classify_response(url, code, &hints, false, Some(&signals));
+        // A prompt can be replaced by a widget within the same navigation.
+        *waiting_for_widget = (result.kind == "challengePending" && !signals.widget)
+            || (result.kind == "challenge" && signals.widget && *waiting_for_widget);
         if matches!(result.kind, "shell" | "page") {
             if self.loading {
                 result.status = "restricted";
@@ -100,6 +117,36 @@ impl Sample {
 #[cfg(test)]
 mod tests {
     use super::*;
+    impl Sample {
+        fn classify(&self, url: &Url, code: u16) -> PageCheck {
+            self.observe(url, code, &mut false)
+        }
+    }
+
+    #[test]
+    fn prompt_replaced_by_delayed_widget() {
+        let url = Url::parse("https://example.test/").unwrap();
+        let mut s = Sample {
+            headings: "正在进行安全验证".into(),
+            ..Default::default()
+        };
+        let mut waiting = false;
+        assert_eq!(s.observe(&url, 403, &mut waiting).kind, "challengePending");
+        s.headings.clear();
+        s.markers = serde_json::from_str(
+            r#"[{"key":"cf-turnstile","script":false,"local":false,"overlay":false}]"#,
+        )
+        .unwrap();
+        assert_eq!(
+            s.observe(&url, 403, &mut waiting).challenge_provider,
+            Some("Cloudflare")
+        );
+        assert_eq!(s.observe(&url, 403, &mut waiting).kind, "challenge");
+        s.markers.clear();
+        s.length = 40;
+        assert_eq!(s.observe(&url, 200, &mut waiting).kind, "rendered");
+        assert!(!waiting);
+    }
 
     #[test]
     fn visible_content_and_server_errors() {

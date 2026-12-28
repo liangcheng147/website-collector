@@ -29,6 +29,7 @@ export interface TagScopePreview { affected: number; modified: number }
 export type SiteStatus = 'ok' | 'dead' | 'unknown' | 'restricted' | 'error' | 'suspect'
 export interface CheckEvidence {
   kind: string
+  challengeProvider?: string | null
   reachable: boolean | null
   pageStatus?: number | null
   browserKind?: string | null
@@ -152,6 +153,7 @@ export interface AppData {
 export type View = { kind: 'all' | 'category' | 'dead' | 'tag' | 'recycle' | 'stars' | 'recent' | 'frequent' | 'new' | 'idle'; id?: string }
 export interface CheckResult {
   status: SiteStatus
+  challengeProvider?: string | null
   usedUrl: string
   reason?: string
   responseMs?: number

@@ -18,5 +18,7 @@ it('展示原响应和浏览器复核耗时，区分实际显示与验证门槛'
     expect(text).toContain(value)
   }
   expect(detail({ kind: 'challenge', reachable: true })).toContain('尚未确认正文')
+  expect(detail({ kind: 'challenge', reachable: true, challengeProvider: 'Cloudflare' })).toContain('Cloudflare')
+  expect(detail({ kind: 'challengePending', reachable: null })).toContain('疑似安全验证')
   expect(detail({ kind: 'legacy', reachable: true })).not.toContain('页面内容')
 })
