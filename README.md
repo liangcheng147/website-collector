@@ -105,11 +105,11 @@ cargo test --manifest-path src-tauri/Cargo.toml --lib --locked --features webvie
 
 ## 发布流程
 
-推送版本标签（如 `v0.9.3`）会自动触发 [GitHub Actions](.github/workflows/release.yml) 在云端构建安装包并创建 Release。
+推送版本标签（如 `v0.9.4`）会自动触发 [GitHub Actions](.github/workflows/release.yml) 在云端构建安装包并创建 Release。
 
 ```bash
-git tag -a v0.9.3 -m "归集 v0.9.3"
-git push origin v0.9.3
+git tag -a v0.9.4 -m "归集 v0.9.4"
+git push origin v0.9.4
 ```
 
 ## 许可证

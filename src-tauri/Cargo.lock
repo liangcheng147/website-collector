@@ -5461,7 +5461,7 @@ dependencies = [
 
 [[package]]
 name = "website-collector"
-version = "0.9.3"
+version = "0.9.4"
 dependencies = [
  "chrono",
  "encoding_rs",
