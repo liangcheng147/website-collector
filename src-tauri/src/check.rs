@@ -45,11 +45,17 @@ async fn probe(c: &reqwest::Client, url: &str) -> Option<CheckResult> {
 }
 
 pub async fn check_connectivity() -> bool {
-    let c = reqwest::Client::builder().timeout(Duration::from_secs(5)).build().unwrap_or_default();
+    let Ok(c) = reqwest::Client::builder().timeout(Duration::from_secs(5))
+        .redirect(reqwest::redirect::Policy::none()).build() else { return false };
+    // A captive portal redirect is not a successful probe. Stop at the first
+    // independent success and abort remaining requests when the set drops.
+    let mut probes = tokio::task::JoinSet::new();
     for url in ["https://example.com", "https://www.msftconnecttest.com/connecttest.txt", "https://www.baidu.com/"] {
-        if let Ok(response) = c.get(url).send().await {
-            if response.status().is_success() { return true; }
-        }
+        let request = c.get(url);
+        probes.spawn(async move { request.send().await.is_ok_and(|r| r.status().is_success()) });
+    }
+    while let Some(result) = probes.join_next().await {
+        if matches!(result, Ok(true)) { return true; }
     }
     false
 }

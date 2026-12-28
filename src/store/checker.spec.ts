@@ -105,6 +105,21 @@ describe('阶段 05 链接健康检测', () => {
     expect(s.summary).toContain('跳过 1')
   })
 
+  it('不同主机连续失败时，即使在联网缓存期内也立即复查网络', async () => {
+    const s = useAppStore()
+    s.settings.concurrency = 1
+    s.settings.retryCount = 0
+    s.data.sites = ['a', 'b', 'c', 'd'].map(id => site({ id, name: id, status: 'ok', url: 'https://' + id + '.test' }))
+    vi.mocked(api.checkConnectivity).mockResolvedValueOnce(true).mockResolvedValueOnce(true).mockResolvedValueOnce(false)
+    vi.mocked(api.checkSiteOnce).mockImplementation(async usedUrl => ({ status: 'dead', kind: 'dns', usedUrl }))
+    vi.mocked(api.verifySiteWebview).mockImplementation(async usedUrl => ({ status: 'dead', kind: 'connect', usedUrl }))
+    await s.checkAll()
+    expect(s.connectivityError).toBe(true)
+    expect(api.checkSiteOnce).toHaveBeenCalledTimes(3)
+    expect(s.data.sites[2]).toMatchObject({ status: 'ok', lastCheck: null })
+    expect(s.data.sites[3]).toMatchObject({ status: 'ok', lastCheck: null })
+  })
+
   it('检测期间断网时不写入失败记录', async () => {
     const s = useAppStore()
     s.settings.retryCount = 0

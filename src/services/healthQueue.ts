@@ -45,13 +45,13 @@ export async function runHealthQueue(targets: Target[], control: Controls) {
     bucket.push(item)
   }
 
-  const queue = [...hosts.values()]
   const cache = new Map<string, CheckResult>()
   let verification = Promise.resolve()
   let connection: Promise<boolean> | null = null
   let checkedAt = -Infinity
-  const connected = async () => {
-    if (Date.now() - checkedAt < 5000) return !control.stopped()
+  const failedHosts = new Set<string>()
+  const connected = async (force = false) => {
+    if (!force && !connection && Date.now() - checkedAt < 5000) return !control.stopped()
     connection ??= api.checkConnectivity().catch(() => false)
     const ok = await connection
     checkedAt = Date.now()
@@ -79,7 +79,7 @@ export async function runHealthQueue(targets: Target[], control: Controls) {
   // A lane waits for its own review before making another request to that host.
   const waiting: (() => void)[] = []
   let slots = control.concurrency
-  async function lane(requests: Map<string, Target[]>) {
+  async function lane(host: string, requests: Map<string, Target[]>) {
     let limited = false
     for (const [key, group] of requests) {
       if (control.stopped()) return
@@ -92,6 +92,15 @@ export async function runHealthQueue(targets: Target[], control: Controls) {
       try {
         if (limited && !cache.has(key)) continue
         page = await request(key, url, active)
+        if (isConnectionFailure(page) || page.kind === 'proxy' || page.kind === 'tls') {
+          failedHosts.add(host)
+          if (failedHosts.size >= 3 && !control.stopped()) {
+            failedHosts.clear()
+            if (!(await connected(true))) return
+          }
+        } else if (page.status === 'ok' || httpCode(page)) {
+          failedHosts.clear()
+        }
         limited ||= httpCode(page) === 429
         const root = homepage(url)
         if (root && !control.stopped() && (isConnectionFailure(page) || page.status === 'error')) {
@@ -126,5 +135,5 @@ export async function runHealthQueue(targets: Target[], control: Controls) {
       await control.finish(group, { page, home, browser })
     }
   }
-  await Promise.all(queue.map(lane))
+  await Promise.all([...hosts].map(([host, requests]) => lane(host, requests)))
 }
