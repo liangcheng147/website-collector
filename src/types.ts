@@ -30,6 +30,10 @@ export type SiteStatus = 'ok' | 'dead' | 'unknown' | 'restricted' | 'error' | 's
 export interface CheckEvidence {
   kind: string
   reachable: boolean | null
+  pageStatus?: number | null
+  browserKind?: string | null
+  browserMs?: number | null
+  browserRedirected?: boolean | null
   homepageStatus?: number | null
   browserStatus?: number | null
   browserReason?: string | null

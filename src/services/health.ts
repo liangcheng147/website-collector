@@ -48,8 +48,9 @@ export function healthUpdate(site: Site, { page, home, browser }: Observations, 
   const homeReachable = !!homeCode && homeCode !== 407
   const evidence: CheckEvidence = {
     kind: page.kind ?? 'legacy', reachable: null,
-    homepageStatus: homeCode, browserStatus: browserCode,
-    browserReason: browser?.reason, redirected: !!(page.redirected || browser?.redirected),
+    pageStatus: code, homepageStatus: homeCode, browserStatus: browserCode,
+    browserKind: browser?.kind, browserMs: browser?.responseMs, browserRedirected: browser?.redirected,
+    browserReason: browser?.reason, redirected: !!page.redirected,
   }
   let count = 0
   let status: SiteStatus = 'restricted'

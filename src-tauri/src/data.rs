@@ -146,6 +146,14 @@ pub struct Activity {
 pub struct CheckEvidence {
     pub kind: String,
     pub reachable: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub page_status: Option<u16>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub browser_kind: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub browser_ms: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub browser_redirected: Option<bool>,
     pub homepage_status: Option<u16>,
     pub browser_status: Option<u16>,
     pub browser_reason: Option<String>,
@@ -1790,8 +1798,11 @@ assert_eq!(loaded.sites[0].name, "React");
             assert_eq!(restored.recycle_bin[0].site.status, "suspect");
             assert_eq!(restored.sites[0].check_history.len(), 1);
         }
+        let old: CheckEvidence = serde_json::from_str(r#"{"kind":"dns"}"#).unwrap();
+        assert!(old.browser_kind.is_none() && old.page_status.is_none());
         data.sites[0].activity.check_evidence = Some(CheckEvidence {
             kind: "dns".into(), reachable: Some(false),
+            browser_kind: Some("connect".into()), browser_ms: Some(1500),
             first_failure_at: Some("2025-12-30T00:00:00Z".into()),
             last_failure_at: Some("2026-01-01T00:00:00Z".into()),
             ..Default::default()
@@ -1802,6 +1813,9 @@ assert_eq!(loaded.sites[0].name, "React");
         assert_eq!(loaded.sites[0].status, "dead");
         assert_eq!(loaded.sites[0].consecutive_failures, 3);
         assert_eq!(loaded.sites[0].activity.check_evidence.as_ref().unwrap().kind, "dns");
+        let evidence = loaded.sites[0].activity.check_evidence.as_ref().unwrap();
+        assert_eq!(evidence.browser_kind.as_deref(), Some("connect"));
+        assert_eq!(evidence.browser_ms, Some(1500));
         assert_eq!(loaded.sites[0].check_history.len(), 1);
         assert!(loaded.sites[0].check_ignored);
         let legacy: Site = serde_json::from_str(r#"{"id":"s1","name":"A","url":"https://a.dev","categoryId":null,"tags":[],"status":"ok","lastCheck":null,"note":""}"#).unwrap();
