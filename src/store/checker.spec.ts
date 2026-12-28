@@ -54,6 +54,46 @@ describe('阶段 05 链接健康检测', () => {
     expect(s.pendingVerifications).toBe(0)
   })
 
+  it('已识别的浏览器验证页直接判为正常，保留原始 521', async () => {
+    const s = useAppStore()
+    const url = 'https://a.dev/'
+    s.data.sites = [site({ id: 'a', name: 'A', url, status: 'error' })]
+    vi.mocked(api.checkSiteOnce).mockResolvedValueOnce({
+      status: 'ok', kind: 'challenge', httpStatus: 521, usedUrl: url, reason: '需要浏览器验证',
+    })
+    await s.checkAll()
+    expect(api.verifySiteWebview).not.toHaveBeenCalled()
+    expect(s.data.sites[0]).toMatchObject({
+      status: 'ok', checkReason: '需要浏览器验证', checkEvidence: { reachable: true },
+    })
+    expect(s.data.sites[0].checkHistory?.[0].httpStatus).toBe(521)
+  })
+
+  it.each([
+    [521, 200, 'ok', 'page', 'ok'],
+    [503, 403, 'ok', 'challenge', 'ok'],
+    [502, 502, 'error', 'server', 'error'],
+    [521, 404, 'error', 'missing', 'error'],
+    [503, 429, 'restricted', 'rate', 'restricted'],
+    [521, null, 'restricted', 'unverified', 'restricted'],
+  ] as const)('原链接 %i，浏览器复核 %s (%s / %s) 判为 %s', async (code, httpStatus, status, kind, expected) => {
+    const s = useAppStore()
+    const url = 'https://a.dev/path'
+    s.data.sites = [site({ id: 'a', name: 'A', url })]
+    vi.mocked(api.checkSiteOnce)
+      .mockResolvedValueOnce({ status: 'error', kind: 'server', httpStatus: code, usedUrl: url, reason: '服务暂不可用' })
+      .mockResolvedValueOnce({ status: 'ok', kind: 'page', httpStatus: 200, usedUrl: 'https://a.dev/' })
+    vi.mocked(api.verifySiteWebview).mockResolvedValue({ status, kind, httpStatus, usedUrl: url })
+    await s.checkAll()
+    expect(vi.mocked(api.verifySiteWebview).mock.calls).toEqual([[url]])
+    expect(s.data.sites[0]).toMatchObject({
+      status: expected, consecutiveFailures: 0,
+      checkEvidence: { browserStatus: httpStatus, homepageStatus: 200 },
+    })
+    expect(s.data.sites[0].checkHistory?.[0].httpStatus).toBe(code)
+    if (expected !== 'error') expect(s.data.sites[0].checkReason).not.toContain('服务暂不可用')
+  })
+
   it('同域限流不重复请求，也不覆盖未检测记录', async () => {
     const s = useAppStore()
     s.data.sites = ['a', 'b'].map(id => site({ id, name: id, status: 'ok', url: 'https://a.dev/' + id }))

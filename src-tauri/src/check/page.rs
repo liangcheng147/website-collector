@@ -51,8 +51,40 @@ fn contains(text: &str, phrases: &[&str]) -> bool {
     phrases.iter().any(|phrase| text.contains(phrase))
 }
 
-fn features(body: &str, url: &Url) -> Option<(&'static str, &'static str, &'static str)> {
+fn inspect_body(code: u16) -> bool {
+    matches!(code, 200..=299 | 403 | 503 | 521)
+}
+
+// Some verification gateways return only a script that sets a cookie and
+// reloads the same page. A 521 by itself can also be a real origin outage.
+fn browser_challenge(doc: &Html) -> bool {
+    let Some(script) = doc.select(&Selector::parse("script").unwrap()).next() else {
+        return false;
+    };
+    let script = script.text().collect::<String>();
+    if doc.root_element().text().collect::<String>().trim() != script.trim() {
+        return false;
+    }
+    let compact: String = script.split_ascii_whitespace().collect();
+    compact.contains("document.cookie=")
+        && contains(
+            &compact,
+            &[
+                "location.href=location.pathname+location.search",
+                "location.reload(",
+            ],
+        )
+}
+
+fn features(
+    body: &str,
+    url: &Url,
+    code: u16,
+) -> Option<(&'static str, &'static str, &'static str)> {
     let doc = Html::parse_document(body);
+    if matches!(code, 403 | 503 | 521) && body.len() <= 16 * 1024 && browser_challenge(&doc) {
+        return Some(("ok", "challenge", "需要浏览器验证"));
+    }
     let first = |selector: &str| {
         doc.select(&Selector::parse(selector).unwrap())
             .next()
@@ -147,8 +179,8 @@ pub fn response(url: &Url, code: u16, html: &str, challenge: bool) -> PageCheck 
         404 | 410 => ("error", "missing", ""),
         _ if challenge => ("ok", "challenge", "需要人机验证"),
         _ => {
-            let hint = if !html.is_empty() && (matches!(code, 200..=299 | 403 | 503)) {
-                features(html, url)
+            let hint = if !html.is_empty() && inspect_body(code) {
+                features(html, url, code)
             } else {
                 None
             };
@@ -234,7 +266,7 @@ pub async fn check_page(raw: &str) -> PageCheck {
                 .and_then(|h| h.to_str().ok())
                 .is_none_or(|h| h.to_ascii_lowercase().contains("html"));
             let mut bytes = Vec::new();
-            if is_html && !challenge && matches!(code, 200..=299 | 403 | 503) {
+            if is_html && !challenge && inspect_body(code) {
                 while bytes.len() < MAX_HTML {
                     let Ok(Some(chunk)) = resp.chunk().await else {
                         break;
@@ -263,6 +295,32 @@ pub async fn check_page(raw: &str) -> PageCheck {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn script_only_521_is_a_browser_challenge() {
+        use std::io::{Read, Write};
+        let server = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/", server.local_addr().unwrap());
+        std::thread::spawn(move || {
+            let (mut stream, _) = server.accept().unwrap();
+            let mut request = [0; 2048];
+            let _ = stream.read(&mut request);
+            // No Content-Type header, as observed on a browser verification page.
+            let body = "<script>document.cookie = 'test=1'; location.href = location.pathname + location.search</script>";
+            write!(
+                stream,
+                "HTTP/1.1 521 Unknown\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                body.len(),
+                body
+            )
+            .unwrap();
+        });
+        let result = check_page(&url).await;
+        assert_eq!(result.http_status, Some(521));
+        assert_eq!((result.status, result.kind), ("ok", "challenge"));
+        assert_eq!(result.reason, "需要浏览器验证");
+    }
+
     #[test]
     fn signals_require_context() {
         let url = Url::parse("https://example.org/a").unwrap();
@@ -292,6 +350,23 @@ mod tests {
             (407, "", "proxy"),
             (429, "", "rate"),
             (503, "", "server"),
+            (521, "<title>Web server is down</title>", "server"),
+            (521, "<script>document.cookie='stats=1'</script>", "server"),
+            (
+                503,
+                "<html><head><script>document.cookie='x';location.reload()</script></head></html>",
+                "challenge",
+            ),
+            (
+                521,
+                "<h1>Outage</h1><script>document.cookie='x';location.reload()</script>",
+                "server",
+            ),
+            (
+                404,
+                "<script>document.cookie='x';location.reload()</script>",
+                "missing",
+            ),
             (410, "", "missing"),
         ] {
             assert_eq!(response(&url, code, body, false).kind, kind);

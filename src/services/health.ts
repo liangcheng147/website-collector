@@ -21,8 +21,12 @@ export function homepage(url: string) {
   } catch { return null }
 }
 
+function preferBrowser(page: CheckResult) {
+  return isConnectionFailure(page) || page.kind === 'denied' || page.kind === 'server'
+}
+
 export function needsReview(page: CheckResult) {
-  return isConnectionFailure(page) || page.kind === 'denied' || page.kind === 'soft404'
+  return preferBrowser(page) || page.kind === 'soft404'
 }
 
 export interface Observations {
@@ -51,29 +55,30 @@ export function healthUpdate(site: Site, { page, home, browser }: Observations, 
   let status: SiteStatus = 'restricted'
   let reason = page.reason || '无法确认'
   const failed = isConnectionFailure(page)
+  // A generic browser 200 cannot disprove a soft 404 served with HTTP 200.
+  const verifiedGate = page.kind === 'soft404' && ['login', 'challenge', 'membership'].includes(browser?.kind ?? '')
   if (code === 401 || page.status === 'ok') {
     status = 'ok'
     evidence.reachable = true
     reason = code === 401 ? '需要身份认证' : page.reason ?? ''
-  } else if (page.kind === 'soft404' && browser?.status === 'ok' &&
-      ['login', 'challenge', 'membership'].includes(browser.kind ?? '')) {
+  } else if (browser?.status === 'ok' && (preferBrowser(page) || verifiedGate)) {
     status = 'ok'
     evidence.reachable = true
-    reason = browser.reason || '浏览器复核正常'
+    reason = browser.kind === 'page' || !browser.reason ? '浏览器复核正常' : browser.reason
+  } else if (browser?.status === 'error' && preferBrowser(page)) {
+    status = 'error'
+    evidence.reachable = home?.status === 'ok' ? true : null
+    reason = '浏览器复核：' + (browser.reason || '页面异常')
+    if (evidence.reachable) reason += '，首页可访问'
+  } else if (page.kind === 'server') {
+    reason = (code ? 'HTTP ' + code + '，' : '') + (browser?.status === 'restricted' && browser.reason
+      ? browser.reason : '原链接待确认')
+    if (home?.status === 'ok') evidence.reachable = true
   } else if (page.status === 'error' || (code && code >= 400 && ![403, 407, 429].includes(code))) {
     status = 'error'
     if (code === 404 || code === 410) reason = code === 404 ? '页面不存在' : '页面已删除'
     if (home?.status === 'ok') reason += '，首页可访问'
     evidence.reachable = home?.status === 'ok' ? true : null
-  } else if (browser?.status === 'ok') {
-    status = 'ok'
-    evidence.reachable = true
-    reason = browser.kind === 'page' || !browser.reason ? '浏览器复核正常' : browser.reason
-  } else if ((failed || page.kind === 'denied') && browser?.status === 'error') {
-    status = 'error'
-    evidence.reachable = home?.status === 'ok' ? true : null
-    reason = '浏览器复核：' + (browser.reason || '页面异常')
-    if (evidence.reachable) reason += '，首页可访问'
   } else if (failed && homeReachable) {
     reason = home?.status === 'ok' ? '首页可访问，原链接待确认' : '首页有响应，原链接待确认'
     evidence.reachable = home?.status === 'ok' ? true : null
