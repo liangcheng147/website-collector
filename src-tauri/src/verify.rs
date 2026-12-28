@@ -23,7 +23,7 @@ fn local_webview_review() {
     use std::time::Duration;
 
     let server = TcpListener::bind("127.0.0.1:0").unwrap();
-    let url = format!("http://{}/login", server.local_addr().unwrap());
+    let url = format!("http://{}", server.local_addr().unwrap());
     server.set_nonblocking(true).unwrap();
     let done = Arc::new(AtomicBool::new(false));
     let stop = done.clone();
@@ -32,9 +32,17 @@ fn local_webview_review() {
             if let Ok((mut stream, _)) = server.accept() {
                 let _ = stream.set_read_timeout(Some(Duration::from_secs(1)));
                 let mut request = [0; 2048];
-                let _ = stream.read(&mut request);
-                let body = "<html><head><title>Sign in</title></head><body><input type=password></body></html>";
-                let _ = write!(stream, "HTTP/1.1 403 Forbidden\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", body.len(), body);
+                let n = stream.read(&mut request).unwrap_or(0);
+                let request = String::from_utf8_lossy(&request[..n]);
+                let (status, body) = match request.split_whitespace().nth(1) {
+                    Some("/login") => ("403 Forbidden", "<title>Sign in</title><input type=password>"),
+                    Some("/start") => ("503 Service Unavailable", "<body>Wait<script>setTimeout(()=>location.replace('/app'),1350)</script>"),
+                    Some("/app") => ("200 OK", "<body>Loading...<script>setTimeout(()=>document.body.innerText='Article ready',1800)</script>"),
+                    Some("/error") => ("502 Bad Gateway", "<title>Bad Gateway</title><h1>502 Bad Gateway</h1>"),
+                    Some("/empty") => ("200 OK", "<body></body>"),
+                    _ => ("404 Not Found", "Not found"),
+                };
+                let _ = write!(stream, "HTTP/1.1 {status}\r\nContent-Type: text/html\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", body.len(), body);
             } else {
                 std::thread::sleep(Duration::from_millis(10));
             }
@@ -49,8 +57,29 @@ fn local_webview_review() {
         .setup(move |app| {
             let handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
-                let result = verify_site(&handle, &url, 1).await;
-                let _ = tx.send(result);
+                use tauri::Manager;
+                let mut results = Vec::new();
+                for (id, path) in [
+                    (1, "login"),
+                    (2, "start"),
+                    (3, "error"),
+                    (4, "empty"),
+                    (5, "empty"),
+                ] {
+                    if id == 4 {
+                        tokio::spawn(async {
+                            tokio::time::sleep(Duration::from_millis(900)).await;
+                            cancel(4);
+                        });
+                    }
+                    results.push(verify_site(&handle, &format!("{url}/{path}"), id).await);
+                }
+                tokio::time::sleep(Duration::from_millis(200)).await;
+                let remaining = handle
+                    .webview_windows()
+                    .keys()
+                    .any(|label| label.starts_with("verify_"));
+                let _ = tx.send((results, remaining));
                 handle.exit(0);
             });
             Ok(())
@@ -67,9 +96,16 @@ fn local_webview_review() {
     });
     done.store(true, Ordering::Relaxed);
     worker.join().unwrap();
-    let observed = rx.try_recv().unwrap();
-    assert_eq!(observed.http_status, Some(403), "{observed:?}");
-    assert_eq!(observed.kind, "login", "{observed:?}");
+    let (results, remaining) = rx.try_recv().unwrap();
+    assert!(!remaining);
+    assert_eq!(results[0].http_status, Some(403));
+    assert_eq!(results[0].kind, "login", "{results:?}");
+    assert_eq!(results[1].http_status, Some(200), "{results:?}");
+    assert!(results[1].redirected);
+    assert_eq!(results[1].kind, "rendered", "{results:?}");
+    assert_eq!(results[2].kind, "server");
+    assert_eq!(results[3].kind, "unverified");
+    assert_eq!(results[4].kind, "empty", "{results:?}");
 }
 
 /// WebView2 observes the top-level response. A failed probe is not itself a failed site.
