@@ -10,7 +10,19 @@ const props = defineProps<{ site: Site }>()
 const store = useAppStore()
 const root = computed(() => homepage(props.site.url))
 const facts = computed(() => props.site.checkEvidence)
-const code = computed(() => props.site.checkHistory?.[0]?.httpStatus)
+const code = computed(() => facts.value?.pageStatus ?? props.site.checkHistory?.[0]?.httpStatus)
+const renderHint = computed(() => {
+  switch (facts.value?.browserKind ?? facts.value?.kind) {
+    case 'rendered': return '已显示有效内容'
+    case 'challenge': return '需要验证，尚未确认正文'
+    case 'login': return '需要登录，尚未确认正文'
+    case 'membership': return '需要会员权限，尚未确认正文'
+    case 'loading': return '加载未完成'
+    case 'empty': return '未显示有效内容'
+    case 'shell': case 'unverified': return '尚未确认'
+    default: return ''
+  }
+})
 const availability = computed(() => {
   if (facts.value?.reachable === true) return '存活'
   if (facts.value?.reachable === false) return '持续无法连接'
@@ -28,7 +40,13 @@ async function openHome() {
     <div>网站状态 <strong>{{ availability }}</strong></div>
     <div v-if="code">原链接响应 <strong>HTTP {{ code }}</strong>{{ facts.redirected ? '（已跳转）' : '' }}</div>
     <div v-if="facts.homepageStatus">首页响应 <strong>HTTP {{ facts.homepageStatus }}</strong></div>
-    <div v-if="facts.browserStatus || facts.browserReason">浏览器复核 <strong>{{ facts.browserStatus ? 'HTTP ' + facts.browserStatus : '' }} {{ facts.browserReason }}</strong></div>
+    <div v-if="facts.browserStatus || facts.browserReason">
+      浏览器复核
+      <strong>{{ facts.browserStatus ? 'HTTP ' + facts.browserStatus : '' }} {{ facts.browserRedirected ? '（已跳转）' : '' }}
+        {{ renderHint && facts.browserStatus ? '' : facts.browserReason }}</strong>
+      <span v-if="facts.browserMs != null"> · {{ (facts.browserMs / 1000).toFixed(2) }} 秒</span>
+    </div>
+    <div v-if="renderHint">页面内容 <strong>{{ renderHint }}</strong></div>
     <div v-if="facts.firstFailureAt">首次连接失败 {{ new Date(facts.firstFailureAt).toLocaleString() }}</div>
     <div class="check-actions">
       <n-button size="tiny" @click="store.openSites([site])">打开原链接</n-button>
