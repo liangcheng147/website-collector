@@ -24,9 +24,8 @@ function exclusionReason(s: Site): string {
   if (s.starred) return '星标'
   if (s.lastVisit && Date.parse(s.lastVisit) >= recentCutoff) return '近 30 天访问'
   const evidence = s.checkEvidence
-  const span = Date.parse(evidence?.lastFailureAt ?? '') - Date.parse(evidence?.firstFailureAt ?? '')
-  if (!s.lastCheck || s.checkHistory?.[0]?.status !== 'dead' || evidence?.reachable !== false ||
-    (s.consecutiveFailures ?? 0) < 3 || !(span >= 86400_000)) return '需要复检'
+  if (evidence?.verdict === 'outage') return '推定失效'
+  if (!s.lastCheck || s.checkHistory?.[0]?.status !== 'dead' || evidence?.reachable !== false) return '需要复检'
   return ''
 }
 const excluded = computed(() => new Map(deadSites.value.map(s => [s.id, exclusionReason(s)])))
@@ -52,7 +51,7 @@ async function recheck() {
   if (!deadSites.value.length) return
   await store.recheckIds(deadSites.value.map(s => s.id))
   if (store.connectivityError) store.flash('网络不可用，复检已暂停')
-  selected.value = selected.value.filter(id => deadSites.value.some(s => s.id === id))
+  selected.value = selected.value.filter(id => defaultSelected.value.includes(id))
 }
 async function askTrash() {
   const ids = [...selected.value]

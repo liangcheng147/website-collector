@@ -10,11 +10,14 @@ pub fn cancel(id: u64) {
 #[cfg(any(windows, test))]
 mod render;
 
+#[cfg(windows)]
+mod playwright;
+
 #[cfg(all(test, windows, feature = "webview-smoke"))]
 #[test]
-#[ignore = "requires a Windows desktop and WebView2"]
+#[ignore = "requires npm run prepare:review, Windows desktop, Edge and WebView2"]
 fn local_webview_review() {
-    use std::io::{Read, Write};
+    use std::io::{BufRead, BufReader, Read, Write};
     use std::net::TcpListener;
     use std::sync::{
         atomic::{AtomicBool, Ordering},
@@ -31,16 +34,26 @@ fn local_webview_review() {
         while !stop.load(Ordering::Relaxed) {
             if let Ok((mut stream, _)) = server.accept() {
                 let _ = stream.set_read_timeout(Some(Duration::from_secs(1)));
-                let mut request = [0; 2048];
-                let n = stream.read(&mut request).unwrap_or(0);
-                let request = String::from_utf8_lossy(&request[..n]);
+                // Browsers preconnect. Don't reply with a spurious 404 to an idle
+                // connection or to the first fragment of a split HTTP request.
+                let mut reader = BufReader::new((&stream).take(16384));
+                let mut request = String::new();
+                if reader.read_line(&mut request).is_err() || !request.ends_with('\n') {
+                    continue;
+                }
+                let mut header = String::new();
+                while let Ok(n) = reader.read_line(&mut header) {
+                    if n == 0 || header.trim().is_empty() { break; }
+                    header.clear();
+                }
                 let (status, body) = match request.split_whitespace().nth(1) {
                     Some("/login") => ("403 Forbidden", "<title>Sign in</title><input type=password>"),
                     Some("/start") => ("503 Service Unavailable", "<body>Wait<script>setTimeout(()=>location.replace('/app'),1350)</script>"),
                     Some("/app") => ("200 OK", "<body>Loading...<script>setTimeout(()=>document.body.innerText='Article ready',1800)</script>"),
                     Some("/error") => ("502 Bad Gateway", "<title>Bad Gateway</title><h1>502 Bad Gateway</h1>"),
                     Some("/empty") => ("200 OK", "<body></body>"),
-                    Some("/gate") => ("403 Forbidden", "<meta charset=utf-8><h1>skillsmp.com</h1><h2>正在进行安全验证</h2><script>setTimeout(()=>document.body.innerHTML='<div class=cf-turnstile>正在验证...</div>',1900)</script>"),
+                    Some("/gate") => ("403 Forbidden", "<meta charset=utf-8><h1>example.test</h1><h2>正在进行安全验证</h2><script>setTimeout(()=>document.body.innerHTML='<div class=cf-turnstile>正在验证...</div>',1900)</script>"),
+                    Some("/block") => ("403 Forbidden", "<title>Attention Required! | Cloudflare</title><h1>Sorry, you have been blocked</h1>"),
                     Some("/comment") => ("200 OK", "<article>Article content</article><form>Comment<div class=g-recaptcha>Verify you are human</div></form>"),
                     _ => ("404 Not Found", "Not found"),
                 };
@@ -69,6 +82,7 @@ fn local_webview_review() {
                     (5, "empty"),
                     (6, "gate"),
                     (7, "comment"),
+                    (8, "block"),
                 ] {
                     if id == 4 {
                         tokio::spawn(async {
@@ -76,7 +90,13 @@ fn local_webview_review() {
                             cancel(4);
                         });
                     }
-                    results.push(verify_site(&handle, &format!("{url}/{path}"), id).await);
+                    let raw = format!("{url}/{path}");
+                    if id == 7 {
+                        results.push(windows::verify(&handle, &target(&raw).unwrap(), id)
+                            .await.unwrap_or_else(|| PageCheck::new(&raw, "restricted", "unverified", "WebView2 unavailable")));
+                    } else {
+                        results.push(verify_site(&handle, &raw, id).await);
+                    }
                 }
                 tokio::time::sleep(Duration::from_millis(200)).await;
                 let remaining = handle
@@ -102,6 +122,7 @@ fn local_webview_review() {
     worker.join().unwrap();
     let (results, remaining) = rx.try_recv().unwrap();
     assert!(!remaining);
+    assert_eq!(results[0].engine, Some("Playwright · Edge"), "{results:?}");
     assert_eq!(results[0].http_status, Some(403));
     assert_eq!(results[0].kind, "login", "{results:?}");
     assert_eq!(results[1].http_status, Some(200), "{results:?}");
@@ -113,16 +134,32 @@ fn local_webview_review() {
     assert_eq!(results[5].kind, "challenge", "{results:?}");
     assert_eq!(results[5].challenge_provider, Some("Cloudflare"));
     assert_eq!(results[6].kind, "rendered");
+    assert_eq!(results[7].kind, "access", "{results:?}");
+    assert_eq!(results[7].status, "ok");
 }
 
-/// WebView2 observes the top-level response. A failed probe is not itself a failed site.
+/// Only engine failures warrant fallback. Never bypass a challenge or rate limit.
 pub async fn verify_site(app: &tauri::AppHandle, raw: &str, id: u64) -> PageCheck {
     let Some(url) = target(raw) else {
         return PageCheck::new(raw, "restricted", "invalid", "网址格式不支持");
     };
     #[cfg(windows)]
-    if let Some(observation) = windows::verify(app, &url, id).await {
-        return observation;
+    {
+        use tauri::Manager;
+        if let Ok(dir) = app.path().resource_dir() {
+            // Cargo's test executables live one level below the staged resources.
+            #[cfg(test)]
+            let dir = if dir.ends_with("deps") { dir.parent().unwrap() } else { &dir };
+            if let Some(observation) = playwright::verify(&dir.join("review"), &url, id).await {
+                return observation;
+            }
+        }
+        if *CANCELLED.borrow() != id {
+            if let Some(mut observation) = windows::verify(app, &url, id).await {
+                observation.engine = Some("WebView2");
+                return observation;
+            }
+        }
     }
     let _ = (app, url, id);
     PageCheck::new(raw, "restricted", "unverified", "浏览器复核未完成")
@@ -278,6 +315,12 @@ mod windows {
                         }
                         COREWEBVIEW2_WEB_ERROR_STATUS_CANNOT_CONNECT => "浏览器无法连接",
                         COREWEBVIEW2_WEB_ERROR_STATUS_TIMEOUT => "浏览器连接超时",
+                        COREWEBVIEW2_WEB_ERROR_STATUS_CERTIFICATE_EXPIRED
+                        | COREWEBVIEW2_WEB_ERROR_STATUS_CERTIFICATE_COMMON_NAME_IS_INCORRECT
+                        | COREWEBVIEW2_WEB_ERROR_STATUS_CERTIFICATE_IS_INVALID
+                        | COREWEBVIEW2_WEB_ERROR_STATUS_CERTIFICATE_REVOKED => {
+                            return Some(PageCheck::new(url.as_str(), "restricted", "tls", "浏览器证书验证失败"));
+                        }
                         COREWEBVIEW2_WEB_ERROR_STATUS_UNKNOWN
                         | COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED => continue,
                         _ => return None,
@@ -333,7 +376,7 @@ mod windows {
         };
         let result = tokio::select! {
             _ = cancelled.wait_for(|value| *value == id) => Ok(None),
-            observed = tokio::time::timeout(Duration::from_secs(15), review) => observed,
+            observed = tokio::time::timeout(Duration::from_secs(30), review) => observed,
         }
         .unwrap_or_else(|_| {
             pending.or_else(|| {

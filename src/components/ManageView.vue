@@ -26,7 +26,8 @@ function readTab(): Tab {
 const active = ref<Tab>(readTab())
 const searches = reactive<Record<'categories' | 'tags' | 'health', string>>({ categories: '', tags: '', health: '' })
 
-const abnormalCount = computed(() => store.data.sites.filter(s => ['dead', 'error', 'restricted', 'suspect'].includes(s.status)).length)
+const abnormalCount = computed(() => store.data.sites.filter(s => !s.checkIgnored &&
+  (['dead', 'error', 'restricted', 'suspect'].includes(s.status) || s.checkEvidence?.verdict === 'incomplete')).length)
 const tabs = computed(() => [
   { id: 'categories' as const, label: '分类', count: store.flatCategories.length },
   { id: 'tags' as const, label: '标签', count: store.data.tags.length },

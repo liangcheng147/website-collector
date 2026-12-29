@@ -1,9 +1,10 @@
 {
   "name": "website-collector",
   "private": true,
-  "version": "0.9.4",
+  "version": "0.9.5",
   "type": "module",
   "scripts": {
+    "prepare:review": "node src-tauri/prepare-review.mjs",
     "dev": "vite",
     "build": "vue-tsc --noEmit && vite build",
     "lint": "eslint .",
@@ -26,6 +27,7 @@
   "devDependencies": {
     "@eslint/js": "^10.0.1",
     "@playwright/test": "^1.63.0",
+    "playwright-core": "1.63.0",
     "@tauri-apps/cli": "^2",
     "@vitejs/plugin-vue": "^5.2.1",
     "@vitest/coverage-v8": "^2.1.8",

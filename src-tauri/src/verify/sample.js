@@ -1,7 +1,7 @@
 // Evaluated in an isolated review window. Do not collect cookies, input values or full HTML.
 (() => {
   const body = document.body
-  if (!body || document.readyState !== 'complete') return null
+  if (!body || document.readyState === 'loading') return null
   const visible = el => {
     const rect = el.getBoundingClientRect()
     const style = getComputedStyle(el)

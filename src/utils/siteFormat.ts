@@ -68,7 +68,7 @@ export function formatResponseMs(ms: number | null | undefined): string {
 
 export function statusReason(site: Pick<Site, 'checkReason' | 'responseMs'>): string {
   const code = extractHttpStatus(site.checkReason)
-  const reason = code ?? (site.checkReason || '')
+  const reason = site.checkReason && !site.checkReason.startsWith('HTTP ') ? site.checkReason : code ?? (site.checkReason || '')
   const ms = formatResponseMs(site.responseMs)
   return [reason, ms].filter(Boolean).join(' · ')
 }

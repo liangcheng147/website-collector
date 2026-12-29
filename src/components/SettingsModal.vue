@@ -1366,7 +1366,7 @@ async function makeBackup() {
             </div>
             <div class="settings-group">
               <n-text class="group-title" depth="1">判定规则</n-text>
-              <n-text class="group-hint" depth="3">登录或人机验证页面表示网站仍在运行。首页可访问时，原链接的异常会单独保留。仅当连续至少三轮无法连接、每轮间隔至少 30 分钟且首尾相隔至少 24 小时，才标为失效。不会自动删除收藏。</n-text>
+              <n-text class="group-hint" depth="3">首页正常、需要登录或人机验证均视为网站存活。原链接异常单独记录。检测会在本次任务中复核异常网站，确认停运或全站重试仍失败时标记失效。不会自动删除收藏。</n-text>
             </div>
           </details>
           <div class="settings-group">

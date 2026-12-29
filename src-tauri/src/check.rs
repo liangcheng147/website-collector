@@ -8,9 +8,13 @@ pub struct CheckResult { pub status: String, pub used_url: String }
 const BROWSER_UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36";
 
 fn client() -> reqwest::Client {
+    timed_client(12)
+}
+
+fn timed_client(seconds: u64) -> reqwest::Client {
     reqwest::Client::builder()
-        .connect_timeout(Duration::from_secs(5))
-        .timeout(Duration::from_secs(12))
+        .connect_timeout(Duration::from_secs(if seconds > 12 { 10 } else { 5 }))
+        .timeout(Duration::from_secs(seconds))
         .redirect(reqwest::redirect::Policy::limited(10))
         .user_agent(BROWSER_UA)
         .default_headers({
@@ -480,7 +484,7 @@ mod tests {
     fn check_site_once_does_not_retry() {
         let (addr, idx, _, _) = spawn_test_server(vec!["404 Not Found"], Duration::from_millis(1), 1);
         let url = format!("http://{}/missing", addr);
-        let res = tokio::runtime::Runtime::new().unwrap().block_on(check_page(&url));
+        let res = tokio::runtime::Runtime::new().unwrap().block_on(check_page(&url, false));
         assert_eq!(res.status, "error");
         assert_eq!(res.reason, "HTTP 404");
         assert_eq!(idx.load(Ordering::SeqCst), 1);

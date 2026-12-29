@@ -23,7 +23,7 @@ export const exportHtmlDataToFile = (path: string, data: AppData) => invoke<void
 export const exportSelected = (path: string, sites: Site[]) => invoke<void>('export_selected', { path, sites })
 /** 保留旧入口（含内置一次重试），非交互主流程；新代码请用 checkSiteOnce。 */
 export const checkSite = (url: string) => invoke<CheckResult>('check_site_cmd', { url })
-export const checkSiteOnce = (url: string) => invoke<CheckResult>('check_site_once_cmd', { url })
+export const checkSiteOnce = (url: string, retry = false) => invoke<CheckResult>('check_site_once_cmd', { url, retry })
 export const checkSites = (urls: string[], retryCount: number, concurrency: number) =>
   invoke<SiteCheckResult[]>('check_sites_cmd', { urls, retryCount, concurrency })
 let nextReview = Date.now()

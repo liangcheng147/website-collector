@@ -22,6 +22,7 @@ describe('阶段 05 链接健康检测', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
     vi.clearAllMocks()
+    vi.mocked(api.verifySiteWebview).mockReset()
     vi.useFakeTimers()
     vi.setSystemTime(new Date('2026-01-01T00:00:00.000Z'))
     vi.mocked(api.checkConnectivity).mockResolvedValue(true)
@@ -38,7 +39,7 @@ describe('阶段 05 链接健康检测', () => {
       : { status: 'error', usedUrl: url, httpStatus: 404, kind: 'missing' })
     await s.checkAll()
     expect(api.checkSiteOnce).toHaveBeenCalledTimes(3)
-    expect(s.data.sites.map(x => x.status)).toEqual(['error', 'error', 'error', 'ok'])
+    expect(s.data.sites.map(x => x.status)).toEqual(['ok', 'ok', 'ok', 'ok'])
     expect(s.data.sites[0].checkEvidence).toMatchObject({ reachable: true, homepageStatus: 200 })
     expect(s.data.sites[0].checkHistory?.[0].httpStatus).toBe(404)
     expect(s.progress.done).toBe(4)
@@ -70,29 +71,46 @@ describe('阶段 05 链接健康检测', () => {
     expect(s.data.sites[0].checkHistory?.[0].httpStatus).toBe(521)
   })
 
-  it.each([
-    [521, 200, 'ok', 'page', 'ok'],
-    [503, 403, 'ok', 'challenge', 'ok'],
-    [502, 502, 'error', 'server', 'error'],
-    [521, 404, 'error', 'missing', 'error'],
-    [503, 429, 'restricted', 'rate', 'restricted'],
-    [521, null, 'restricted', 'unverified', 'restricted'],
-  ] as const)('原链接 %i，浏览器复核 %s (%s / %s) 判为 %s', async (code, httpStatus, status, kind, expected) => {
+  it.each([500, 502, 503, 504, 522])('HTTP %i 在首次任务内复核两处全站故障', async code => {
     const s = useAppStore()
     const url = 'https://a.dev/path'
     s.data.sites = [site({ id: 'a', name: 'A', url })]
-    vi.mocked(api.checkSiteOnce)
-      .mockResolvedValueOnce({ status: 'error', kind: 'server', httpStatus: code, usedUrl: url, reason: '服务暂不可用' })
-      .mockResolvedValueOnce({ status: 'ok', kind: 'page', httpStatus: 200, usedUrl: 'https://a.dev/' })
-    vi.mocked(api.verifySiteWebview).mockResolvedValue({ status, kind, httpStatus, usedUrl: url })
+    const error = async (usedUrl: string) => ({ status: 'error' as const, kind: 'server', httpStatus: code, usedUrl })
+    vi.mocked(api.checkSiteOnce).mockImplementation(error)
+    vi.mocked(api.verifySiteWebview).mockImplementation(error)
+    const run = s.checkAll()
+    await vi.advanceTimersByTimeAsync(1500)
+    await run
+    expect(api.verifySiteWebview).toHaveBeenCalledTimes(2)
+    expect(s.data.sites[0]).toMatchObject({ status: 'dead',
+      checkEvidence: { verdict: 'outage', browserStatus: code, homepageBrowserStatus: code, attempts: 2, homepageAttempts: 2 } })
+  })
+
+  it.each([false, true])('同站成功覆盖故障，保留各自页面，反转顺序 %s', async reverse => {
+    const s = useAppStore()
+    s.data.sites = ['bad', 'good'].map(id => site({ id, name: id, url: 'https://a.dev/' + id }))
+    if (reverse) s.data.sites.reverse()
+    const response = async (usedUrl: string) => usedUrl.endsWith('good')
+      ? { status: 'ok' as const, kind: 'page', httpStatus: 200, usedUrl }
+      : { status: 'error' as const, kind: 'server', httpStatus: 502, usedUrl }
+    vi.mocked(api.checkSiteOnce).mockImplementation(response)
+    vi.mocked(api.verifySiteWebview).mockImplementation(response)
+    const run = s.checkAll()
+    await vi.advanceTimersByTimeAsync(1500)
+    await run
+    expect(s.data.sites.map(item => item.status)).toEqual(['ok', 'ok'])
+    expect(s.data.sites.find(item => item.id === 'bad')?.checkEvidence?.pageStatus).toBe(502)
+  })
+
+  it('超过任务预算的 Retry-After 暂停同站，禁止改用浏览器继续请求', async () => {
+    const s = useAppStore()
+    s.data.sites = ['a', 'b'].map(id => site({ id, name: id, url: 'https://a.dev/' + id }))
+    vi.mocked(api.checkSiteOnce).mockImplementation(async usedUrl =>
+      ({ status: 'error', kind: 'server', httpStatus: 503, retryAfter: '120', usedUrl }))
     await s.checkAll()
-    expect(vi.mocked(api.verifySiteWebview).mock.calls).toEqual([[url]])
-    expect(s.data.sites[0]).toMatchObject({
-      status: expected, consecutiveFailures: 0,
-      checkEvidence: { browserStatus: httpStatus, homepageStatus: 200 },
-    })
-    expect(s.data.sites[0].checkHistory?.[0].httpStatus).toBe(code)
-    if (expected !== 'error') expect(s.data.sites[0].checkReason).not.toContain('服务暂不可用')
+    expect(api.checkSiteOnce).toHaveBeenCalledTimes(1)
+    expect(api.verifySiteWebview).not.toHaveBeenCalled()
+    expect(s.data.sites.map(x => x.status)).toEqual(['restricted', 'unknown'])
   })
 
   it('同域限流不重复请求，也不覆盖未检测记录', async () => {
@@ -123,6 +141,7 @@ describe('阶段 05 链接健康检测', () => {
 
   it('取消时终止当前浏览器复核，丢弃迟到结果及等待中的复核', async () => {
     const s = useAppStore()
+    s.settings.retryCount = 0
     s.data.sites = ['a', 'b'].map(id => site({ id, name: id, status: 'ok', url: 'https://' + id + '.test' }))
     vi.mocked(api.checkSiteOnce).mockImplementation(async usedUrl => ({ status: 'error', kind: 'server', httpStatus: 500, usedUrl }))
     vi.mocked(api.verifySiteWebview).mockImplementation(async usedUrl => {
@@ -180,55 +199,24 @@ describe('阶段 05 链接健康检测', () => {
     expect(s.data.sites[0].consecutiveFailures).toBe(0)
   })
 
-  it('404/5xx 记为页面异常', async () => {
+  it('单独 404 不能判定网站失效', async () => {
     const s = useAppStore()
     s.data.sites = [site({ id: 's1', name: 'A', url: 'https://a.dev' })]
     vi.mocked(api.checkSiteOnce).mockResolvedValue({ status: 'dead', usedUrl: 'https://a.dev', reason: 'HTTP 404 Not Found' })
     await s.checkOne('s1')
-    expect(s.data.sites[0].status).toBe('error')
+    expect(s.data.sites[0].status).toBe('restricted')
   })
 
-  it('首轮连接失败且复核失败进入疑似状态', async () => {
+  it.each([0, 1])('重试设置 %i，首次任务只在证据完整时推定失效', async retryCount => {
     const s = useAppStore()
-    s.data.sites = [site({ id: 's1', name: 'A', url: 'https://a.dev' })]
-    vi.mocked(api.checkSiteOnce).mockResolvedValue({ status: 'dead', usedUrl: 'https://a.dev', reason: 'timeout' })
-    vi.mocked(api.verifySiteWebview).mockResolvedValue({ status: 'dead', usedUrl: 'https://a.dev', reason: 'timeout' })
-    await s.checkOne('s1')
-    expect(s.data.sites[0].status).toBe('suspect')
-    expect(s.data.sites[0].consecutiveFailures).toBe(1)
-    expect(s.data.sites[0].checkEvidence?.lastFailureAt).toBe('2026-01-01T00:00:00.000Z')
-  })
-
-  it('30 分钟内第二轮失败不推进计数', async () => {
-    const s = useAppStore()
-    s.data.sites = [site({ id: 's1', name: 'A', url: 'https://a.dev' })]
-    vi.mocked(api.checkSiteOnce).mockResolvedValue({ status: 'dead', usedUrl: 'https://a.dev', reason: 'timeout' })
-    vi.mocked(api.verifySiteWebview).mockResolvedValue({ status: 'dead', usedUrl: 'https://a.dev', reason: 'timeout' })
-    await s.checkOne('s1')
-    vi.setSystemTime(new Date('2026-01-01T00:10:00.000Z'))
-    await s.checkOne('s1')
-    expect(s.data.sites[0].status).toBe('suspect')
-    expect(s.data.sites[0].consecutiveFailures).toBe(1)
-    expect(s.data.sites[0].lastCheck).toBe('2026-01-01T00:10:00.000Z')
-    expect(s.data.sites[0].checkEvidence?.lastFailureAt).toBe('2026-01-01T00:00:00.000Z')
-  })
-
-  it('至少三轮、间隔 30 分钟且跨越 24 小时才判失效', async () => {
-    const s = useAppStore()
-    s.data.sites = [site({ id: 's1', name: 'A', url: 'https://a.dev' })]
-    vi.mocked(api.checkSiteOnce).mockResolvedValue({ status: 'dead', usedUrl: 'https://a.dev', reason: 'timeout' })
-    vi.mocked(api.verifySiteWebview).mockResolvedValue({ status: 'dead', usedUrl: 'https://a.dev', reason: 'timeout' })
-    await s.checkOne('s1')
-    vi.setSystemTime(new Date('2026-01-01T00:31:00.000Z'))
-    await s.checkOne('s1')
-    expect(s.data.sites[0].status).toBe('suspect')
-    expect(s.data.sites[0].consecutiveFailures).toBe(2)
-    vi.setSystemTime(new Date('2026-01-01T01:10:00.000Z'))
-    await s.checkOne('s1')
-    expect(s.data.sites[0].status).toBe('suspect')
-    vi.setSystemTime(new Date('2026-01-02T00:00:00.000Z'))
-    await s.checkOne('s1')
-    expect(s.data.sites[0].status).toBe('dead')
+    s.settings.retryCount = retryCount
+    s.data.sites = [site({ id: 'a', name: 'A', url: 'https://a.dev' })]
+    const result = { status: 'dead' as const, usedUrl: 'https://a.dev', reason: 'timeout' }
+    vi.mocked(api.checkSiteOnce).mockResolvedValue(result)
+    vi.mocked(api.verifySiteWebview).mockResolvedValue(result)
+    await s.checkAll()
+    expect(s.data.sites[0].status).toBe(retryCount ? 'dead' : 'restricted')
+    expect(api.checkSiteOnce).toHaveBeenCalledTimes(1 + retryCount)
   })
 
   it('暂停期间不执行重试，恢复后沿用剩余次数', async () => {
@@ -287,7 +275,7 @@ describe('阶段 05 链接健康检测', () => {
     expect(peak).toBe(8)
   })
 
-  it('有效 HTTP 响应打断连接失败链', async () => {
+  it('证据不足保留先前结论，本次记录待确认', async () => {
     const s = useAppStore()
     s.data.sites = [site({ id: 's1', name: 'A', url: 'https://a.dev' })]
     vi.mocked(api.checkSiteOnce).mockResolvedValue({ status: 'dead', usedUrl: 'https://a.dev', reason: 'timeout' })
@@ -296,7 +284,8 @@ describe('阶段 05 链接健康检测', () => {
     expect(s.data.sites[0].consecutiveFailures).toBe(1)
     vi.mocked(api.checkSiteOnce).mockResolvedValue({ status: 'dead', usedUrl: 'https://a.dev', reason: 'HTTP 500 Internal Server Error' })
     await s.checkOne('s1')
-    expect(s.data.sites[0].status).toBe('error')
+    expect(s.data.sites[0].status).toBe('dead')
+    expect(s.data.sites[0].checkHistory?.[0].status).toBe('restricted')
     expect(s.data.sites[0].consecutiveFailures).toBe(0)
   })
 
@@ -317,6 +306,17 @@ describe('阶段 05 链接健康检测', () => {
     expect(s.data.sites[0].status).toBe('ok')
     expect(s.data.sites[0].consecutiveFailures).toBe(0)
     expect(s.data.sites[0].checkHistory).toHaveLength(2)
+  })
+
+  it('手动确认保留证书风险，拒绝过期的新址确认', () => {
+    const s = useAppStore()
+    s.data.sites = [site({ id: 's', name: 'A', url: 'https://a.dev', status: 'restricted',
+      checkEvidence: { kind: 'tls', reachable: null, redirectEntry: 'https://b.dev/' } })]
+    s.confirmAccessible('s', 'https://wrong.dev/')
+    expect(s.data.sites[0].status).toBe('restricted')
+    s.confirmAccessible('s', 'https://b.dev/')
+    expect(s.data.sites[0].checkEvidence?.trustedEntry).toBe('https://b.dev/')
+    expect(s.data.sites[0].checkReason).toContain('证书')
   })
 
   it('改 URL 重置旧检测证据与忽略状态', () => {

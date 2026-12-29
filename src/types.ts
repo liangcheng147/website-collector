@@ -28,6 +28,19 @@ export interface TagStat {
 export interface TagScopePreview { affected: number; modified: number }
 export type SiteStatus = 'ok' | 'dead' | 'unknown' | 'restricted' | 'error' | 'suspect'
 export interface CheckEvidence {
+  verdict?: 'live' | 'gone' | 'outage' | 'incomplete'
+  confirmedAt?: string | null
+  redirectEntry?: string | null
+  trustedEntry?: string | null
+  pageReason?: string
+  homepageKind?: string
+  homepageBrowserKind?: string
+  homepageBrowserStatus?: number | null
+  homepageBrowserReason?: string
+  homepageEngine?: string
+  browserEngine?: string
+  attempts?: number
+  homepageAttempts?: number
   kind: string
   challengeProvider?: string | null
   reachable: boolean | null
@@ -64,7 +77,7 @@ export interface Site {
   note: string
   /** 本地缓存的 favicon 绝对路径；未抓取时为 null/undefined */
   faviconPath?: string | null
-  /** 连续连接失败轮数；成功或有效 HTTP 响应清零。 */
+  /** 兼容旧库。新检测用本次复核证据判定，不依赖历史次数。 */
   consecutiveFailures?: number
   checkEvidence?: CheckEvidence | null
   /** 最近 5 轮检测详情，新的在前。 */
@@ -152,6 +165,8 @@ export interface AppData {
 }
 export type View = { kind: 'all' | 'category' | 'dead' | 'tag' | 'recycle' | 'stars' | 'recent' | 'frequent' | 'new' | 'idle'; id?: string }
 export interface CheckResult {
+  engine?: string
+  retryAfter?: string
   status: SiteStatus
   challengeProvider?: string | null
   usedUrl: string

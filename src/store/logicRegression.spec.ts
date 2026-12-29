@@ -133,6 +133,7 @@ it.each(['retry', 'homepage', 'review'])('网址修改后不再请求旧地址 %
     return { status: 'dead', usedUrl: url }
   })
   if (phase === 'review') {
+    vi.mocked(api.checkSiteOnce).mockResolvedValue({ status: 'dead', usedUrl: 'https://a.test/' })
     vi.mocked(api.checkConnectivity).mockResolvedValueOnce(true).mockImplementationOnce(async () => {
       s.data.sites[0].url = 'https://new.test'
       return true
@@ -158,16 +159,16 @@ it.each([false, true])('连续三天自动检测遵守长期未检测开关 %s',
       await s.checkByScope(staleOnly ? 'stale' : 'all', undefined, true)
     }
     expect(api.checkSiteOnce).toHaveBeenCalledTimes(staleOnly ? 1 : 3)
-    expect(s.data.sites[0].status).toBe(staleOnly ? 'suspect' : 'dead')
+    expect(s.data.sites[0].status).toBe('restricted') // 禁用重试时不累计跨任务失败
   } finally { vi.useRealTimers() }
 })
 
 it('浏览器确认缺页时保留首页存活证据和原始拒绝响应', () => {
   const browser = { ...ok, status: 'error', httpStatus: 404, reason: 'HTTP 404' } as const
   const failed = healthUpdate(site('1'), { page: { status: 'dead', usedUrl: ok.usedUrl }, home: ok, browser }, 0)
-  expect(failed).toMatchObject({ status: 'error', checkEvidence: { reachable: true, homepageStatus: 200, browserStatus: 404 } })
+  expect(failed).toMatchObject({ status: 'ok', checkEvidence: { reachable: true, homepageStatus: 200, browserStatus: 404 } })
   const denied = healthUpdate(site('2'), { page: { ...ok, status: 'restricted', kind: 'denied', httpStatus: 403 }, browser }, 0)
-  expect(denied).toMatchObject({ status: 'error', entry: { httpStatus: 403 }, checkEvidence: { browserStatus: 404 } })
+  expect(denied).toMatchObject({ status: 'restricted', entry: { httpStatus: 403 }, checkEvidence: { browserStatus: 404 } })
 })
 
 it('撤销只影响本次合并，不复活其他已恢复的回收站记录', async () => {

@@ -44,3 +44,4 @@ output/
 
 # Local portable build output (manual testing)
 portable-*/
+src-tauri/review/runtime/

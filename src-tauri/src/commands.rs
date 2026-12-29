@@ -382,8 +382,8 @@ pub async fn check_site_cmd(url: String) -> check::CheckResult {
 
 /// 单次尝试，不内建重试；前端按 settings.retryCount 自行控制额外重试。
 #[tauri::command]
-pub async fn check_site_once_cmd(url: String) -> check::PageCheck {
-    check::check_page(&url).await
+pub async fn check_site_once_cmd(url: String, retry: Option<bool>) -> check::PageCheck {
+    check::check_page(&url, retry.unwrap_or(false)).await
 }
 
 #[tauri::command]

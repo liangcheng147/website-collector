@@ -73,17 +73,17 @@ jobs:
           releaseBody: |
             ## 归集 ${{ github.ref_name }}
 
-            本次更新改进了人机验证页的识别，减少网站仍可访问却被标为异常的情况。
+            本次更新将网站是否仍在运营和原链接能否打开分开判断。即使收藏的文章已删除，只要能确认原站仍在运营，网站就会显示为正常。
 
             ### 网站存活检测
-            - 结合页面提示、可见控件和浏览器加载后的变化，识别 Cloudflare 等服务的验证页，区分整页验证和登录、评论表单中的验证码。
-            - 确认需要人机验证时显示「正常 · 需要人机验证」。这表示网站有响应，原页面正文仍需手动确认。检测不会代答验证码。
-            - 遇到不明确的验证提示或明确拒绝访问时，显示「待确认」，不累计连接失败次数。
-            - 旧检测结果不会自动改写。建议选择之前误报的网站，点击「检测所选」更新结果。
+            - 遇到异常时，在一次检测中核对原链接、网站入口和浏览器显示的内容。检测详情会保留原页面的响应和复核结果。
+            - 识别登录、人机验证和明确的 Cloudflare 拦截页。遇到证书异常时保留警告，可在核实原站后手动确认。
+            - 区分已确认停运和推定失效。临时故障也可能导致推定失效，清理时默认不勾选这些收藏。
+            - 选择之前误报的网站，点击「检测所选」即可更新结果。
 
             ### 下载与更新
             - Windows x64 推荐安装 `SiteCollector_${{ steps.ver.outputs.num }}_x64-setup.exe`，也可选择 `SiteCollector_${{ steps.ver.outputs.num }}_x64_en-US.msi`。已安装用户可在应用内检查更新。
-            - 本次更新仅涉及桌面端。存活检测使用 Windows WebView2，无需安装或更新浏览器扩展。
+            - 桌面端优先通过 Playwright 驱动本机 Edge 复核，启动失败时使用 WebView2。无需安装或更新浏览器扩展。
           # Publish immediately, not as a draft. A draft release has no
           # public download URL, so the updater endpoint
           # (releases/latest/download/latest.json) 404s and in-app update

@@ -29,7 +29,7 @@ const searchText = computed({
 // 已忽略的「待检测」属于未检测而不是异常，不计入异常列表；已忽略的其它状态仍列出以便取消忽略
 const abnormal = computed(() => store.data.sites.filter(s =>
   s.status === 'dead' || s.status === 'error' || s.status === 'restricted' || s.status === 'suspect'
-  || (s.checkIgnored && s.status !== 'unknown'),
+  || s.checkEvidence?.verdict === 'incomplete' || (s.checkIgnored && s.status !== 'unknown'),
 ))
 const abnormalCount = computed(() => abnormal.value.filter(s => !s.checkIgnored).length)
 const deadCount = computed(() => store.data.sites.filter(s => s.status === 'dead').length)
@@ -192,7 +192,7 @@ function onAction(key: string, s: Site) {
             <th>分类</th>
             <th>状态</th>
             <th>原因</th>
-            <th class="num">连续失败</th>
+            <th class="num">原链接</th>
             <th>检测时间</th>
             <th class="actions">操作</th>
           </tr>
@@ -206,7 +206,7 @@ function onAction(key: string, s: Site) {
             <td class="muted">{{ categoryName(s) }}</td>
             <td><span class="status" :class="statusClass(s.status)"><span class="dot" />{{ statusLabels[s.status] }}</span></td>
             <td class="muted">{{ s.checkReason || '—' }}</td>
-            <td class="num">{{ s.consecutiveFailures ?? 0 }}</td>
+            <td class="num">{{ s.checkEvidence?.pageStatus ?? '—' }}</td>
             <td class="muted">{{ formatCheckTime(s.lastCheck) }}</td>
             <td class="actions">
               <n-popover trigger="click">

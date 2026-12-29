@@ -4884,6 +4884,7 @@ dependencies = [
  "libc",
  "mio",
  "pin-project-lite",
+ "signal-hook-registry",
  "socket2",
  "tokio-macros",
  "windows-sys 0.61.2",
@@ -5461,7 +5462,7 @@ dependencies = [
 
 [[package]]
 name = "website-collector"
-version = "0.9.4"
+version = "0.9.5"
 dependencies = [
  "chrono",
  "encoding_rs",

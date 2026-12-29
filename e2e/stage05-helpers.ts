@@ -59,7 +59,7 @@ export async function mockStage05(page: Page) {
               sidebarCollapsed: [], collapsedCategories: [],
               autoCheckUpdate: false, autoFetchFavicon: false,
               autoCheck: false, checkInterval: 0, checkScope: 'all',
-              retryCount: 0, concurrency: 1, staleOnly: false, recordVisits: true, backupLimit: 10,
+              retryCount: 1, concurrency: 1, staleOnly: false, recordVisits: true, backupLimit: 10,
             }
           case 'get_data_location':
             return { dir: 'fixture', isFallback: false }
@@ -69,15 +69,16 @@ export async function mockStage05(page: Page) {
             return true
           case 'check_site_once_cmd': {
             const url = String(args.url)
-            if (url.includes('dead.dev') || url.includes('dead2.dev') || url.includes('suspect-recent.dev') || url.includes('suspect-old.dev')) return { status: 'dead', usedUrl: url, reason: 'timeout', responseMs: 100 }
+            if (url.includes('dead.dev') || url.includes('suspect-recent.dev') || url.includes('suspect-old.dev')) return { status: 'dead', usedUrl: url, reason: 'timeout', responseMs: 100 }
             if (url.includes('error.dev/missing')) return { status: 'error', httpStatus: 404, kind: 'missing', usedUrl: url, reason: 'HTTP 404 Not Found', responseMs: 90 }
-            if (url.includes('restricted.dev')) return { status: 'dead', usedUrl: url, reason: 'HTTP 403 Forbidden', responseMs: 80 }
+            if (url.includes('restricted.dev')) return { status: 'restricted', kind: 'denied', httpStatus: 403, usedUrl: url, reason: 'HTTP 403 Forbidden', responseMs: 80 }
             return { status: 'ok', httpStatus: 200, usedUrl: url, responseMs: 50 }
           }
           case 'cancel_site_verification_cmd': return
           case 'verify_site_webview_cmd': {
             const url = String(args.url)
-            if (url.includes('dead.dev') || url.includes('dead2.dev') || url.includes('suspect-recent.dev') || url.includes('suspect-old.dev')) return { status: 'dead', usedUrl: url, reason: 'timeout', responseMs: 100 }
+            if (url.includes('dead.dev') || url.includes('suspect-recent.dev') || url.includes('suspect-old.dev')) return { status: 'dead', usedUrl: url, reason: 'timeout', responseMs: 100 }
+            if (url.includes('restricted.dev')) return { status: 'restricted', kind: 'denied', httpStatus: 403, usedUrl: url, engine: 'Playwright · Edge', reason: '服务器拒绝请求' }
             return { status: 'ok', httpStatus: 200, usedUrl: url, responseMs: 50 }
           }
           case 'read_favicon_cmd':

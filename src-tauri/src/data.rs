@@ -88,7 +88,7 @@ pub struct Site {
     /// 本地缓存的 favicon 绝对路径，旧数据缺失时为 None。
     #[serde(default)] pub favicon_path: Option<String>,
     #[serde(flatten)] pub activity: Activity,
-    /// 连续连接失败轮数；成功或有效 HTTP 响应清零。
+    /// Legacy count. Current verdicts depend on a single task's evidence.
     #[serde(default)] pub consecutive_failures: u32,
     /// 最近 5 轮检测详情，新的在前。
     #[serde(default)] pub check_history: Vec<CheckHistory>,
@@ -144,6 +144,21 @@ pub struct Activity {
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
 #[serde(default, rename_all = "camelCase")]
 pub struct CheckEvidence {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub redirect_entry: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub trusted_entry: Option<String>,
+    pub verdict: Option<String>,
+    pub confirmed_at: Option<String>,
+    pub page_reason: Option<String>,
+    pub homepage_kind: Option<String>,
+    pub homepage_browser_kind: Option<String>,
+    pub homepage_browser_status: Option<u16>,
+    pub homepage_browser_reason: Option<String>,
+    pub homepage_engine: Option<String>,
+    pub browser_engine: Option<String>,
+    pub attempts: Option<u16>,
+    pub homepage_attempts: Option<u16>,
     pub kind: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub challenge_provider: Option<String>,
@@ -254,7 +269,7 @@ pub(crate) fn read_library_with_source(dir: &Path) -> Result<(AppData, Option<St
 }
 
 fn migrate_check_results(data: &mut AppData) {
-    // Old "dead" entries did not require a 24-hour observation window.
+    // Legacy entries without evidence need an explicit recheck.
     for site in data.sites.iter_mut().chain(data.recycle_bin.iter_mut().map(|item| &mut item.site)) {
         if site.status == "dead" && site.activity.check_evidence.is_none() {
             site.status = "suspect".into();
@@ -1805,6 +1820,9 @@ assert_eq!(loaded.sites[0].name, "React");
         data.sites[0].activity.check_evidence = Some(CheckEvidence {
             kind: "dns".into(), reachable: Some(false),
             browser_kind: Some("connect".into()), browser_ms: Some(1500),
+            verdict: Some("outage".into()), attempts: Some(2),
+            homepage_engine: Some("Playwright · Edge".into()),
+            homepage_browser_status: Some(502),
             first_failure_at: Some("2025-12-30T00:00:00Z".into()),
             last_failure_at: Some("2026-01-01T00:00:00Z".into()),
             ..Default::default()
@@ -1818,6 +1836,10 @@ assert_eq!(loaded.sites[0].name, "React");
         let evidence = loaded.sites[0].activity.check_evidence.as_ref().unwrap();
         assert_eq!(evidence.browser_kind.as_deref(), Some("connect"));
         assert_eq!(evidence.browser_ms, Some(1500));
+        assert_eq!(evidence.verdict.as_deref(), Some("outage"));
+        assert_eq!(evidence.attempts, Some(2));
+        assert_eq!(evidence.homepage_browser_status, Some(502));
+        assert_eq!(evidence.homepage_engine.as_deref(), Some("Playwright · Edge"));
         assert_eq!(loaded.sites[0].check_history.len(), 1);
         assert!(loaded.sites[0].check_ignored);
         let legacy: Site = serde_json::from_str(r#"{"id":"s1","name":"A","url":"https://a.dev","categoryId":null,"tags":[],"status":"ok","lastCheck":null,"note":""}"#).unwrap();

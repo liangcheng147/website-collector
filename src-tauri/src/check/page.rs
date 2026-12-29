@@ -20,6 +20,10 @@ pub struct PageCheck {
     pub redirected: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub challenge_provider: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub engine: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub retry_after: Option<String>,
 }
 
 impl PageCheck {
@@ -33,6 +37,8 @@ impl PageCheck {
             response_ms: 0,
             redirected: false,
             challenge_provider: None,
+            engine: None,
+            retry_after: None,
         }
     }
 }
@@ -143,6 +149,71 @@ fn features(
     let heading = first("h1");
     let main = format!("{title} {heading}");
     let html = body.to_ascii_lowercase();
+    let closing = [
+        "permanently closed",
+        "permanently shut down",
+        "permanently discontinued",
+        "本站已停止运营",
+        "网站已永久关闭",
+        "本站永久关闭",
+        "本站已永久关闭",
+        "网站停止运营公告",
+    ];
+    if contains(&main, &closing)
+        && (contains(&title, &closing) && contains(&heading, &closing)
+            || contains(
+                &html,
+                &[
+                    "感谢",
+                    "停止服务",
+                    "不再提供",
+                    "thank you",
+                    "no longer available",
+                ],
+            ))
+    {
+        return Some(("error", "closed", "原站公告永久停止运营"));
+    }
+    if contains(
+        &main,
+        &[
+            "under maintenance",
+            "scheduled maintenance",
+            "网站维护中",
+            "系统维护中",
+            "系统正在升级",
+        ],
+    ) && contains(
+        &html,
+        &["稍后", "恢复", "try again", "back soon", "be back"],
+    ) {
+        return Some(("ok", "maintenance", "网站正在维护"));
+    }
+    if contains(
+        &main,
+        &[
+            "not available in your region",
+            "unavailable in your country",
+            "地区暂不支持访问",
+            "所在地区无法访问",
+            "仅限特定地区访问",
+        ],
+    ) {
+        return Some(("ok", "access", "存在地区访问限制"));
+    }
+    if contains(
+        &main,
+        &[
+            "welcome to nginx",
+            "apache2 default page",
+            "iis windows server",
+        ],
+    ) {
+        return Some(("restricted", "defaultPage", "仅显示服务器默认页面"));
+    }
+    if code == 403 && title.contains("cloudflare") && heading.contains("you have been blocked") {
+        return Some(("ok", "access", "Cloudflare 已限制本次访问"));
+    }
     // A block page can still load a verification script in the background.
     if contains(
         &main,
@@ -189,9 +260,23 @@ fn features(
             "buy this domain",
             "域名出售",
             "域名正在出售",
+            "domain parking",
+            "domain has expired",
+            "域名已过期",
+            "域名停放",
         ],
-    ) && contains(&html, &["make an offer", "buy now", "购买域名", "联系购买"])
-    {
+    ) && contains(
+        &html,
+        &[
+            "make an offer",
+            "buy now",
+            "购买域名",
+            "联系购买",
+            "renew now",
+            "立即续费",
+            "related searches",
+        ],
+    ) {
         return Some(("error", "parked", "疑似域名停放"));
     }
     let missing = [
@@ -351,13 +436,19 @@ fn transport(url: &Url, e: &reqwest::Error) -> PageCheck {
     PageCheck::new(url.as_str(), status, kind, reason)
 }
 
-pub async fn check_page(raw: &str) -> PageCheck {
+pub async fn check_page(raw: &str, retry: bool) -> PageCheck {
     static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
     let Some(url) = target(raw) else {
         return PageCheck::new(raw, "restricted", "invalid", "网址格式不支持");
     };
     let start = Instant::now();
-    let mut result = match CLIENT.get_or_init(client).get(url.clone()).send().await {
+    static RETRY: OnceLock<reqwest::Client> = OnceLock::new();
+    let http = if retry {
+        RETRY.get_or_init(|| super::timed_client(25))
+    } else {
+        CLIENT.get_or_init(client)
+    };
+    let mut result = match http.get(url.clone()).send().await {
         Ok(mut resp) => {
             let code = resp.status().as_u16();
             let challenge = resp
@@ -385,6 +476,11 @@ pub async fn check_page(raw: &str) -> PageCheck {
                 challenge,
             );
             observed.redirected = resp.url() != &url;
+            observed.retry_after = resp
+                .headers()
+                .get(reqwest::header::RETRY_AFTER)
+                .and_then(|v| v.to_str().ok())
+                .map(str::to_owned);
             if observed.kind == "page" && is_html && bytes.is_empty() {
                 observed.status = "restricted";
                 observed.kind = "shell";
@@ -424,7 +520,7 @@ mod tests {
             )
             .unwrap();
         });
-        let result = check_page(&url).await;
+        let result = check_page(&url, false).await;
         assert_eq!(result.http_status, Some(521));
         assert_eq!((result.status, result.kind), ("ok", "challenge"));
         assert_eq!(result.reason, "需要浏览器验证");
@@ -445,7 +541,7 @@ mod tests {
             (200, "<h1>新闻</h1><div hidden><h2>安全验证</h2><div id='captcha'></div></div>", "page"),
             (503, "<h1>503 Service Unavailable</h1><h2>安全验证</h2><div class='cf-turnstile'></div>", "server"),
             (403, "<title>Access denied</title><p>Forbidden</p>", "denied"),
-            (403, "<title>Attention Required! | Cloudflare</title><h1>Sorry, you have been blocked</h1><script src='/cdn-cgi/challenge-platform/orchestrate'></script><div class='captcha'></div>", "denied"),
+            (403, "<title>Attention Required! | Cloudflare</title><h1>Sorry, you have been blocked</h1><script src='/cdn-cgi/challenge-platform/orchestrate'></script><div class='captcha'></div>", "access"),
             (200, "<h2>安全验证</h2><p>本站防护恶意自动程序</p>", "challenge"),
             (200, "<p>新闻内容</p><script src='https://www.google.com/recaptcha/api.js'></script>", "page"),
             (200, "<h3>请完成验证</h3><button role='slider'>向右滑动</button>", "challenge"),
@@ -525,6 +621,23 @@ mod tests {
             (200, "<img src='x.jpg'>", "page"),
             (200, "<p>Hi</p>", "page"),
             (200, "<title>Domain is for sale</title>Buy Now", "parked"),
+            (
+                200,
+                "<title>本站已永久关闭</title><h1>感谢各位用户</h1>",
+                "closed",
+            ),
+            (
+                200,
+                "<title>行业动态</title><article>某网站已永久关闭，感谢用户</article>",
+                "page",
+            ),
+            (
+                503,
+                "<title>网站维护中</title><h1>稍后恢复</h1>",
+                "maintenance",
+            ),
+            (403, "<h1>Not available in your region</h1>", "access"),
+            (200, "<title>Welcome to nginx!</title>", "defaultPage"),
             (
                 200,
                 "<title>文章</title>页面不存在、登录、人机验证、验证码",

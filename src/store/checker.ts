@@ -166,7 +166,7 @@ export const checkerActions = actionsFor({
             Object.assign(site, changes)
             target.applied = site.checkEvidence
             pushHistory(site, entry, this.historyLimit())
-            completed.push(changes.status)
+            completed.push(entry.status)
           }
           this.progress.done = completed.length
           if (completed.length - checkpoint >= 50) {
@@ -249,7 +249,7 @@ export const checkerActions = actionsFor({
   async retryLastScope() {
     const ids = this.lastCheckIds.filter(id => {
       const site = this.data.sites.find(s => s.id === id)
-      return !!site && site.status !== 'ok'
+      return !!site && (site.status !== 'ok' || site.checkEvidence?.verdict === 'incomplete')
     })
     if (!ids.length) {
       this.flash('没有需要重试的站点')
@@ -265,12 +265,17 @@ export const checkerActions = actionsFor({
     void this.persist()
   },
 
-  confirmAccessible(id: string) {
+  confirmAccessible(id: string, redirectEntry?: string) {
     const s = this.data.sites.find(x => x.id === id)
     if (!s) return
+    const tls = s.checkEvidence?.kind === 'tls' || s.checkEvidence?.browserKind === 'tls' ||
+      s.checkEvidence?.homepageBrowserKind === 'tls' || s.checkEvidence?.homepageKind === 'tls'
+    if (redirectEntry && s.checkEvidence?.redirectEntry !== redirectEntry) return
     s.status = 'ok'
-    s.checkEvidence = { kind: 'manual', reachable: true }
-    s.checkReason = null
+    s.checkEvidence = { ...s.checkEvidence, kind: 'manual', reachable: true, verdict: 'live',
+      trustedEntry: redirectEntry ?? s.checkEvidence?.trustedEntry,
+      confirmedAt: new Date().toISOString(), firstFailureAt: null, lastFailureAt: null }
+    s.checkReason = tls ? '手动确认可访问，证书异常' : null
     s.responseMs = null
     s.consecutiveFailures = 0
     s.failures = 0
